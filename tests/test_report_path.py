@@ -193,3 +193,111 @@ def test_other_edition_not_silently_accepted(caption):
 @pytest.mark.parametrize("negation", ["无", "未发现", "并非", "否认", "不支持", "不是"])
 def test_negation_scopes_an_entire_diagnostic_list(negation):
     assert not extract.select("临床诊断：" + negation + "ASD、书写障碍")["flags"]
+
+
+def _read_synthetic_scan(monkeypatch, preview, *passes):
+    monkeypatch.setattr(extract, "count", 0)
+    monkeypatch.setattr(extract, "pages", 0)
+    seen = []
+
+    def ocr(data, language, *args, layout=6):
+        assert language == "chi_sim+eng"
+        if data.startswith(b"\xff\xd8"):
+            return preview
+        assert data.startswith(b"\x89PNG")
+        seen.append(layout)
+        return passes[len(seen) - 1]
+
+    monkeypatch.setattr(extract, "_tesseract", ocr)
+    image = io.BytesIO()
+    Image.new("RGB", (200, 150), "white").save(image, "PNG")
+    result = extract.scan(image.getvalue(), "png")[0]
+    return result, seen
+
+
+def test_plain_scan_does_not_promote_a_lossy_digit_error(monkeypatch):
+    preview = "WISC-IV\n言语理解 110\n知觉推理 “100\n工作记忆 70\n加工速度 95\n待查ASD"
+    clean = "WISC-IV\n言语理解 110\n知觉推理 100\n工作记忆 90\n加工速度 95"
+    result, modes = _read_synthetic_scan(monkeypatch, preview, clean, clean, clean)
+    assert result == {"indices": dict(zip(W4, [110, 100, 90, 95])), "flags": []}
+    assert modes == [4, 6, 4]
+
+
+def test_plain_scan_holds_conflict_even_with_two_agreeing_reads(monkeypatch):
+    page = "WISC-IV\n工作记忆 90\n加工速度 95"
+    result, _ = _read_synthetic_scan(
+        monkeypatch, page, page, page.replace("90", "70"), page
+    )
+    assert result["indices"] == {"加工速度": 95}
+
+
+def test_plain_scan_missing_value_is_not_a_second_vote(monkeypatch):
+    page = "WISC-IV\n工作记忆 90\n加工速度 95"
+    incomplete = "WISC-IV\n工作记忆 ?0\n加工速度 95"
+    result, _ = _read_synthetic_scan(monkeypatch, page, page, incomplete, incomplete)
+    assert result["indices"] == {"加工速度": 95}
+
+
+def test_plain_scan_retries_split_columns_but_does_not_guess_order(monkeypatch):
+    split = "WISC-IV\n言语理解\n知觉推理\n工作记忆\n加工速度\n98\n95\n90\n96"
+    full = "WISC-IV\n言语理解 98\n知觉推理 95\n工作记忆 90\n加工速度 96"
+    result, modes = _read_synthetic_scan(
+        monkeypatch, full, split, full, split, full, full
+    )
+    assert result["indices"] == dict(zip(W4, [98, 95, 90, 96]))
+    assert modes == [4, 6, 4, 6, 6]
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "韦氏儿童智力量表第四版\n评估报告",
+        "WPPSI-IV\n工作记忆 90",
+        "WISC-IV\n百分位\n工作记忆 90",
+        "WISC-IV\n置信区间\n工作记忆 90",
+        "WISC-IV\n指数 量表分总和 合成分数 百分等级\n言语理解 40 112 79",
+        "临床诊断：孤独症谱系障碍",
+    ],
+)
+def test_plain_scan_does_not_reprocess_other_layouts(monkeypatch, page):
+    result, modes = _read_synthetic_scan(monkeypatch, page)
+    assert modes == []
+    assert result == extract.select(page)
+
+
+def _synthetic_columns(n):
+    pic = Image.new("L", (320, 80 * (n + 1)), 255)
+    pen = ImageDraw.Draw(pic)
+    pen.rectangle((10, 5, 160, 45), 0)
+    for i in range(1, n + 1):
+        y = i * 80
+        pen.rectangle((10, y, 170, y + 40), 0)
+        pen.rectangle((220, y, 272, y + 40), 0)
+    return pic
+
+
+@pytest.mark.parametrize("edition", [W4, W5])
+def test_columns_use_actual_labels_and_reject_conflicts(monkeypatch, edition):
+    # The physical order differs from the questionnaire, and one label is
+    # unreadable on the first pass. Neither ordering nor a missing value is guessed.
+    names = list(reversed(edition))
+    scores = ["109", "90", "102", "98", "93"][: len(names)]
+    runs = iter([[""] * len(names), names, scores, [scores[0], "70", "", *scores[3:]]])
+    monkeypatch.setattr(extract, "_ocr_rows", lambda *args: next(runs))
+    result = extract._plain_indices(_synthetic_columns(len(names)), set(edition))
+    assert result == {
+        name: int(x)
+        for i, (name, x) in enumerate(zip(names, scores))
+        if i not in (1, 2)
+    }
+
+
+def test_columns_reject_anonymous_rows_and_extra_cells(monkeypatch):
+    pic = _synthetic_columns(len(W4))
+    monkeypatch.setattr(extract, "_ocr_rows", lambda *args: ["工作记忆"] * len(W4))
+    assert extract._score_columns(pic, set(W4)) is None
+    monkeypatch.setattr(extract, "_ocr_rows", lambda *args: pytest.fail("invalid grid"))
+    ImageDraw.Draw(pic).rectangle((300, 80, 317, 110), 0)
+    assert extract._score_columns(pic, set(W4)) is None
+    assert extract._score_columns(pic, set(W5)) is None
+    assert extract._score_columns(pic, set(W4 + W5)) is None

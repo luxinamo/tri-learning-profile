@@ -686,3 +686,56 @@ def test_offline_replay():
     for bad in [[row, row], [dict(row, target=["ADHD"])], []]:
         with pytest.raises(ValueError):
             replay(bad)
+
+
+def test_unconfirmed_report_never_reaches_evidence_or_model(monkeypatch):
+    # A 90 misread as a 70 could manufacture a twenty-point difference.
+    c = client()
+    post(c, "enter", {"phone": "19900000071", "nickname": "合成报告复核"})
+    doc = z(
+        "word/document.xml",
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+        "<w:p><w:r><w:t>WISC-IV</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t>言语理解：90</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t>加工速度：70</w:t></w:r></w:p>"
+        "</w:body></w:document>",
+    )
+    upload = c.post(
+        app.API + "file",
+        data={"kind": "report", "guardian": "true"},
+        files={"file": ("test.docx", doc)},
+    )
+    assert upload.status_code == 200
+    f = upload.json()
+    assert f["parts"][0]["indices"] == {"言语理解": 90, "加工速度": 70}
+    calls = []
+
+    def fake_chat(prompt, data):
+        calls.append(data)
+        if prompt == advice.EVIDENCE:
+            return {
+                "delta": [],
+                "注意": 1,
+                "边缘": 0,
+                "谱系": 0,
+                "读写": 0,
+                "天赋": 0,
+                "2E": 0,
+            }
+        return {}
+
+    monkeypatch.setattr(advice, "chat", fake_chat)
+    body = {
+        "answers": {**answer(focus=8), "ai": True},
+        "files": [f["id"]],
+        "verified": [],
+        "requestId": uuid.uuid4().hex,
+    }
+    entry = post(c, "submit", body)
+    record = post(c, "read", {"id": entry["id"]})
+    assert record["verifiedReports"] == []
+    assert record["result"]["types"] == ["ADHD"]
+    assert any("未确认" in message for message in record["result"]["flags"])
+    assert len(calls) == 2 and calls[0]["指数差"] == []
+    assert all("韦氏" not in data for data in calls)
+    post(c, "remove", {"id": entry["id"]})

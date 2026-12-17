@@ -82,7 +82,127 @@ def sample(im, art):
     if art:
         return base64.b64encode(out.getvalue()).decode()
     text = _tesseract(out.getvalue(), "chi_sim+eng")
-    return _with_grid(im, text)
+    page = _with_grid(im, text)
+    # Keep the independent table checks. For plain score rows the lossy page
+    # preview locates the scale only: even a legible 90 can become 70 here.
+    heading = _compact(text)
+    allowed = _version(heading)
+    if (
+        page != text
+        or not allowed
+        or re.search(
+            r"合成分数|置信区间|百分等级|百分位|COMPOSITESCORE|CONFIDENCEINTERVAL|PERCENTILE",
+            heading,
+        )
+        or not select(text)["indices"]
+    ):
+        return page
+    return page, _plain_indices(im, allowed)
+
+
+def _bands(projection):
+    parts = []
+    for x, ink in enumerate(projection):
+        if not ink:
+            continue
+        if not parts or x - parts[-1][1] > 2:
+            parts.append([x, x + 1])
+        else:
+            parts[-1][1] = x + 1
+    return parts
+
+
+def _score_columns(gray, allowed):
+    """Only simple two-column sheets with one heading and the exact set of index labels."""
+    if allowed not in (set(W4), set(W5)):
+        return None
+    ink = gray.point(lambda v: 255 if v < 140 else 0)
+    bands = _bands(ink.getprojection()[1])
+    if len(bands) != len(allowed) + 1:
+        return None
+    names = [Image.new("L", (420, len(allowed) * 80), 255) for _ in range(2)]
+    digits = [Image.new("L", (192, len(allowed) * 80), 255) for _ in range(2)]
+    for i, (y0, y1) in enumerate(bands[1:]):
+        row = ink.crop((0, y0, ink.width, y1))
+        h = y1 - y0
+        pieces = _bands(row.getprojection()[0])
+        gaps = [
+            (a[1], b[0])
+            for a, b in itertools.pairwise(pieces)
+            if b[0] - a[1] >= h * 0.42
+        ]
+        if h < 15 or len(gaps) != 1:
+            return None
+        l, r = gaps[0]
+        cells = [
+            row.crop((0, 0, l, h)).getbbox(),
+            row.crop((r, 0, row.width, h)).getbbox(),
+        ]
+        if not all(cells):
+            return None
+        for j, (a, b, c, d) in enumerate(cells):
+            offset = 0 if j == 0 else r
+            part = gray.crop((offset + a, y0 + b, offset + c, y0 + d))
+            aspect = part.width / part.height
+            if not (2.7 <= aspect <= 6.7 if not j else 0.65 <= aspect <= 2.75):
+                return None
+            targets = (
+                [(names[0], 52), (names[1], 44)]
+                if not j
+                else [(digits[0], 40), (digits[1], 53)]
+            )
+            for canvas, height in targets:
+                im = part.resize(
+                    (round(aspect * height), height), Image.Resampling.LANCZOS
+                )
+                canvas.paste(
+                    im, ((canvas.width - im.width) // 2, 80 * i + (80 - height) // 2)
+                )
+    for panel in names:
+        keys = [_compact(k) for k in _ocr_rows(panel, "chi_sim", len(allowed))]
+        if set(keys) == allowed:
+            break
+    else:
+        return None
+    # Two numeric readings must agree on the same physical row. A blank or
+    # disagreement is final here, not permission to fill it from general OCR.
+    passes = [_ocr_rows(im, "eng", len(allowed)) for im in digits]
+    return {
+        k: int(a)
+        for k, a, b in zip(keys, *passes)
+        if a == b and re.fullmatch(r"[0-9]{2,3}", a) and 30 <= int(a) <= 170
+    }
+
+
+def _plain_indices(im, allowed):
+    """Require two lossless same-page reads to agree, with no competing value."""
+    gray = im.convert("L")
+    columns = _score_columns(gray, allowed)
+    if columns is not None:
+        return columns
+    readings = []
+    for scale, layout in ((1, 4), (0.67, 6), (0.5, 4), (0.78, 6), (0.57, 6)):
+        # Retry if single-column segmentation separated labels from scores.
+        if len(readings) == 3 and sum(map(bool, readings)) >= 2:
+            break
+        view = gray.resize(
+            (max(1, round(gray.width * scale)), max(1, round(gray.height * scale))),
+            Image.Resampling.LANCZOS,
+        )
+        buf = io.BytesIO()
+        view.save(buf, "PNG")
+        observed = _tesseract(buf.getvalue(), "chi_sim+eng", layout=layout)
+        if _UNSUPPORTED.search(_compact(observed)):
+            return {}
+        readings.append(select(observed)["indices"])
+    confirmed = {}
+    for key in dict.fromkeys(W4 + W5):
+        if key not in allowed:
+            continue
+        values = [ix[key] for ix in readings if key in ix]
+        if len(values) >= 2 and len(set(values)) == 1:
+            confirmed[key] = values[0]
+    return confirmed
 
 
 def _grid(im):
@@ -264,10 +384,19 @@ def _checked(n, pct, interval):
     )
 
 
-def _tesseract(data, language, *args):
+def _tesseract(data, language, *args, layout=6):
     try:
         return subprocess.run(
-            ["tesseract", "stdin", "stdout", "-l", language, "--psm", "6", *args],
+            [
+                "tesseract",
+                "stdin",
+                "stdout",
+                "-l",
+                language,
+                "--psm",
+                str(layout),
+                *args,
+            ],
             input=data,
             capture_output=True,
             timeout=10,
@@ -639,7 +768,10 @@ def scan(data, ext, art=False, nested=False):
     for part in parts:
         if remaining <= 0:
             break
+        part, confirmed = part if isinstance(part, tuple) else (part, None)
         item = select(part[:remaining])
+        if confirmed is not None:
+            item["indices"] = confirmed if len(part) <= remaining else {}
         remaining -= len(part)
         if (item["indices"] or item["flags"]) and item not in result:
             result.append(item)
