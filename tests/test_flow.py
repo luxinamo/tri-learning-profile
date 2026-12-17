@@ -132,7 +132,7 @@ def client():
     return TestClient(
         app.app,
         base_url="https://testserver",
-        headers={"Origin": app.ORIGIN, "X-Profile": "1"},
+        headers={"Origin": app.ORIGIN, "X-Profile": "1", "X-Profile-View": "roles-v1"},
     )
 
 
@@ -147,6 +147,27 @@ def z(name, data):
     with zipfile.ZipFile(f, "w") as doc:
         doc.writestr(name, data)
     return f.getvalue()
+
+
+def test_open_old_survey_survives_release():
+    c = client()
+    del c.headers["X-Profile-View"]
+    post(c, "history", code=401)
+    post(c, "enter", {"phone": "19900000997", "nickname": "跨版测试"})
+    body = {"answers": answer(focus=8), "requestId": uuid.uuid4().hex}
+    saved = post(c, "submit", body)
+    assert post(c, "submit", body) == saved
+    for op, data in [("history", {}), ("read", saved)]:
+        err = post(c, op, data, 409)
+        assert set(err) == {"detail"} and "刷新" in err["detail"]
+        if op == "read":
+            assert "已保存" in err["detail"] and "无需重复提交" in err["detail"]
+    c.headers["X-Profile-View"] = "roles-v1"
+    rows = post(c, "history")["rows"]
+    assert [r["id"] for r in rows] == [saved["id"]]
+    assert "roles" in rows[0] and "types" not in rows[0]
+    record = post(c, "read", saved)
+    assert record["answers"] == body["answers"] and "result" not in record
 
 
 def test_full(monkeypatch):
@@ -591,6 +612,10 @@ def test_demonstration_logins_and_material_isolation(demo_pack):
         assert post(c, "enter", login)["demo"]
         assert c.cookies.get("lp_parent") is None
         assert len(post(c, "history", dict(demo=True))["rows"]) == 1
+        del c.headers["X-Profile-View"]
+        assert "刷新" in post(c, "history", dict(demo=True), 409)["detail"]
+        assert "刷新" in post(c, "read", d, 409)["detail"]
+        c.headers["X-Profile-View"] = "roles-v1"
         unlocked = post(c, "read", d)
         assert set(unlocked) == {
             "id",

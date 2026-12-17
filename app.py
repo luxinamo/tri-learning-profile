@@ -671,10 +671,24 @@ def submit(req: Request, d: dict):
     return {"id": key}
 
 
+def require_role_view(req: Request, *, saved: bool = False):
+    # Pre-role pages expect private result fields. Let in-flight submissions
+    # finish, then tell the old client to refresh instead of restoring them.
+    check(
+        req.headers.get("x-profile-view") == "roles-v1",
+        409,
+        "答卷已保存。请刷新页面后重新登录查看，无需重复提交。"
+        if saved
+        else "评测页面已更新，请刷新页面后重新登录。已提交的答卷无需重复填写。",
+    )
+
+
 @app.post(API + "history")
 def history(req: Request, d: dict):
     staff = d.get("teacher") is True
     ident, info, demo = record_owner(req, d)
+    if not staff:
+        require_role_view(req)
     if demo:
         rec = demo["record"]
         return {
@@ -739,6 +753,8 @@ def read(req: Request, d: dict):
         type(d.get("id")) is str and type(d.get("file", "")) is str, "请检查记录编号。"
     )
     if demo:
+        if not staff and not d.get("file") and demo["record"]["id"] == d["id"]:
+            require_role_view(req)
         return demo_read(demo, d)
     with db() as c:
         row = c.execute(
@@ -775,6 +791,7 @@ def read(req: Request, d: dict):
                 },
             )
         if not staff:
+            require_role_view(req, saved=True)
             r = family_record(r)
         return dict(**r, at=row["at"], name=unseal(row["name"]), id=row["id"])
 

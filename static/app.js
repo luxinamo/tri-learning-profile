@@ -42,7 +42,7 @@ function draw(html){
 function message(s,error=false){live.textContent=s;live.className=error?'error':'';if(error)window.liveTimer=setTimeout(()=>{live.textContent=''},5200)}
 async function api(url,data={},blob=false){
   const fd=data instanceof FormData;
-  const r=await fetch('api/'+url,{method:'POST',headers:{'X-Profile':'1',...(contextToken?{'X-Profile-Context':contextToken}:{}),...(fd?{}:{'Content-Type':'application/json'})},body:fd?data:JSON.stringify(data)});
+  const r=await fetch('api/'+url,{method:'POST',headers:{'X-Profile':'1','X-Profile-View':'roles-v1',...(contextToken?{'X-Profile-Context':contextToken}:{}),...(fd?{}:{'Content-Type':'application/json'})},body:fd?data:JSON.stringify(data)});
   if(!r.ok){
     const err=await r.json().catch(()=>({}));
     if(!['enter','teacher'].includes(url)&&(r.status===401||(staff&&[403,409,503].includes(r.status)))){
