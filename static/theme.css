@@ -109,7 +109,7 @@ legend{font-weight:600;margin-bottom:10px;padding:0;max-width:100%}
  #search input{padding-left:10px}
 }
 @media(max-width:355px){.lookup .primary{padding-inline:9px}}
-.row{display:grid;grid-template-columns:1.2fr 1.5fr 1.7fr auto;align-items:center;border-bottom:1px solid var(--line);padding:14px 8px;gap:10px;overflow-wrap:anywhere}
+.row{display:grid;grid-template-columns:1.2fr 1.5fr 1.7fr 100px;align-items:center;border-bottom:1px solid var(--line);padding:14px 8px;gap:10px;overflow-wrap:anywhere}
 .row.muted{background:#f1f6f8}
 .chip{display:inline-block;white-space:nowrap;border-radius:5px;padding:2px 7px;font-size:14px}
 .filters{margin:22px 0}
@@ -239,7 +239,7 @@ dd{margin:0;text-align:right;overflow-wrap:anywhere}
 .checkSteps li p{margin:4px 0 0}
 .checkSteps .muted{margin:4px 0 12px}
 
-@media(min-width:761px){.familyRows .row{grid-template-columns:1.2fr 1.5fr auto}}
+@media(min-width:761px){.familyRows .row{grid-template-columns:1.2fr 1.5fr 100px}}
 .familyRows .row:not(.muted) button{justify-self:start}
 .story{isolation:isolate}
 .art{mix-blend-mode:screen}
