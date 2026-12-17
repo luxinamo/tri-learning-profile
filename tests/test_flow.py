@@ -161,7 +161,7 @@ def test_full(monkeypatch):
         == 403
     )
     post(c, "history", {}, 401)
-    login = {"phone": "19900000001", "nickname": "虚构样例", "consent": True}
+    login = {"phone": "19900000001", "nickname": "虚构样例"}
     post(c, "enter", login)
     doc = z(
         "word/document.xml",
@@ -196,7 +196,10 @@ def test_full(monkeypatch):
     }
     i = post(c, "submit", body)["id"]
     assert post(c, "submit", body)["id"] == i
-    assert post(c, "read", dict(id=i))["result"]["types"] == ["2E"]
+    parent_result = post(c, "read", dict(id=i))["result"]
+    assert parent_result["types"] == ["2E"]
+    assert "qa" not in parent_result
+    post(c, "qna", {"teacher": True}, 401)
     post(c2, "enter", login)
     assert not post(c2, "history")["rows"]
     post(c2, "read", dict(id=i), 404)
@@ -232,12 +235,18 @@ def test_full(monkeypatch):
     post(teacher, "teacher", {"login": "mock@example.org"})
     search = dict(teacher=True, phone=login["phone"])
     assert len(post(teacher, "history", search)["rows"]) == 1
+    teacher_result = post(teacher, "read", dict(search, id=i))["result"]
+    assert teacher_result["qa"]
+    assert {**parent_result, "qa": teacher_result["qa"]} == teacher_result
+    assert post(teacher, "qna") == advice.QA
     b = teacher.post(app.API + "read", json=dict(search, id=i, file=key))
     assert b.content == bundle
     post(teacher, "read", dict(search, id=i, phone="19900000002"), 404)
     data["blocked"] = True
+    post(teacher, "qna", code=403)
     post(teacher, "history", search, 403)
     data.update(blocked=False, epoch=2)
+    post(teacher, "qna", code=403)
     post(teacher, "read", dict(search, id=i), 403)
     post(c, "remove", dict(id=i))
     assert not post(c2, "history")["rows"]
@@ -355,7 +364,25 @@ def test_qna_public_boundary():
     for name in ("qna_sources.json", "QNA.md", "build_qna.py"):
         assert c.get(app.BASE + "assets/" + name).status_code == 404
     assert c.get(app.BASE + "tools/qna_sources.json").status_code == 404
-    assert all(set(row) == {"q", "a", "for"} for row in c.get(app.BASE + "assets/qna.json").json())
+    for path in ("assets/qna.json", "static/qna.json", "qna.json", "assets/logo.svg", "QNA.md"):
+        assert c.get(app.BASE + path).status_code == 404
+    post(c, "qna", code=401)
+    assert not (app.ROOT / "static/qna.json").exists()
+
+
+def test_entry_brand_and_motion():
+    c = client()
+    for route in ("", "teacher/"):
+        markup = c.get(app.BASE + route).text
+        assert "学习问题分型评测" in markup
+        assert not any(text in markup for text in ("铁三角", "<footer", "logo.svg", "教学参考"))
+    assert c.get(app.BASE + "assets/motion.js").status_code == 200
+    assert c.get(app.BASE + "assets/map.svg").status_code == 200
+    post(c, "enter", {"phone": "19900000009", "nickname": " "}, code=422)
+    post(c, "enter", {"phone": "19900000009", "nickname": "样例"})
+    post(c, "qna", code=401)
+    with pytest.raises(ValueError):
+        validate(dict(answer(), accept=False))
 
 
 def test_teacher_login_help(monkeypatch):
@@ -364,7 +391,7 @@ def test_teacher_login_help(monkeypatch):
     assert post(c, "teacher", payload, 403)["detail"] == app.BROWSER_HELP
     c.cookies.set("pie_web_browser", "registered")
     cases = [
-        (403, "browser_unregistered", 403, "铁三角学生库"),
+        (403, "browser_unregistered", 403, "学生库"),
         (403, "teacher_forbidden", 403, "核对姓名"),
         (409, "teacher_login_ambiguous", 409, "同名"),
         (409, "teacher_email_ambiguous", 409, "多个账号"),
@@ -381,3 +408,68 @@ def test_teacher_login_help(monkeypatch):
         assert message in result["detail"]
         assert error not in result["detail"]
         assert not c.cookies.get("lp_teacher")
+
+
+def test_verified_local_teacher_and_revocation(monkeypatch):
+    c = client()
+    login = {"login": "lux"}
+    local = dict(
+        identity_source="pie_local",
+        pie_teacher_id=str(uuid.uuid4()),
+        name="lux",
+        epoch=0,
+        active=True,
+        blocked=False,
+        local_approved=True,
+    )
+    response = {"teacher": local}
+
+    def verify(*args, **kwargs):
+        assert kwargs["json"]["login"] == "lux"
+        return httpx.Response(200, json=response)
+
+    monkeypatch.setattr(app.httpx, "post", verify)
+    assert post(c, "teacher", login, 403)["detail"] == app.LOCAL_BROWSER_HELP
+    c.cookies.set("pie_web_browser", "approved-browser")
+    assert post(c, "teacher", login) == {"name": "lux"}
+    assert app.teacher_subject("lux", local) == "local:pie:" + local["pie_teacher_id"]
+    assert post(c, "qna") == advice.QA
+    search = dict(teacher=True, phone="19900009998")
+    assert not post(c, "history", search)["rows"]
+    for change in [
+        dict(active=False), dict(blocked=True), dict(local_approved=False),
+        dict(epoch=1), dict(pie_teacher_id=str(uuid.uuid4())),
+        dict(identity_source="other"), dict(name="another"),
+    ]:
+        response["teacher"] = {**local, **change}
+        post(c, "qna", code=403)
+        post(c, "history", search, 403)
+    response["teacher"] = local
+    c.cookies.set("pie_web_browser", "changed-browser")
+    post(c, "history", search, 403)
+    post(c, "exit", {"teacher": True})
+    post(c, "qna", code=401)
+
+
+def test_local_name_or_malformed_proof_insufficient():
+    local = dict(
+        identity_source="pie_local", pie_teacher_id=str(uuid.uuid4()),
+        name="lux", epoch=0, active=True, blocked=False, local_approved=True,
+    )
+    for field in local:
+        incomplete = local.copy()
+        del incomplete[field]
+        with pytest.raises(app.HTTPException):
+            app.teacher_subject("lux", incomplete)
+    for delta in [
+        dict(epoch=-1), dict(epoch=True), dict(epoch="0"),
+        dict(pie_teacher_id=4), dict(pie_teacher_id="lux"),
+        dict(pie_teacher_id=str(uuid.UUID(int=0))),
+        dict(pie_teacher_id="AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"),
+        dict(local_approved=1), dict(is_employed=True), dict(stuhub_teacher_id=100),
+        dict(stuhub_teacher_id=100, is_employed=True, identity_source="other"),
+    ]:
+        with pytest.raises(app.HTTPException):
+            app.teacher_subject("lux", {**local, **delta})
+    with pytest.raises(app.HTTPException):
+        app.teacher_subject("other", local)

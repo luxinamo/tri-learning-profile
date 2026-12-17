@@ -9,7 +9,7 @@ import httpx
 
 from rules import NAMES, ROOT
 
-QA = json.loads((ROOT / "static/qna.json").read_text())
+QA = json.loads((ROOT / "qna.json").read_text())
 MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
 
 

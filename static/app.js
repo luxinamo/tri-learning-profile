@@ -5,7 +5,9 @@ const esc=x=>String(x??'').replace(/[&"<>']/g,c=>({'&':'&amp;','"':'&quot;',"'":
 const dt=t=>new Date(t*1000).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'});
 const groups=['2E','边缘智力','ADHD','谱系','读写障碍','天赋'];
 const friendly={'2E':'2E · 能力差异','边缘智力':'边缘智力 · 多项基础支持','ADHD':'ADHD · 注意与执行','谱系':'谱系倾向 · 互动与适应','读写障碍':'读写障碍 · 读写支持','天赋':'天赋 · 拓展学习'};
-const purpose='这是教学支持方向，不能用于确认或排除医学诊断。';
+let stopMotion;
+let openAfterLogin=staff&&['#qna','#qna-cross'].includes(location.hash)?location.hash:'';
+if(['#qna','#qna-cross'].includes(location.hash))history.replaceState({},'',location.pathname+location.search);
 let contextToken='';
 let restore=new URLSearchParams(location.hash.slice(1)).get('restore');
 if(restore)history.replaceState({},'',location.pathname);
@@ -15,7 +17,11 @@ const box=(name,title,checked=false)=>`<label class="check"><input type="checkbo
 const chips=types=>types.map(t=>`<span class="chip">${esc(t)}</span>`).join(' ')||'待补充观察';
 const titles=['在校学习','学习与日常表现','家庭期望','评估与材料','核对并提交'];
 function draw(html){
-  nav.innerHTML=(user?`<span class="name">${esc(user)}</span>`:'')+(staff&&user?button('查记录','home')+button('示例','demos'):'')+button('家长问答','faq')+(user?button('退出','exit'):'');
+  stopMotion?.();stopMotion=null;
+  $('header').hidden=!user;
+  main.classList.toggle('landing',!user);
+  nav.innerHTML=user?`<span class="name">${esc(user)}</span>`+
+    (staff?button('查记录','home')+button('示例','demos')+button('家长问答','faq'):'')+button('退出','exit'):'';
   main.innerHTML=html;window.scrollTo(0,0);message('');
 }
 function message(s,error=false){live.textContent=s;live.className=error?'error':'';if(error)window.liveTimer=setTimeout(()=>{live.textContent=''},5200)}
@@ -25,7 +31,7 @@ async function api(url,data={},blob=false){
   if(!r.ok){
     const err=await r.json().catch(()=>({}));
     if(!['enter','teacher'].includes(url)&&(r.status===401||(staff&&[403,409,503].includes(r.status)))){
-      user='';contextToken='';current=null;started=false;answers=null;files=[];phone='';historyRows=[];examples=null;returnPage=null;login()
+      user='';contextToken='';current=null;started=false;answers=null;files=[];phone='';historyRows=[];examples=null;qa=null;returnPage=null;login()
     }
     throw Error(err.detail|| (r.status===413?'文件过大，请缩小后重试。':'请求未完成，请稍后重试。'));
   }
@@ -33,26 +39,26 @@ async function api(url,data={},blob=false){
   return blob?r.blob():r.json();
 }
 function login(){
-  document.title=(staff?'教师查询':'家长评测')+' · 铁三角学习图谱';
+  document.title=(staff?'教师查询 · ':'')+'学习问题分型评测';
   draw(`<section class="entry">
-    <div class="story"><h1>${staff?'评测记录查询':'孩子的学习图谱'}</h1>
-    <p>${staff?'按家庭查找历次评测、报告和作品。':'从学习和日常表现中，找到适合孩子的下一步。'}</p>
-    <img class="art" src="assets/map.svg" alt="" /><div class="legend"><i></i>${staff?'教师工作台':'家长评测'}<span>铁三角教育</span></div></div>
+    <div class="story"><h1>学习问题分型评测</h1>
+    <p>${staff?'查询历次评测、报告和作品':'从日常表现中，找到孩子学习时卡住的地方'}</p>
+    <div class="art" aria-hidden="true"></div>
+    <button type="button" hidden class="motion" aria-label="暂停动画"></button></div>
     <form id="login" class="entryForm">
-    <h2>${staff?'教师登录':restore?'在本机恢复评测':'开始或查看评测'}</h2>
-    <p class="muted">${staff?'仅限在职且账号已启用的正式教师查询。':'再次查看时，请使用评测时的手机号、昵称和浏览器。'}</p>
+    <h2>${staff?'教师登录':restore?'在本机恢复评测':'家长登录'}</h2>
+    ${staff?'':'<p class="muted">查看已有记录，请使用上次评测时的浏览器。</p>'}
     ${staff?`<label>教师姓名或邮箱<input name="login" required maxlength="254" autocomplete="username" aria-describedby="loginHelp loginError"></label>
     <p id="loginError" role="alert" tabindex="-1"></p>`:`<label>家长手机号<input type="tel" name="phone" inputmode="numeric" pattern="1[3-9][0-9]{9}" autocomplete="tel-national" maxlength="11" required placeholder="11 位手机号"></label>
-    <label>孩子昵称<input name="nickname" required maxlength="28" placeholder="请勿使用真实姓名" autocomplete="off"></label>
-    ${box('consent','我是监护人，同意用以上信息关联评测。')}
-    <details class="privacy"><summary>隐私与换设备说明</summary>${privacy()}</details>`}
+    <label>孩子昵称<input name="nickname" required maxlength="28" placeholder="请输入孩子昵称" autocomplete="off"></label>`}
     <button class="primary full" type="submit">${staff?'进入查询站':'进入评测页'} <span aria-hidden="true">→</span></button>
-    ${staff?`<p class="muted" id="loginHelp"><span>首次使用这个浏览器，请先</span><a href="/dashboard/login" target="_blank" rel="noopener noreferrer">登录铁三角学生库 ↗</a></p>
+    ${staff?`<p class="muted" id="loginHelp"><span>首次使用这个浏览器，请先</span><a href="/dashboard/login" target="_blank" rel="noopener noreferrer">登录学生库 ↗</a></p>
     <a class="parentEntry" href="./">我是家长，去评测或查看结果 →</a>`:''}
     </form></section>`);
+  if(window.startProfileMotion)stopMotion=window.startProfileMotion($('.art'),$('.motion'));
+  else $('.art').innerHTML='<img alt="" src="assets/map.svg">';
   $('#login input[name=login]')?.addEventListener('input',()=>{$('#loginError').textContent=''})
 }
-function privacy(){return `<p>铁三角用手机号和昵称关联本机访问凭据。换设备前，请先在原设备的记录页生成一次性链接。公共设备上请选“退出并移除此设备”。</p><p>答卷、报告与作品用于教学，提交后所有获准的在职教师均可用完整手机号查阅。你可以在记录页删除。未提交的临时附件在 24 小时后清理。请遮住姓名、学校、证件号和人脸。</p><p>智能分析可选，开启后会将不含身份字段的评分、选项、目标和核对后的报告指标交给 DeepSeek。作品图片需另行同意。未经同意不发送原件。需要帮助请联系负责老师。</p>`}
 async function home(){
   if(staff){draw(`<section class="paper"><h1>按手机号查找评测</h1><form id="search" class="search"><input aria-label="家长手机号" type="tel" name="phone" placeholder="完整的家长手机号" maxlength="11" pattern="1[3-9][0-9]{9}" value="${esc(phone)}" required><button class="primary">查找记录</button></form><div id="rows">${phone?rows():'<p class="muted">仅限授权教学查阅。查询和附件下载均留有记录。</p>'}</div></section>`);return}
   const result=await api('history');
@@ -64,6 +70,7 @@ async function home(){
 }
 function rows(){return historyRows.length?`<div class="rows"><div class="row muted"><span>孩子昵称</span><span>评测时间</span><span>教学方向</span><span></span></div>${historyRows.map(r=>`<div class="row"><b>${esc(r.name)}</b><span>${dt(r.at)}</span><span>${chips(r.types)}</span>${button('查看结果','read','outline',r.id)}</div>`).join('')}</div>`:'<p>未找到这个手机号的评测，请核对号码。</p>'}
 function faq(list){
+  if(!staff||!user||!qa)return '';
   return list.map(i=>{
     const q=qa[i];
     if(!q)return '';
@@ -71,7 +78,13 @@ function faq(list){
     return `<details class="qa"><summary>${esc(q.q)}</summary><div class="answer">${answer}</div></details>`;
   }).join('');
 }
+async function openLibrary(filter='全部'){
+  if(!staff||!user)return;
+  qa=await api('qna');
+  library(filter)
+}
 function library(filter='全部'){
+  if(!staff||!user||!qa)return;
   const types=['全部',...groups,'交叉问题'];
   const titles=['全部','能力差异','基础理解','专注习惯','日常交往','阅读书写','拓展学习','交叉问题'];
   const filters=types.map((t,i)=>`<button type="button" class="${t===filter?'primary':'outline'}" data-action="filter" data-value="${esc(t)}" aria-pressed="${t===filter}">${titles[i]}</button>`).join('');
@@ -115,16 +128,15 @@ function attachments(){
   ${choice('attention','医院对注意缺陷多动障碍（ADHD）的评估，以最近一份为准')}
   ${input('med','用药名称或固定干预项目（选填）','text','maxlength="200"')}
   <h3>评估报告与韦氏分数页</h3>
-  <p>材料均可选。请先遮住姓名、学校、证件号和人脸。支持 JPG、PNG、HEIC、WebP、PDF、Word 和 ZIP，单份最多 32 MB，合计最多 8 份、64 MB。PDF 最多 24 页。压缩包请勿加密或嵌套。</p>
-  ${box('accept','我是监护人，同意铁三角加密保存本次答卷及所选材料，供获准的在职教师查阅和安排教学。',answers.accept)}
-  <details><summary>查看数据使用和删除说明</summary>${privacy()}</details>
+  <p>材料均可选。支持 JPG、PNG、HEIC、WebP、PDF、Word 和 ZIP，单份最多 32 MB，合计最多 8 份、64 MB。PDF 最多 24 页。压缩包请勿加密或嵌套。</p>
+  ${box('accept','同意保存答卷和上传的材料，供教学团队查阅。',answers.accept)}
   ${drop('report','上传评估报告或韦氏分数页')}
   <details ${answers.age||answers.low||answers.iq?'open':''}><summary>做过韦氏测评但没有报告，可手填</summary>
   <div class="grid">${input('age','测评时年龄（岁）','number','min="2" max="30" step="any"')}${input('iq','总智商','number','min="30" max="200"')}</div>
   ${[['low','最低'],['high','最高']].map(([k,n])=>`<div class="grid">${input(k+'Name',n+'项名称','text','placeholder="例如 工作记忆" maxlength="30"')}${input(k,n+'项指数分','number','min="30" max="170"')}</div>`).join('')}</details>
   <h3>近期作品（选填）</h3>
   <p>请选一件作品，如绘画或模型。多页文件只分析首页。实际用时请按观察填写，拿不准可以留空。</p>
-  ${box('imageConsent','同意将去除文件元数据的作品图交给 DeepSeek 分析结构和细节。请在上传前勾选，否则只供教师查看。',answers.imageConsent)}
+  ${box('imageConsent','用 DeepSeek 分析作品的结构和细节（选填，上传前勾选）。',answers.imageConsent)}
   ${drop('art','上传一件作品')}
   <div id="artInfo" ${files.some(f=>f.kind==='art')?'':'hidden'}>${input('artTime','实际投入时间（分钟，不含休息）','number','min="1" max="100000"')}${choice('solo','完成方式',['独立完成','有人帮助','不清楚'])}</div>`
 }
@@ -150,8 +162,7 @@ function summary(d){
 }
 function review(){
   return summary(answers)+`<h3>附带材料（${files.length}）</h3>${files.map(f=>`<p>${esc(f.name)} · ${f.kind==='report'?'确认 '+f.parts.filter((_,i)=>verified.has(f.id+':'+i)).length+' 份提取结果':'作品'}</p>`).join('')}
-  <h3>个性化建议</h3>${box('ai','同意将去身份的评分、具体表现、成绩档、目标、已确认的报告指标和获准的作品分析结果发送给 DeepSeek，生成教学建议。',answers.ai)}
-  <p class="muted">不勾选也可提交，仍可查看教学方向与家长问答。手机号、昵称、用药信息和报告原件不发送给模型。</p>`
+  <h3>个性化建议</h3>${box('ai','用 DeepSeek 根据去掉身份信息的答卷、成绩和已确认的材料分析结果生成学习建议（选填）。',answers.ai)}`
 }
 function edit(){
   const body=[basics,ratings,()=>choice('goals','您希望孩子有哪些进步？（可多选）',opts.goals,true),attachments,review];
@@ -172,7 +183,7 @@ function next(){
  }
  if(step===1)for(const x of items)if(!(x.id in answers.scores))missing('rate_'+x.id,'请评分或选择“不清楚”。');
  if(step===3&&!answers.attention)missing('attention','请按最近一次评估选择，未评估可以选“不清楚”。');
- if(step===3&&!answers.accept)missing('accept','提交前请确认监护人授权。');
+ if(step===3&&!answers.accept)missing('accept','请确认是否同意保存答卷和材料。');
  if(step<4){step++;edit();return}
  return submit()
 }
@@ -189,7 +200,7 @@ async function upload(kind,list){
  if(files.length+a.length>8||[...a,...files].reduce((n,x)=>n+x.size,0)>64*1024*1024)throw Error('最多 8 份，合计不超过 64 MB。');
  for(const f of a){
    if(f.size>32*1024*1024)throw Error('单份文件不能超过 32 MB。');
-   const fd=new FormData();fd.append('file',f);fd.append('kind',kind);fd.append('consent',!!answers.imageConsent);fd.append('guardian',true);
+   const fd=new FormData();fd.append('file',f);fd.append('kind',kind);fd.append('consent',!!answers.imageConsent);fd.append('guardian',answers.accept);
    message('正在处理 '+f.name+'…');
    files.push(await api('file',fd));fileList();
  }
@@ -224,14 +235,15 @@ let current;
 const readPayload=id=>({id,phone,teacher:staff});
 async function readRecord(id){
   current=await api('read',readPayload(id));const c=current,r=c.result;
+  if(staff)qa=await api('qna');
   draw(`<section class="paper report">${button('← 返回记录','home')}
-  <h1>${esc(c.name)}的学习图谱</h1><p class="muted">${dt(c.at)} · ${purpose}</p>
+  <h1>${esc(c.name)}的评测结果</h1><p class="muted">${dt(c.at)}</p>
   <div class="result"><h2>${r.types.map(x=>'<span>'+esc(friendly[x])+'</span>').join('')||'再观察几个具体情境'}</h2>
   ${r.evidence.map(t=>`<p>${esc(t)}</p>`).join('')}</div>
   ${r.facts.length?'<h3>这次较明显的表现</h3>'+r.facts.map(f=>`<p>${esc(f)}</p>`).join(''):''}
   ${r.flags.map(t=>`<p class="note">${esc(t)}</p>`).join('')}
-  ${r.plan?`<h3>可以这样试一次</h3><small>DeepSeek 生成的教学建议${r.comparison.length?' · '+esc(r.comparison.join(' / ')):''}</small><p>${esc(r.plan)}</p><p>${esc(r.observe)}</p>`:`<p class="muted">${r.aiState==='未授权'?'本次使用问卷规则和教学问答。':'智能建议暂未生成，以下按教学规则匹配。'}</p>`}
-  <h2>适合这次情况的问答</h2>${faq(r.qa)}
+  ${r.plan?`<h3>可以这样试一次</h3><small>DeepSeek 生成的教学建议${r.comparison.length?' · '+esc(r.comparison.join(' / ')):''}</small><p>${esc(r.plan)}</p><p>${esc(r.observe)}</p>`:r.aiState==='未授权'?'':'<p class="muted">个性化建议暂未生成。</p>'}
+  ${staff&&r.qa?.length?'<h2>适合这次情况的问答</h2>'+faq(r.qa):''}
   <details><summary>本次答卷与项间分差</summary>${summary(c.answers)}
   <h3>同一孩子的项间分差</h3><dl>${Object.entries(r.patterns).map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${v>0?'+':''}${v}</dd></div>`).join('')}</dl>
   <p>正值表示前项评分较高。执行项取书写、读题、学习分心、遗忘，理解项取计算、表达、听后处理。缺项不计算。</p></details>
@@ -243,7 +255,7 @@ async function readRecord(id){
   $('.qa')?.setAttribute('open','')
 }
 function showDemos(t=groups[0]){
- draw(`<section class="paper">${button('← 返回查询','home')}<h1>教学案例</h1><p>来自铁三角真实档案的去标识节选。每组两例，旧表和新问卷题目不同，不能用这些节选还原完整评测。天赋组是高成绩、高认知表现的候选对照。</p>
+ draw(`<section class="paper">${button('← 返回查询','home')}<h1>教学案例</h1><p>每组两例，选自去掉身份信息的真实档案。天赋组采用成绩与认知表现双高的对照案例。</p>
  <div class="filters">${groups.map(x=>button(x,'demoType',x===t?'primary':'outline',x)).join('')}</div>
  ${examples.filter(x=>x.group===t).map((x,i)=>`<article><h2>${t} · 案例 ${i+1}</h2><small>${esc(x.note)}</small><h3>${esc(x.subject)}</h3><p>${esc(x.facts.join('　'))}</p><p>${esc(x.lesson)}</p></article>`).join('')}
  ${faq(qa.flatMap((x,i)=>x.for.includes(t)?[i]:[]))}</section>`)
@@ -271,8 +283,12 @@ document.addEventListener('submit',e=>{
  e.preventDefault();const f=e.target;const d=Object.fromEntries(new FormData(f));
  run(async()=>{
   if(f.id==='login'){
-    const res=await api(staff?'teacher':'enter',staff?d:{...d,consent:!!d.consent,transfer:restore});
-    user=res.name;restore=null;await home()
+    const res=await api(staff?'teacher':'enter',staff?d:{...d,transfer:restore});
+    user=res.name;restore=null;await home();
+    if(staff&&openAfterLogin){
+      const filter=openAfterLogin==='#qna-cross'?'交叉问题':'全部';
+      openAfterLogin='';returnPage=home;await openLibrary(filter)
+    }
   }else if(f.id==='search'){phone=d.phone;historyRows=[];$('#rows').textContent='正在查找…';try{await search()}catch(err){if($('#rows'))$('#rows').textContent='查询未完成。';throw err}}
   else await next()
  })
@@ -281,11 +297,15 @@ document.addEventListener('click',e=>{
  const btn=e.target.closest('[data-action]');if(!btn)return;
  const {action:k,value:v}=btn.dataset;
  run(async()=>{
-  if(k==='faq'){
-   if(!$('.filters')||!main.querySelector('.qa')||$('.filters [data-action=demoType]'))returnPage=started?edit:!user?login:current&&$('.report')?()=>readRecord(current.id):home;
-   library()
-  }else if(k==='filter'){library(v);$('.topics [aria-pressed=true]').focus({preventScroll:true})}
-  else if(k==='back')await (returnPage||login)()
+  if(k==='faq'&&staff&&user){
+   if(!$('.topics')){
+     const demo=$('.filters [data-action=demoType].primary');
+     if(current&&$('.report'))returnPage=readRecord.bind(null,current.id);
+     else returnPage=demo?showDemos.bind(null,demo.dataset.value):home
+   }
+   await openLibrary()
+  }else if(k==='filter'&&staff&&user){library(v);$('.topics [aria-pressed=true]').focus({preventScroll:true})}
+  else if(k==='back'&&staff&&user)await (returnPage||home)()
   else if(k==='home')await home()
   else if(k==='start')newForm()
   else if(k==='prev'&&step===0){if(confirm('离开会清空未提交的答案。确定返回？')){started=false;await home()}}
@@ -304,7 +324,7 @@ document.addEventListener('click',e=>{
   }else if(k==='download'){
     const blob=await api('read',{...readPayload(current.id),file:v},true),u=URL.createObjectURL(blob);
     const a=document.createElement('a');a.href=u;a.download=current.files.find(x=>x.id===v).name;a.click();setTimeout(()=>URL.revokeObjectURL(u),10000)
-  }else if(k==='demos'){examples=await api('examples');showDemos()}
+  }else if(k==='demos'&&staff&&user){examples=await api('examples');qa=await api('qna');showDemos()}
   else if(k==='demoType')showDemos(v)
  })
 });
@@ -316,11 +336,6 @@ for(const k of ['dragover','dragleave','drop'])document.addEventListener(k,e=>{
 });
 window.addEventListener('beforeunload',e=>{if(started){e.preventDefault();e.returnValue=''}});
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
-Promise.all(['form','qna'].map(k=>fetch('assets/'+k+'.json').then(r=>r.json()))).then(data=>{
- [form,qa]=data;opts=form.options;items=form.items;
- if(location.hash==='#qna'||location.hash==='#qna-cross'){
-   const cross=location.hash==='#qna-cross';
-   history.replaceState({},'',location.pathname+location.search);
-   library(cross?'交叉问题':'全部');
- }else login()
+fetch('assets/form.json').then(r=>r.json()).then(data=>{
+ form=data;opts=form.options;items=form.items;login()
 }).catch(()=>message('问卷未加载，请刷新页面重试。',true))

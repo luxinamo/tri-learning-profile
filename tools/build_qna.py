@@ -1,4 +1,4 @@
-"""用本机话术库核验选段。公开问答和内部核对表分开生成。"""
+"""用本机话术库核验选段。教师问答和内部核对表分开生成。"""
 import argparse
 import hashlib
 import json
@@ -126,7 +126,7 @@ def render(source):
             raise ValueError(f"交叉问答缺少原库交叉标注 {question}")
         internal.append({"question": question, "sources": sources})
     return {name: json.dumps(value, ensure_ascii=False, indent=2) + "\n"
-            for name, value in [("static/qna.json", rows), ("tools/qna_sources.json", internal)]}
+            for name, value in [("qna.json", rows), ("tools/qna_sources.json", internal)]}
 
 
 if __name__ == "__main__":

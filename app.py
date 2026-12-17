@@ -13,6 +13,7 @@ import unicodedata
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from urllib.parse import quote
+from uuid import UUID
 
 import httpx
 from cryptography.fernet import Fernet
@@ -20,7 +21,7 @@ from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-from advice import artwork, credential, recommend
+from advice import QA, artwork, credential, recommend
 from rules import ROOT, classify, need, validate
 
 BASE = "/learning-profile/"
@@ -226,14 +227,54 @@ def session(req, resp, role, sub, info):
     resp.headers["X-Profile-Context"] = digest("context:" + tok)
 
 
-BROWSER_HELP = "请在这个浏览器里用本人账号登录铁三角学生库，再回到这里重试。"
+BROWSER_HELP = "请在这个浏览器里用本人账号登录学生库，再回到这里重试。"
+LOCAL_BROWSER_HELP = "请用原来已登记的浏览器登录学生库，再回来重试。新设备请联系管理员。"
 TEACHER_HELP = "未能确认教师身份。请核对姓名或改用登记邮箱。仍无法登录，请联系管理员核对账号。"
 VERIFY_DOWN = "教师登录服务暂时不可用，请稍后重试。"
 
 
+def teacher_subject(login, teacher):
+    # Local approval is issued by the private verifier only after it has checked
+    # the pinned account pair and this browser. A name on its own grants nothing.
+    t = teacher
+    check(t.get("active") is True and t.get("blocked") is False, 403, TEACHER_HELP)
+    if t.get("identity_source") == "pie_local":
+        key = t.get("pie_teacher_id")
+        check(
+            login == t.get("name") == "lux"
+            and t.get("local_approved") is True
+            and "stuhub_teacher_id" not in t
+            and "is_employed" not in t
+            and type(t.get("epoch")) is int
+            and t["epoch"] >= 0
+            and type(key) is str
+            and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", key)
+            and UUID(key).int != 0,
+            403,
+            TEACHER_HELP,
+        )
+        return "local:pie:" + key
+
+    ident = t.get("stuhub_teacher_id")
+    check(
+        "identity_source" not in t
+        and "pie_teacher_id" not in t
+        and "local_approved" not in t
+        and type(ident) is int
+        and ident > 0
+        and t.get("is_employed") is True
+        and str(t.get("epoch", "")).strip()
+        and t.get("epoch") is not None,
+        403,
+        TEACHER_HELP,
+    )
+    return str(ident)
+
+
 def verify_teacher(req, login):
     browser = req.cookies.get("pie_web_browser", "")
-    check(browser, 403, BROWSER_HELP)
+    browser_help = LOCAL_BROWSER_HELP if login == "lux" else BROWSER_HELP
+    check(browser, 403, browser_help)
     try:
         token = credential("PROFILE_TEACHER_VERIFY_TOKEN_FILE", "teacher-verify-token")
         resp = httpx.post(
@@ -247,7 +288,7 @@ def verify_teacher(req, login):
             code = resp.json().get("error")
             if resp.status_code == 403:
                 if code == "browser_unregistered":
-                    raise HTTPException(403, BROWSER_HELP)
+                    raise HTTPException(403, browser_help)
                 if code == "teacher_forbidden":
                     raise HTTPException(403, TEACHER_HELP)
             elif code == "teacher_email_ambiguous":
@@ -258,19 +299,7 @@ def verify_teacher(req, login):
         if resp.status_code != 200:
             raise HTTPException(503, VERIFY_DOWN)
         t = resp.json()["teacher"]
-        ident = t["stuhub_teacher_id"]
-        check(
-            type(ident) is int
-            and ident > 0
-            and t["active"] is True
-            and t["blocked"] is False
-            and t["is_employed"] is True
-            and str(t["epoch"]).strip()
-            and t["epoch"] is not None,
-            403,
-            TEACHER_HELP,
-        )
-        return str(ident), dict(
+        return teacher_subject(login, t), dict(
             login=login, name=t["name"], epoch=str(t["epoch"]), browser=digest(browser)
         )
     except HTTPException:
@@ -328,7 +357,7 @@ def front():
 def assets(filename: str):
     check(
         filename
-        in ("app.js", "theme.css", "form.json", "qna.json", "logo.svg", "map.svg"),
+        in ("app.js", "motion.js", "theme.css", "form.json", "map.svg"),
         404,
         "文件不存在。",
     )
@@ -341,10 +370,7 @@ def login(req: Request, d: dict):
     no = phone(d.get("phone"))
     need(isinstance(d.get("nickname"), str), "请填写孩子昵称。")
     nickname = unicodedata.normalize("NFKC", str(d.get("nickname", ""))).strip()
-    need(
-        1 <= len(nickname) <= 28 and d.get("consent") is True,
-        "请填写昵称并确认监护人授权。",
-    )
+    need(1 <= len(nickname) <= 28, "请填写孩子昵称，最多 28 个字。")
     family = digest(no + "|" + nickname.casefold())
     device = req.cookies.get("lp_device") or uid()
     with db() as c:
@@ -393,6 +419,13 @@ def teacher(req: Request, d: dict):
     session(req, resp, "teacher", ident, info)
     audit(ident, "login", ident)
     return resp
+
+
+@app.post(API + "qna")
+def teacher_qna(req: Request):
+    teacher_id, _ = who(req, "teacher")
+    audit(teacher_id, "qna", "library")
+    return QA
 
 
 @app.post(API + "exit")
@@ -666,6 +699,9 @@ def read(req: Request, d: dict):
                     + quote(unseal(f[1])["name"], safe="")
                 },
             )
+        if not staff:
+            # Match indices stay on the stored report for teachers, including older reports.
+            r["result"].pop("qa", None)
         return dict(**r, at=row["at"], name=unseal(row["name"]), id=row["id"])
 
 

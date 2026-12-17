@@ -1,4 +1,4 @@
-"""公开稿与出处分离，历史位置和交叉匹配保持一致。"""
+"""教师回答与出处分离，历史位置和交叉匹配保持一致。"""
 import json
 import os
 import re
@@ -10,7 +10,7 @@ from tools.build_qna import PICKS, ROOT, read_copy, render
 
 
 def test_parent_copy():
-    rows = json.loads((ROOT / "static/qna.json").read_text(encoding="utf-8"))
+    rows = json.loads((ROOT / "qna.json").read_text(encoding="utf-8"))
     assert rows == read_copy()
     doc = (ROOT / "QNA.md").read_text(encoding="utf-8")
     public = doc + json.dumps(rows, ensure_ascii=False)
