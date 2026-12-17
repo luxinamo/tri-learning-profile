@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 import advice
-from extract import select
+from extract import preview_findings, select
 from rules import FLAGS, ITEMS, OPT, W4, W5, classify, validate
 
 tmp = tempfile.TemporaryDirectory()
@@ -271,9 +271,42 @@ def test_full(monkeypatch):
     b = teacher.post(app.API + "read", json=dict(search, id=i, file=key))
     assert b.content == bundle
     post(teacher, "read", dict(search, id=i, phone="19900000002"), 404)
+    today = dict(teacher=True, today=True)
+    post(c, "history", today, 401)
+    post(c, "history", {"today": True}, 403)
+    post(c, "read", dict(id=i, file=key, preview=True), 403)
+    post(teacher, "history", dict(today, phone=login["phone"]), 422)
+    at = post(teacher, "read", dict(search, id=i))["at"]
+    start = (at + 28800) // 86400 * 86400 - 28800
+    with monkeypatch.context() as clock:
+        clock.setattr(app, "shanghai_day", lambda: (start, start + 86400))
+        with app.db() as conn:
+            for rid, dt in (("first", 0), ("last", 86399), ("before", -1), ("after", 86400)):
+                conn.execute("INSERT INTO records SELECT ?,owner,?,payload FROM records WHERE id=?",
+                             (rid, start + dt, i))
+        day = post(teacher, "history", today)
+        subset = [r for r in day["rows"] if r["name"] == login["nickname"]]
+        assert {r["id"] for r in subset} == {"first", i, "last"}
+        assert [r["at"] for r in subset] == sorted((start, at, start + 86399), reverse=True)
+        assert all(set(r) == {"at", "name", "types", "id"} for r in day["rows"])
+        assert day["people"] == len({r["name"] for r in day["rows"]})
+        assert post(teacher, "read", dict(today, id=i))["result"] == teacher_result
+        for rid in ("before", "after"):
+            post(teacher, "read", dict(today, id=rid), 404)
+        page = post(teacher, "read", dict(today, id=i, file=key, preview=True))[0]
+        assert page["page"] is None and "言语理解" in page["excerpt"]
+        assert "明确诊断 ADHD" in page["flags"] and page["indices"]["加工速度"] == 84
+        assert teacher.post(app.API + "read", json=dict(today, id=i, file=key)).content == bundle
+        clock.setattr(app, "shanghai_day", lambda: (start + 86400, start + 172800))
+        post(teacher, "read", dict(today, id=i), 404)
+        post(teacher, "read", dict(today, id=i, file=key, preview=True), 404)
+        assert post(teacher, "read", dict(search, id=i))["result"] == teacher_result
+        with app.db() as conn:
+            conn.execute("DELETE FROM records WHERE id IN ('first','last','before','after')")
     data["blocked"] = True
     post(teacher, "qna", code=403)
     post(teacher, "history", search, 403)
+    post(teacher, "history", today, 403)
     data.update(blocked=False, epoch=2)
     post(teacher, "qna", code=403)
     post(teacher, "read", dict(search, id=i), 403)
@@ -545,14 +578,12 @@ def demo_pack(tmp_path, monkeypatch):
         computed = classify(a)
         label = (computed["types"] or ["待补充观察"])[0]
         files = [
-            dict(id=f"{i}-{kind}", name=kind, kind=kind, size=2)
+            dict(id=f"{i}-{kind}", name=kind+".png", kind=kind, size=2)
             for kind in ("report", "art")
         ]
-        files[0].update(
-            name="家长量表原始评分.pdf",
-            parts=[{}],
-            lines=[f"{label}　{legacy[k]} 分" for k, label in app.LEGACY_ITEMS.items()],
-        )
+        files[0].update(parts=[], teacherOnly=True)
+        if i == 0:
+            files.pop(0)
         rows.append(
             dict(
                 phone=str(10000000001 + i),
@@ -631,7 +662,11 @@ def test_demonstration_logins_and_material_isolation(demo_pack):
         assert not any("parts" in f for f in unlocked["files"])
         assert len(unlocked["answers"]["scores"]) == 25
         assert post(c, "history", dict(demo=True))["latest"] == unlocked["roles"]
-        for j, f in enumerate(unlocked["files"]):
+        assert [f["kind"] for f in unlocked["files"]] == ["art"]
+        for j, f in enumerate(r["record"]["files"]):
+            if f.get("teacherOnly"):
+                post(c, "read", dict(d, file=f["id"]), 404)
+                continue
             response = c.post(app.API + "read", json=dict(d, file=f["id"]))
             assert response.status_code == 200 and response.content == bytes([i, j])
             assert "no-store" in response.headers["cache-control"]
@@ -723,7 +758,7 @@ def test_demo_account_switch_and_invalid_pack(demo_pack):
 
 
 @pytest.mark.parametrize(
-    "change", ["score", "new", "pdf", "target", "legacy", "detail", "report"]
+    "change", ["score", "new", "target", "legacy", "detail", "report"]
 )
 def test_demo_replay_rejects_altered_records(demo_pack, change):
     import copy
@@ -734,8 +769,6 @@ def test_demo_replay_rejects_altered_records(demo_pack, change):
         rec["answers"]["scores"]["mood"] = 2
     elif change == "new":
         rec["answers"]["scores"]["logic"] = 9
-    elif change == "pdf":
-        rec["files"][0]["lines"][0] = "情绪　2 分"
     elif change == "target":
         rec["result"]["types"] = ["天赋"]
     elif change == "legacy":
@@ -816,3 +849,11 @@ def test_unconfirmed_report_never_reaches_evidence_or_model(monkeypatch):
     assert len(calls) == 2 and calls[0]["指数差"] == []
     assert all("韦氏" not in data for data in calls)
     post(c, "remove", {"id": entry["id"]})
+
+def test_teacher_report_findings_separate_from_classification():
+    assert set(preview_findings("临床诊断：ASD、ADHD")) == {FLAGS[1], "明确诊断 ADHD"}
+    assert preview_findings("临床诊断：排除ADHD") == [FLAGS[0]]
+    assert preview_findings("诊断：1、注意缺陷与多动障碍") == ["明确诊断 ADHD"]
+    for text in ("诊断：疑似ASD", "家长转述：ADHD", "诊断：ADHD待查", "家族史：ADHD"):
+        assert not preview_findings(text)
+    assert not select("诊断：ADHD")["flags"]

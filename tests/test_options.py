@@ -176,3 +176,13 @@ def test_report_image_checker_requires_composite_column():
             read_result(json.dumps({**row, **replacement}))
     empty = {"column": "", "indices": {}, "flags": ["确诊书写障碍"]}
     assert read_result(json.dumps(empty)) == empty
+
+
+def test_artwork_observation_punctuation_and_restricted_details(monkeypatch):
+    scores = dict(valid=True, complexity=5, detail=4, features=["重复单元"])
+    raw = dict(scores, observation="窗格成行排列；门窗边框需要对齐。")
+    monkeypatch.setattr(advice, "chat", lambda *_: raw)
+    assert advice.artwork("mock") == dict(scores, observation="窗格成行排列，门窗边框需要对齐。")
+    for line in ("足以排除多动症的诊断", "已经独立绘制两小时", "文字" * 33, "<script>"):
+        raw["observation"] = line
+        assert advice.artwork("mock") == scores

@@ -654,7 +654,7 @@ _ENGLISH = dict(
 _ENGLISH["PERCEPTUALREASONING"] = W4[1]
 
 
-def _flags(lines):
+def _flags(lines, *, include_attention=False):
     lines = [line for line in lines if line]
     flags = set()
     for i, line in enumerate(lines):
@@ -706,6 +706,8 @@ def _flags(lines):
                 term = re.sub(r"^(?:确诊为?|明确诊断|诊断为?):?", "", term)
                 if _ASD.fullmatch(term):
                     flags.add(FLAGS[1])
+                elif include_attention and re.fullmatch(_ADHD, term):
+                    flags.add("明确诊断 ADHD")
                 elif term in ("书写障碍", "书写表达障碍"):
                     flags.add(FLAGS[2])
     return sorted(flags)
@@ -1123,7 +1125,59 @@ def select(text, *, checked_table=False):
     }
 
 
-def scan(data, ext, art=False, nested=False):
+def preview_findings(text):
+    """Display-only findings. Keep ADHD inclusion out of the original score parser."""
+    lines = [_compact(line) for line in text.splitlines()]
+    # Some hospital forms put an enumerated diagnosis below the heading.
+    clean = []
+    for line in lines:
+        line = re.sub(r"^(临床诊断|诊断|最终诊断|诊断信息|疾病诊断):", "诊断:", line)
+        line = re.sub(r"^(诊断:)1[.、]", r"\g<1>", line)
+        if clean and clean[-1] == "诊断:":
+            line = re.sub(r"^1[.、]", "", line)
+        line = re.sub(r";2[.、];?$", "", line)
+        clean.append(line.replace("注意缺陷与多动障碍", "注意缺陷多动障碍").replace(
+            "注意缺陷和多动障碍", "注意缺陷多动障碍"))
+    return _flags(clean, include_attention=True)
+
+
+def preview_image(image):
+    buf = io.BytesIO()
+    image.thumbnail((1700, 1900))
+    ImageOps.exif_transpose(image).convert("RGB").save(buf, "JPEG", quality=90)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def preview_page(data, ext, number, media, part, item, nested):
+    flags = preview_findings(part)
+    if not (item["indices"] or flags):
+        return None
+    record = dict(page=number + 1, indices=item["indices"], flags=flags)
+    if nested:
+        record["member"] = count
+    if ext == "pdf":
+        import pypdfium2 as pdf
+        with pdf.PdfDocument(data) as doc:
+            page = doc[number]
+            w, h = page.get_size()
+            scale = min(2.5, 1800 / max(w, h))
+            record["image"] = preview_image(page.render(scale=scale).to_pil())
+    elif ext in IMAGES or number in media:
+        with Image.open(io.BytesIO(media.get(number, data))) as im:
+            record["image"] = preview_image(im)
+    else:
+        # Native Word paragraphs have no stable physical page number.
+        record["page"] = None
+        lines = part.splitlines()
+        relevant = re.compile(r"理解|加工速度|视觉空间|流体推理|知觉推理|工作记忆|指数|诊断|确诊|注意缺陷|多动|孤独症|自闭症|谱系|ADHD|ASD|VCI|VSI|FRI|PRI|WMI|PSI", re.I)
+        matches = [i for i, line in enumerate(lines) if relevant.search(line)]
+        record["excerpt"] = "\n".join(
+            line for i, line in enumerate(lines) if any(abs(i - j) <= 1 for j in matches[:40])
+        )[:3000]
+    return record
+
+
+def scan(data, ext, art=False, nested=False, views=None):
     global count
     if not data or len(data) > 32 * M:
         raise ValueError
@@ -1138,7 +1192,7 @@ def scan(data, ext, art=False, nested=False):
                 ):
                     continue
                 res.extend(
-                    scan(z.read(f), f.filename.split(".")[-1].lower(), art, True)
+                    scan(z.read(f), f.filename.split(".")[-1].lower(), art, True, views)
                 )
         if not res:
             raise ValueError
@@ -1147,6 +1201,7 @@ def scan(data, ext, art=False, nested=False):
     if count > 12:
         raise ValueError
     parts = []
+    media = {}
     if ext in IMAGES:
         with Image.open(io.BytesIO(data)) as im:
             if im.format != IMAGES[ext] and not (
@@ -1212,7 +1267,10 @@ def scan(data, ext, art=False, nested=False):
             parts = ["\n".join(parts)] if parts else []
             for f in z.namelist():
                 if f.startswith("word/media/") and f.split(".")[-1].lower() in IMAGES:
-                    with Image.open(io.BytesIO(z.read(f))) as im:
+                    image_data = z.read(f)
+                    if views is not None:
+                        media[len(parts)] = image_data
+                    with Image.open(io.BytesIO(image_data)) as im:
                         parts.append(sample(im, art))
     elif ext == "doc" and data.startswith(bytes.fromhex("d0cf11e0a1b11ae1")):
         if not art:
@@ -1234,13 +1292,17 @@ def scan(data, ext, art=False, nested=False):
     # page must not borrow a number, a version or a diagnosis from another.
     result = []
     remaining = 200000
-    for part in parts:
+    for number, part in enumerate(parts):
         if remaining <= 0:
             break
         part, confirmed = part if isinstance(part, tuple) else (part, None)
         item = select(part[:remaining])
         if confirmed is not None:
             item["indices"] = confirmed if len(part) <= remaining else {}
+        if views is not None and sum(len(v.get("image", "")) for v in views) < 16 * M:
+            view = preview_page(data, ext, number, media, part[:remaining], item, nested)
+            if view:
+                views.append(view)
         remaining -= len(part)
         if (item["indices"] or item["flags"]) and item not in result:
             result.append(item)
@@ -1252,9 +1314,10 @@ if __name__ == "__main__":
         resource.setrlimit(resource.RLIMIT_CPU, (60, 61))
         if sys.platform == "linux":
             resource.setrlimit(resource.RLIMIT_AS, (1500 * M, 1500 * M))
+        views = [] if sys.argv[2] == "preview" else None
         result = scan(
-            sys.stdin.buffer.read(32 * M + 1), sys.argv[1], sys.argv[2] == "art"
+            sys.stdin.buffer.read(32 * M + 1), sys.argv[1], sys.argv[2] == "art", views=views
         )
-        print(json.dumps(result, ensure_ascii=False))
+        print(json.dumps(views if views is not None else result, ensure_ascii=False))
     except Exception:  # noqa: BLE001 - no document details leave this worker
         sys.exit(2)

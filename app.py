@@ -573,6 +573,7 @@ def family_record(payload):
         "files": [
             {key: f[key] for key in ("id", "name", "size", "kind")}
             for f in payload["files"]
+            if not f.get("teacherOnly")
         ],
     }
 
@@ -683,10 +684,45 @@ def require_role_view(req: Request, *, saved: bool = False):
     )
 
 
+def shanghai_day():
+    offset = 8 * 3600
+    start = (stamp() + offset) // 86400 * 86400 - offset
+    return start, start + 86400
+
+
+def today_view(d):
+    if d.get("today") is not True:
+        return False
+    check(d.get("teacher") is True, 403, "请登录教师查询站。")
+    need(not d.get("phone") and not d.get("demo"), "请重新选择查询范围。")
+    return True
+
+
+def todays_records(ident):
+    start, end = shanghai_day()
+    audit(ident, "today", str(start))
+    seen = set()
+    rows = []
+    with db() as c:
+        for r in c.execute(
+            "SELECT r.id,r.at,o.name,r.payload,o.family FROM records r "
+            "JOIN owners o ON r.owner=o.id WHERE r.at>=? AND r.at<? "
+            "ORDER BY r.at DESC,r.rowid DESC",
+            (start, end),
+        ):
+            seen.add(r["family"])
+            rows.append(dict(id=r["id"], at=r["at"], name=unseal(r["name"]),
+                             types=unseal(r["payload"])["result"]["types"]))
+    return dict(rows=rows, people=len(seen))
+
+
 @app.post(API + "history")
 def history(req: Request, d: dict):
     staff = d.get("teacher") is True
     ident, info, demo = record_owner(req, d)
+    if today_view(d):
+        rate(req, "today", 240)
+        return todays_records(ident)
     if not staff:
         require_role_view(req)
     if demo:
@@ -749,6 +785,11 @@ def history(req: Request, d: dict):
 def read(req: Request, d: dict):
     staff = d.get("teacher") is True
     whoid, _, demo = record_owner(req, d)
+    today = today_view(d)
+    preview = d.get("preview") is True
+    if preview:
+        check(staff and not demo and d.get("file"), 403, "请重新选择报告。")
+        rate(req, "preview", 300)
     need(
         type(d.get("id")) is str and type(d.get("file", "")) is str, "请检查记录编号。"
     )
@@ -761,16 +802,14 @@ def read(req: Request, d: dict):
             "SELECT o.phone,o.name,r.* FROM records r JOIN owners o ON r.owner=o.id WHERE r.id=?",
             (d.get("id"),),
         ).fetchone()
-        check(
-            row
-            and (
-                row["phone"] == phone(d.get("phone"))
-                if staff
-                else row["owner"] == whoid
-            ),
-            404,
-            "未找到该记录。",
-        )
+        if today:
+            start, end = shanghai_day()
+            allowed = row and start <= row["at"] < end
+        elif staff:
+            allowed = row and row["phone"] == phone(d.get("phone"))
+        else:
+            allowed = row and row["owner"] == whoid
+        check(allowed, 404, "未找到该记录。")
         r = unseal(row["payload"])
         if staff:
             audit(whoid, "read", row["id"])
@@ -780,6 +819,11 @@ def read(req: Request, d: dict):
                 (row["id"], row["owner"], d["file"]),
             ).fetchone()
             check(f, 404, "未找到附件。")
+            if preview:
+                info = unseal(f["info"])
+                check(info["kind"] == "report", 404, "未找到报告。")
+                audit(whoid, "preview", d["file"])
+                return process(BOX.decrypt(f["data"]), info["name"].rsplit(".", 1)[-1].lower(), "preview", False)
             if staff:
                 audit(whoid, "file", d["file"])
             return Response(
@@ -839,13 +883,6 @@ def check_replay(rec):
         all(n is None for k, n in a["scores"].items() if k not in legacy),
         "旧表没有该项评分",
     )
-    lines = [f"{label}　{legacy[k]} 分" for k, label in LEGACY_ITEMS.items()]
-    sheets = [
-        f
-        for f in rec["files"]
-        if f["name"] == "家长量表原始评分.pdf" and f["kind"] == "report"
-    ]
-    need(len(sheets) == 1 and sheets[0]["lines"] == lines, "原表与附件记录不一致")
     need(
         not a.get("ai") and not a.get("imageConsent") and not rec["works"],
         "请核对演示材料",
@@ -906,8 +943,9 @@ def load_demos(path, version):
             and 12 <= len(row["nickname"]) <= 28
             and row["group"] == (directions[0] if directions else "待补充观察")
             and sum(f["kind"] == "art" for f in fs) == 1
-            and len(fs) >= 2
-            and {f["kind"] for f in fs} == {"report", "art"}
+            and all(f["kind"] in ("art", "report") for f in fs)
+            and all(f["name"].lower().endswith((".jpg", ".jpeg", ".webp", ".png")) for f in fs)
+            and all(f["kind"] != "art" or not f.get("teacherOnly") for f in fs)
             and len(fs) == len(row["attachments"])
             and {f["id"] for f in fs} == set(row["attachments"])
         ):
@@ -967,7 +1005,7 @@ def demo_read(row, d):
     check(rec["id"] == d.get("id"), 404, "未找到该记录。")
     if d.get("file"):
         f = next((x for x in rec["files"] if x["id"] == d["file"]), None)
-        check(f, 404, "未找到附件。")
+        check(f and (not f.get("teacherOnly") or d.get("teacher") is True), 404, "未找到附件。")
         content = base64.b64decode(row["attachments"][f["id"]], validate=True)
         check(len(content) == f["size"], 503, "附件不完整，请联系管理员。")
         return Response(

@@ -485,3 +485,23 @@ def test_two_line_actual_score_header_and_physical_row_cross_checks(monkeypatch)
         "视觉空间": 115,
         "流体推理": 130,
     }
+
+
+def test_report_previews_use_corresponding_original_page_only(monkeypatch):
+    import base64
+
+    stream = io.BytesIO()
+    pages = [Image.new("RGB", (170, 200), color) for color in ("white", "red", "blue")]
+    pages[0].save(stream, "PDF", save_all=True, append_images=pages[1:])
+    lines = iter(("家长转述：ADHD", "诊断：ADHD", "WISC-IV\n言语理解 108\n加工速度 85"))
+    monkeypatch.setattr(extract, "sample", lambda im, art: next(lines))
+    views = []
+    records = extract.scan(stream.getvalue(), "pdf", views=views)
+    assert [v["page"] for v in views] == [2, 3]
+    assert views[0]["flags"] == ["明确诊断 ADHD"] and not views[0]["indices"]
+    assert views[1]["indices"] == {"言语理解": 108, "加工速度": 85}
+    assert records == [{"flags": [], "indices": views[1]["indices"]}]
+    for v, channel in zip(views, (0, 2)):
+        with Image.open(io.BytesIO(base64.b64decode(v["image"]))) as image:
+            assert image.getpixel((10, 10))[channel] > 245
+            assert image.getpixel((10, 10))[2 - channel] < 10

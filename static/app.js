@@ -13,7 +13,7 @@ function portraits(roles,empty=false){
     <div class="portraitText"><h2>${esc(r.name)}</h2><strong>${esc(r.theme)}</strong><p>${esc(r.story)}</p><p>${esc(r.practice)}</p></div>
     </article>`).join('')}</div>`
 }
-let stopMotion;
+let stopMotion,onLeave;
 let openAfterLogin=staff&&['#qna','#qna-cross','#demos'].includes(location.hash)?location.hash:'';
 if(['#qna','#qna-cross','#demos'].includes(location.hash))history.replaceState({},'',location.pathname+location.search);
 let contextToken='';
@@ -25,6 +25,7 @@ const box=(name,title,checked=false)=>`<label class="check"><input type="checkbo
 const chips=types=>types.map(t=>`<span class="chip">${esc(dual(t))}</span>`).join(' ')||'待补充观察';
 const titles=['在校学习','学习与日常表现','家庭期望','评估与材料','核对并提交'];
 function draw(html){
+  onLeave?.();onLeave=null;
   stopMotion?.();stopMotion=null;
   $('header').hidden=!user;
   main.classList.toggle('landing',!user);
@@ -62,7 +63,6 @@ function login(){
     </div>
     <form id="login" class="entryForm">
     <h2>${staff?'教师登录':restore?'在本机恢复评测':'家长登录'}</h2>
-    ${staff?'':'<p class="muted">查看已有记录，请使用上次评测时的浏览器。</p>'}
     ${staff?`<label>教师姓名或邮箱<input name="login" required maxlength="254" autocomplete="username" aria-describedby="loginHelp loginError"></label>
     <p id="loginError" role="alert" tabindex="-1"></p>`:`<label>家长手机号<input type="tel" name="phone" inputmode="numeric" pattern="1([3-9][0-9]{9}|00000000(0[1-9]|1[0-2]))" autocomplete="tel-national" maxlength="11" required placeholder="11 位手机号"></label>
     <label>孩子昵称<input name="nickname" required maxlength="28" placeholder="请输入孩子昵称" autocomplete="off"></label>`}
@@ -76,7 +76,35 @@ function login(){
 }
 async function home(){
   fromList=false;current=null;
-  if(staff){draw(`<section class="paper"><h1>按手机号查找评测</h1><form id="search" class="search"><input aria-label="家长手机号" type="tel" name="phone" placeholder="完整的家长手机号" maxlength="11" pattern="1([3-9][0-9]{9}|00000000(0[1-9]|1[0-2]))" value="${esc(phone)}" required><button class="primary">查找记录</button></form><div id="rows">${phone?rows():'<p class="muted">仅限授权教学查阅。查询和附件下载均留有记录。</p>'}</div></section>`);return}
+  if(staff){
+    draw(`<section class="paper lookup"><h1>按手机号查找评测</h1>
+     <form id="search" class="search">
+      <div class="numberBox">
+       <input aria-label="家长手机号" type="tel" inputmode="numeric" name="phone" autocomplete="off" placeholder="家长手机号" maxlength="11" pattern="1([3-9][0-9]{9}|00000000(0[1-9]|1[0-2]))" value="${esc(phone)}" required>
+       <button type="button" id="clearPhone" aria-label="清空手机号和搜索结果" ${phone?'':'hidden'}><span aria-hidden="true">×</span></button>
+      </div>
+      <button type="submit" class="primary">查找记录</button>
+     </form><div id="rows" aria-live="polite"></div></section>`);
+    const field=$('#search input'),clear=$('#clearPhone');
+    const reset=()=>{field.value='';clear.hidden=true;field.focus();search('')};
+    clear.addEventListener('click',reset);
+    field.addEventListener('keydown',e=>{if(e.key==='Escape'&&field.value){e.preventDefault();reset()}});
+    field.addEventListener('input',()=>{
+      clear.hidden=!field.value;
+      if(!field.value){search('');return}
+      if(phone && field.value!==phone){
+        ++searchRun; phone=''; historyRows=[]; $('#rows').replaceChildren()
+      }
+    });
+    const today=()=>{
+      if(!field.isConnected||document.hidden||field.value)return;
+      search('')
+    };
+    document.addEventListener('visibilitychange',today);
+    onLeave=()=>document.removeEventListener('visibilitychange',today);
+    search(phone);
+    return
+  }
   const result=await api('history',{demo});
   user=result.name;historyRows=result.rows;
   if(demo){
@@ -87,7 +115,7 @@ async function home(){
    <details><summary>更换设备或使用公共电脑</summary><p>新设备不会自动显示旧记录。用原设备生成一次性链接，发给自己，在新设备输入相同的手机号和昵称。链接 10 分钟内有效，请勿转发给他人。</p>
     ${historyRows.length?button('生成一次性链接','transfer','outline'):''} ${button('退出并移除此设备','forget')}<div id="transfer"></div></details></section>`)
 }
-function rows(){return historyRows.length?`<div class="rows ${staff?'':'familyRows'}"><div class="row muted"><span>孩子昵称</span><span>评测时间</span>${staff?'<span>教学方向</span>':''}<span></span></div>${historyRows.map(r=>`<div class="row"><b>${esc(r.name)}${!staff&&r.roles?.length?'<small class="pastRole">'+esc(r.roles.join(' · '))+'</small>':''}</b><span>${dt(r.at)}</span>${staff?'<span>'+chips(r.types)+'</span>':''}${button(!staff||r.demo?'查看记录':'查看结果','read','outline',r.id)}</div>`).join('')}</div>`:'<p>未找到这个手机号的评测，请核对号码。</p>'}
+function rows(){return historyRows.length?`<div class="rows ${staff?'':'familyRows'}"><div class="row muted"><span>孩子昵称</span><span>评测时间</span>${staff?'<span>教学方向</span>':''}<span></span></div>${historyRows.map(r=>`<div class="row"><b>${esc(r.name)}${!staff&&r.roles?.length?'<small class="pastRole">'+esc(r.roles.join(' · '))+'</small>':''}</b><span>${dt(r.at)}</span>${staff?'<span>'+chips(r.types)+'</span>':''}${button('查看记录','read','outline',r.id)}</div>`).join('')}</div>`:'<p>未找到这个手机号的评测，请核对号码。</p>'}
 function faq(list){
   if(!staff||!user||!qa)return '';
   return list.map(i=>{
@@ -202,7 +230,7 @@ function summary(d){
 }
 function review(){
   return summary(answers)+`<h3>附带材料（${files.length}）</h3>${files.map(f=>`<p>${esc(f.name)} · ${f.kind==='report'?'确认 '+f.parts.filter((_,i)=>verified.has(f.id+':'+i)).length+' 份提取结果':'作品'}</p>`).join('')}
-  <h3>个性化建议</h3>${box('ai','同意用 DeepSeek 核对分型依据并生成学习建议。只发送去掉身份信息的评分、勾选、成绩和已确认的材料指标（选填）。',answers.ai)}`
+  <h3>个性化建议</h3>${box('ai','同意用 DeepSeek 核对分型依据并生成学习建议。（选填）',answers.ai)}`
 }
 function edit(){
   const body=[basics,ratings,()=>choice('goals','您希望孩子有哪些进步？（可多选）',opts.goals,true),attachments,review];
@@ -272,7 +300,7 @@ main.addEventListener('input',e=>{
 })
 
 let current,demo=false,fromList=false,group='全部',recordTab='answers';
-const readPayload=id=>({id,phone,teacher:staff,demo});
+const readPayload=id=>({id,teacher:staff,demo,...(staff&&!phone?{today:true}:{phone})});
 async function readRecord(id,section){
   current=await api('read',readPayload(id));
   recordTab=staff?(section||(current.demo?'answers':'result')):'answers';
@@ -304,7 +332,6 @@ function resultBody(c){
   ${stepList(r.steps)}
   ${r.facts.length?'<h3>这次较明显的表现</h3>'+r.facts.map(f=>`<p>${esc((c.demo?f.replace(/^计算 /,'原表数学综合 '):f).replace(/^(.+?) (\d+) 分（\1）$/,'$1 $2 分'))}</p>`).join(''):''}
   ${notes.map(t=>`<p class="note">${esc(t)}</p>`).join('')}
-  ${c.demo?`<p class="muted">根据原表评分、档案里可核实的回答${indices.length?'和已确认的韦氏分项':''}计算。作品和其余附件只供核对。</p>`:''}
   ${r.plan?`<h3>可以这样试一次</h3><small>DeepSeek 生成的教学建议${r.comparison.length?' · '+esc(r.comparison.join(' / ')):''}</small><p>${esc(r.plan)}</p><p>${esc(r.observe)}</p>`:r.aiState==='未授权'?'':'<p class="muted">个性化建议暂未生成。</p>'}
   <h3>${four(c.answers)?'项间档差':'项间分差'}</h3><dl>${Object.entries(r.patterns).map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${v>0?'+':''}${v}</dd></div>`).join('')}</dl>
   <p class="muted">${four(c.answers)?'没有和偶尔合并为一档，经常、严重各高一档。正值表示前一项更明显。':'正值表示前项评分较高。'}执行项取书写、读题、学习分心、遗忘中第二高分。理解项取${c.demo?'原表数学综合':'计算'}、表达、听后处理的中位数。缺项不计算。</p>
@@ -331,10 +358,8 @@ function fullForm(c){
    }
    return `<div><dt>${title}</dt><dd>${esc(show)}${known?`<small>${source.mapped?.includes(k)?'据家长描述勾选':'档案记录'}</small>`:''}</dd></div>`
  }).join('')+'</dl>';
- return `${source?`<p class="sourceNote">按家长原表和档案复填。9 项评分保留原分，旧表的数学综合分放在计算栏。原表未单独评的项目保留为“不清楚”。</p>`:''}
- <h3>在校学习</h3>${fields([['dob','出生日期'],['sex','性别'],['grade','年级'],['hand','惯用手'],['schoolType','学校类型'],['schoolLevel','学校水平'],['hours','校内学习（小时）'],['minutes','放学后（分钟）'],['math','数学成绩',grade('math')],['chinese','语文成绩',grade('chinese')],['quiz','数学课堂小测']])}
+ return ` <h3>在校学习</h3>${fields([['dob','出生日期'],['sex','性别'],['grade','年级'],['hand','惯用手'],['schoolType','学校类型'],['schoolLevel','学校水平'],['hours','校内学习（小时）'],['minutes','放学后（分钟）'],['math','数学成绩',grade('math')],['chinese','语文成绩',grade('chinese')],['quiz','数学课堂小测']])}
  <h3>学习与日常表现 <small>${Object.values(a.scores).filter(n=>n!=null).length} / ${items.length} 项有记录</small></h3>
- <p class="muted">${source?'原表分数越高，表示家长认为这项困难的影响越大。':four(a)?'按原选择显示。没有和偶尔都算没有明显问题，不清楚表示缺少观察。':'0 分完全不符合，10 分完全符合。题目下方列出勾选的表现。'}</p>
  ${items.map(({id,text,choices},i)=>{
    const n=a.scores[id], v=a.detail?.[id]||[];
    const origin=source&&n!=null?(id==='calc'?'原表数学':'原表'):'';
@@ -347,14 +372,84 @@ function fullForm(c){
  ...(staff||['age','iq','low','high','lowName','highName'].some(k=>a[k])?[['age','测评时年龄'],['iq','总智商'],['lowName','最低项'],['low','最低分'],['highName','最高项'],['high','最高分']]:[]),
  ['solo','作品完成方式'],['artTime','作品用时（分钟）'],['imageConsent','作品智能分析',a.imageConsent?'开启':'未开启'],['ai','个性化建议',a.ai?'开启':'未开启']])}`
 }
+function scoreReason(c,indices){
+  const scores=Object.entries(indices||{}).sort((a,b)=>b[1]-a[1]);
+  if(scores.length<2||c.result.steps?.ability==='conflict')return '';
+  const confirmed=c.verifiedReports?.some(p=>Object.keys(p.indices).length===scores.length&&scores.every(([k,v])=>p.indices[k]===v));
+  if(!confirmed)return '';
+  const [hi,max]=scores[0],[lo,min]=scores.at(-1),gap=max-min;
+  const full=['言语理解','工作记忆','加工速度'].every(k=>k in indices)&&
+    (scores.length===4&&'知觉推理'in indices||scores.length===5&&'视觉空间'in indices&&'流体推理'in indices);
+  const mean=scores.reduce((sum,[,v])=>sum+v,0)/scores.length;
+  const explain=(kind,text)=>`<div class="reason"><strong>${esc(dual(kind))}</strong><p>${esc(text)}</p></div>`;
+  if(c.result.types.includes('边缘智力')&&full&&max<100&&mean<90)
+    return explain('边缘智力',`${scores.length} 项主指数均低于 100 分，最高的${hi}为 ${max} 分。主指数平均为 ${+mean.toFixed(2)} 分，低于 90 分。`);
+  if(c.result.types.includes('2E')&&gap>=20)
+    return explain('2E',`${hi}最高，得 ${max} 分。${lo}最低，得 ${min} 分。两项相差 ${gap} 分，达到 20 分的分型条件。`);
+  return ''
+}
+function paperNotes(c,f,reasons){
+  const lines=(f.lines||[]).map(line=>`<p>${esc(line)}</p>`).join('');
+  if(f.kind==='art'){
+    const w=c.works?.find(w=>w.valid);
+    if(!w)return lines;
+    const time=c.answers.artTime;
+    const observed=w.observation?`<p>${esc(w.observation)}</p>`:'';
+    let link='';
+    if(c.result.steps?.art){
+      const kept=c.result.types.includes('谱系');
+      link=`<p>家长记录孩子独立完成这件作品，用时 ${esc(time)} 分钟。持续处理这些细节，${kept?'是本次判断谱系特征的依据之一。':'是这次任务中能持续专注的证据。'}</p>`
+    }
+    return lines+observed+link+`<small>结构 ${esc(w.complexity)}/10　细节 ${esc(w.detail)}/10　${esc(w.features.join('、'))}</small>`
+  }
+  return lines+(f.parts||[]).map(p=>{
+    const reason=scoreReason(c,p.indices);
+    if(reason)reasons.add(reason);
+    const text=[...Object.entries(p.indices||{}).map(pair=>pair.join(' ')),...(p.flags||[])].join('　');
+    return (text?`<p class="indexValues">${esc(text)}</p>`:'')+reason
+  }).join('')
+}
 function documents(c){
- return (c.demo&&staff?`<p class="sourceNote">${c.files.length===2?'这份档案展示作品和家长量表，未附独立测评报告。':'作品和分数摘录来自同一份档案，已去掉身份信息。'}</p>`:'')+[...c.files].sort((a,b)=>a.kind.localeCompare(b.kind)).map(f=>
-  `<article class="doc"><div class="line"><h3>${esc(f.name)}</h3>${button('下载文件','download','outline',f.id)}</div>
-  ${f.kind==='art'&&c.demo?'<div id="artPreview">正在加载作品…</div>':''}
-  ${f.lines?`<div class="fileLines">${f.lines.map(line=>`<span>${esc(line)}</span>`).join('')}</div>`:''}</article>`).join('')+
-  (!c.files.length?'<p>这次没有上传附件。</p>':'')+
-  (!staff?'':c.verifiedReports.map(p=>`<p>已确认 · ${esc([...Object.entries(p.indices).map(x=>x.join(' ')),...p.flags].join('，'))}</p>`).join(''))+
-  (staff?c.works:[]).filter(w=>w.valid).map(w=>`<p>作品结构 ${w.complexity}/10 · 细节 ${w.detail}/10 · ${esc(w.features.join('、'))}</p>`).join('')
+  const reasons=new Set();
+  const cards=[...c.files].sort((a,b)=>a.kind.localeCompare(b.kind)).map(f=>{
+    const inline=staff&&f.kind==='report'||/\.(?:png|jpe?g|webp|gif|bmp)$/i.test(f.name)&&(c.demo||f.kind==='art');
+    const notes=staff?paperNotes(c,f,reasons):'';
+    return `<article class="doc"><div class="line"><h3>${esc(f.name)}</h3>${button('下载文件','download','outline',f.id)}</div>
+      ${inline?`<div class="preview" data-file-index="${c.files.indexOf(f)}">正在加载…</div>`:''}
+      ${notes?`<div class="fileLines">${notes}</div>`:''}</article>`
+  }).join('');
+  if(!staff)return cards||'<p>这次没有上传附件。</p>';
+  const extra=(c.result.steps?.checks||[]).filter(x=>x.kept&&['2E','边缘智力'].includes(x.name)&&!reasons.size)
+    .map(x=>`<div class="reason"><strong>${esc(dual(x.name))}</strong><p>${esc(x.reason)}</p></div>`).join('');
+  return (cards||'<p>这次没有上传附件。</p>')+extra
+}
+function pagePreview(v){
+  const loc=[v.member?`文件 ${v.member}`:'',v.page?`第 ${v.page} 页`:'原文',...v.flags].filter(Boolean).join(' · ');
+  const view=v.image?`<img src="data:image/jpeg;base64,${esc(v.image)}" alt="${esc(loc)}">`:`<pre>${esc(v.excerpt)}</pre>`;
+  return `<figure><figcaption>${esc(loc)}</figcaption>${view}</figure>`
+}
+async function loadDocuments(c){
+  const base=readPayload(c.id);
+  for(const slot of $$('.preview[data-file-index]')){
+    if(!slot.isConnected)return;
+    const f=c.files[Number(slot.dataset.fileIndex)],req={...base,file:f.id};
+    try{
+      if(staff&&!c.demo&&f.kind==='report'){
+        const pages=await api('read',{...req,preview:true});
+        if(!slot.isConnected)return;
+        slot.innerHTML=pages.map(pagePreview).join('');
+        if(!pages.length)slot.textContent='未定位到分项或诊断页，可下载原件查看。';
+        continue
+      }
+      const data=await api('read',req,true);
+      if(!slot.isConnected)return;
+      const image=document.createElement('img');image.alt=f.name;
+      const ext=f.name.split('.').pop().toLowerCase();
+      const url=URL.createObjectURL(data.slice(0,data.size,'image/'+(ext==='jpg'?'jpeg':ext)));
+      try{image.src=url;await image.decode();if(slot.isConnected)slot.replaceChildren(image)}
+      finally{URL.revokeObjectURL(url)}
+    }catch(e){if(slot.isConnected)slot.innerHTML=button('重新加载预览','section','outline','files')}
+  }
 }
 async function displayRecord(){
  const c=current,sections={answers:'完整答卷',files:'作品与报告'};
@@ -367,16 +462,7 @@ async function displayRecord(){
  <div class="recordNav">${Object.entries(sections).map(([k,title])=>`<button data-action="section" data-value="${k}" aria-pressed="${k===recordTab}">${title}</button>`).join('')}</div>
  <div id="pane">${recordTab==='answers'?fullForm(c):recordTab==='files'?documents(c):resultBody(c)}</div>
  ${!staff&&!c.demo?button('删除本次记录及附件','remove','danger',c.id):''}</section>`)
- if($('#artPreview')){
-   const f=c.files.find(x=>x.kind==='art');
-   try{
-     const data=await api('read',{...readPayload(c.id),file:f.id},true);
-     const image=document.createElement('img');image.alt=f.name;
-     const url=URL.createObjectURL(data.slice(0,data.size,'image/jpeg'));
-     try{image.src=url;await image.decode();$('#artPreview').replaceChildren(image)}
-     finally{URL.revokeObjectURL(url)}
-   }catch(e){if($('#artPreview'))$('#artPreview').innerHTML=button('重新加载作品','section','outline','files');throw e}
- }
+ if(recordTab==='files')loadDocuments(c)
 }
 function showDemos(t='全部'){
  group=t;current=null;fromList=false;
@@ -385,9 +471,8 @@ function showDemos(t='全部'){
  const filters=['全部',...groups,'待补充观察'];
  draw(`<section class="paper roster">${button('← 返回查询','home')}
  <h1>演示用户 <small>${examples.length} 人</small></h1>
- <p class="muted">按实际评测结果筛选。两个方向的孩子在两组都能查到。点击手机号或昵称可复制。</p>
  <div class="filters cohorts">${filters.map(x=>button(dual(x)+' '+byType(x).length,'demoType',x===t?'primary':'outline',x)).join('')}</div>
- ${!rows.length?`<p class="sourceNote">这 12 份答卷中，没有评为“${esc(t)}”的记录。</p>`: ''}
+ ${!rows.length?`<p class="muted">暂无记录。</p>`: ''}
  <div class="demoRow demoHead" ${!rows.length?'hidden':''}><span>用户</span><span>教学方向</span><span>演示手机号</span><span>登录昵称</span><span>材料</span><span></span></div>
  ${rows.map(x=>`<div class="demoRow">
  <strong>${esc(x.name)}</strong><span class="kind">${x.types.map(t=>esc(dual(t))).join('<br>')||'待补充观察'}</span>
@@ -433,15 +518,31 @@ async function run(fn){
    else message(failure,true);
  }
 }
-async function search(){
-  const res=await api('history',{phone,teacher:true}); historyRows=res.rows;$('#rows').innerHTML=rows()
+let searchRun=0;
+async function search(value){
+  const turn=++searchRun, panel=$('#rows');
+  phone=value;historyRows=[];panel.textContent=value?'正在查找…':'正在读取今日评测…';
+  try{
+    const res=await api('history',{teacher:true,...(value?{phone:value}:{today:true})});
+    if(turn!==searchRun||!panel.isConnected)return;
+    historyRows=res.rows;
+    if(value){panel.innerHTML=rows();return}
+    const people=res.people??res.rows.length;
+    const count=people===res.rows.length?people+' 人':people+' 人 · '+res.rows.length+' 份';
+    panel.innerHTML=`<h2 class="daily">今日评测 <small>${esc(count)}</small></h2>`+
+      (historyRows.length?rows():'<p class="muted">今天还没有人提交评测。</p>')
+  }catch(e){
+    if(turn!==searchRun||!panel.isConnected)return;
+    panel.textContent=e.message
+  }
 }
 document.addEventListener('submit',e=>{
  e.preventDefault();const f=e.target;const d=Object.fromEntries(new FormData(f));
+ if(staff&&f.id==='search'){search(d.phone);return}
  run(async()=>{
   if(f.id==='login'){
     const res=await api(staff?'teacher':'enter',staff?d:{...d,transfer:restore});
-    if(staff){roleNames=res.roleNames||{};groups=Object.keys(roleNames)} user=res.name;demo=!staff&&res.demo===true;restore=null;await home();
+    if(staff){roleNames=res.roleNames||{};groups=Object.keys(roleNames)} user=res.name;demo=!staff&&res.demo===true;restore=null;if(!staff||!openAfterLogin)await home();
 
     if(staff&&openAfterLogin){
       if(openAfterLogin==='#demos'){
@@ -450,7 +551,7 @@ document.addEventListener('submit',e=>{
       const filter='全部';
       openAfterLogin='';returnPage=home;await openLibrary(filter)
     }
-  }else if(f.id==='search'){phone=d.phone;historyRows=[];$('#rows').textContent='正在查找…';try{await search()}catch(err){if($('#rows'))$('#rows').textContent='查询未完成。';throw err}}
+  }
   else await next()
  })
 });
@@ -467,7 +568,7 @@ document.addEventListener('click',e=>{
    await openLibrary()
   }else if(k==='filter'&&staff&&user){const q=$('#questionSearch').value;library(v);$('#questionSearch').value=q;$('#questionSearch').dispatchEvent(new Event('input'));$('.topics [aria-pressed=true]').focus({preventScroll:true})}
   else if(k==='back'&&staff&&user)await (returnPage||home)()
-  else if(k==='home')await home()
+  else if(k==='home'){if(staff&&btn.closest('nav'))phone='';await home()}
   else if(k==='start')newForm()
   else if(k==='prev'&&step===0){if(confirm('离开会清空未提交的答案。确定返回？')){started=false;await home()}}
   else if(k==='prev'||k==='goto'){step=k==='prev'?step-1:+v;edit()}

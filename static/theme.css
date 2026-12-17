@@ -97,9 +97,21 @@ legend{font-weight:600;margin-bottom:10px;padding:0;max-width:100%}
 .search{align-items:end;margin:24px 0}
 .search button,.line button{white-space:nowrap;flex-shrink:0}
 .search button{height:48px}
+.numberBox{position:relative;flex:1;min-width:0}
+#search input{padding-right:46px;margin:0}
+#clearPhone{position:absolute;inset:0 0 0 auto;width:44px;padding:0;display:grid;place-items:center}
+#clearPhone span{display:grid;place-items:center;border-radius:50%;background:#566d7c;color:white;font:19px/20px Arial,sans-serif;width:20px;height:20px}
+#clearPhone:hover span{background:var(--teal)}
+.daily{display:flex;align-items:baseline;gap:12px;margin:32px 0 12px;font-size:20px}
+.daily small{font-weight:500}
+@media(max-width:420px){
+ .lookup .search{gap:8px}.lookup .primary{padding:8px 12px}
+ #search input{padding-left:10px}
+}
+@media(max-width:355px){.lookup .primary{padding-inline:9px}}
 .row{display:grid;grid-template-columns:1.2fr 1.5fr 1.7fr auto;align-items:center;border-bottom:1px solid var(--line);padding:14px 8px;gap:10px;overflow-wrap:anywhere}
 .row.muted{background:#f1f6f8}
-.chip{display:inline-block;border-radius:5px;padding:2px 7px;font-size:14px}
+.chip{display:inline-block;white-space:nowrap;border-radius:5px;padding:2px 7px;font-size:14px}
 .filters{margin:22px 0}
 .qa{padding:8px 0}
 .qa summary{padding:12px 0}
@@ -133,7 +145,7 @@ dd{margin:0;text-align:right;overflow-wrap:anywhere}
  .entryForm{padding:24px 20px}.entryForm h2,h2{font-size:21px}.entryForm>label{margin-top:16px}
  .paper{padding:22px 16px}.workspace{display:block}h1{font-size:24px}.options label{padding:6px 9px}
  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.grid label:first-child:nth-last-child(3){grid-column:1/-1}
- .row{grid-template-columns:1fr auto;padding:16px 0}.row span:nth-child(2){color:var(--gray);font-size:13px}.actions{position:sticky;bottom:0;background:white;padding:10px 0;z-index:1}
+ .row{grid-template-columns:1fr auto;padding:16px 0}.row>span:nth-child(2){color:var(--gray);font-size:13px}.actions{position:sticky;bottom:0;background:white;padding:10px 0;z-index:1}
  .result{padding:18px}.filters button{padding:7px 12px}.scale{gap:4px}.scale span{font-size:15px}
 }
 @media(max-width:380px){.wrap{width:95%}.scale span{font-size:14px}.paper{padding:18px 12px}}
@@ -164,7 +176,6 @@ dd{margin:0;text-align:right;overflow-wrap:anywhere}
 .recordNav{display:flex;border-bottom:1px solid var(--line);margin:18px 0 24px}
 .recordNav button{border-bottom:3px solid transparent;border-radius:0;color:var(--gray);padding:9px 16px}
 .recordNav button[aria-pressed=true]{border-color:var(--teal);color:var(--teal)}
-.sourceNote{padding:12px 16px;background:#eff6f8;color:#395565;font-size:14px;border-radius:6px}
 .responses{margin:0 0 24px}
 .responses small{margin-left:10px;color:var(--teal);display:inline-block}
 .report .scoreline{padding:16px 0}
@@ -173,9 +184,21 @@ dd{margin:0;text-align:right;overflow-wrap:anywhere}
 .ordinal{color:var(--gray);display:inline-block;min-width:32px}
 .report .doc h3{margin:0}
 .doc .line{margin:0 0 14px}
-.fileLines{display:flex;flex-wrap:wrap;gap:10px 20px;padding-top:10px}
-#artPreview{background:#f3f7fa;border-radius:8px}
-#artPreview img{display:block;max-width:100%;max-height:62vh;margin:auto;border-radius:6px}
+.doc .line h3{min-width:0;overflow-wrap:anywhere}
+.doc+.doc{padding-top:24px}.doc:last-child{border-bottom:0;padding-bottom:0}
+.preview{color:var(--gray)}
+.preview img{display:block;max-width:100%;max-height:76vh;margin:auto;border-radius:6px}
+.preview figure{margin:0 0 20px}
+.preview figure img{max-height:none}
+.preview pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;color:#152f42;padding:14px;background:#f3f7fa}
+.preview figcaption{margin-bottom:8px;color:var(--teal);font-weight:600}
+.fileLines{margin-top:16px;line-height:1.8}
+.fileLines p{margin:8px 0}
+.indexValues{font-variant-numeric:tabular-nums}
+.reason{margin-top:16px;padding:12px 16px;border-left:3px solid var(--teal);background:#eff8f6}
+.reason strong{color:var(--teal)}
+.reason p{margin:4px 0 0}
+@media(max-width:420px){.doc .outline{padding:8px 10px;font-size:14px}}
 @media(max-width:1030px){
  .roster{padding:24px}
  .demoRow{grid-template-columns:56px 76px 109px 1fr 48px 184px}
