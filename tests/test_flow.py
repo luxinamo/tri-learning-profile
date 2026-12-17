@@ -1,0 +1,274 @@
+import io
+import os
+import tempfile
+import uuid
+import zipfile
+from pathlib import Path
+
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+from PIL import Image
+
+import advice
+from extract import select
+from rules import FLAGS, ITEMS, OPT, W4, W5, classify, validate
+
+tmp = tempfile.TemporaryDirectory()
+d = Path(tmp.name)
+(d / "key").write_bytes(Fernet.generate_key())
+os.environ.update(
+    PROFILE_DATA=str(d),
+    PROFILE_KEY_FILE=str(d / "key"),
+    PROFILE_ORIGIN="https://testserver",
+    PROFILE_TEACHER_VERIFY_URL="http://127.0.0.1:8166/verify",
+    PROFILE_TEACHER_VERIFY_TOKEN_FILE=str(d / "key"),
+)
+import app
+
+
+def answer(**kw):
+    a = {
+        k: OPT[k][-1]
+        for k in ["hand", "schoolType", "schoolLevel", "quiz", "attention"]
+    }
+    a.update(
+        accept=True,
+        ai=False,
+        scores={k: 1 for k in ITEMS},
+        detail={},
+        math=OPT["grades"][2],
+        chinese=OPT["grades"][4],
+    )
+    a["scores"].update(kw)
+    validate(a)
+    return a
+
+
+def test_rules():
+    a = answer(focus=8)
+    assert classify(a)["types"] == ["ADHD"]
+    assert classify(a, [dict(flags=[FLAGS[0]])])["types"] == []
+    a["attention"] = "明确诊断"
+    assert classify(answer())["types"] == []
+    assert classify(a, [dict(flags=[FLAGS[1], FLAGS[2]])])["types"] == [
+        "谱系",
+        "读写障碍",
+    ]
+    assert classify(answer(logic=9, word=9, read=9, write=8))["types"] == [
+        "2E",
+        "读写障碍",
+    ]
+    a = answer(
+        focus=8, calc=8, concept=9, word=9, express=10, listen=9, forget=8, write=9
+    )
+    a["math"] = a["chinese"] = OPT["grades"][1]
+    assert classify(a)["types"] == ["边缘智力"]
+    a["detail"]["forget"] = ["遗失物品"]
+    assert "边缘智力" not in classify(a)["types"]
+    a = answer(talk=9, negotiate=10)
+    a["math"] = a["chinese"] = OPT["grades"][3]
+    assert classify(a)["types"] == ["天赋"]
+    a = answer(rigid=8, school=7, topic=8, focus=10)
+    assert classify(a)["types"] == ["谱系"]
+    a = answer(focus=9)
+    w = [dict(complexity=9, detail=8, valid=True)]
+    assert classify(a, [], w)["types"] == ["ADHD"]
+    a.update(artTime=32, solo="独立完成")
+    assert classify(a, [], w)["types"] == ["谱系"]
+    a = answer(read=8, write=8, focus=7)
+    assert classify(a)["types"] == ["读写障碍"]
+    a = answer(focus=8, read=None, write=None)
+    assert classify(a)["types"] == ["ADHD"]
+    assert "读写较轻项减听说较重项" not in classify(a)["patterns"]
+
+
+@pytest.mark.parametrize(
+    "v,types",
+    [
+        ([110, 91, 100, 101], []),
+        ([110, 90, 100, 101], ["2E"]),
+        ([89, 84, 90, 90], ["边缘智力"]),
+        ([90, 90, 90, 90], []),
+        ([100, 79, 81, 82], ["2E"]),
+        ([99, 79, 81, 82], ["2E", "边缘智力"]),
+        ([85, 90, 88, 92, 90], ["边缘智力"]),
+    ],
+)
+def test_wisc(v, types):
+    a = answer(logic=10, word=10)
+    assert (
+        classify(a, [dict(indices=dict(zip(W4 if len(v) == 4 else W5, v)))])["types"]
+        == types
+    )
+
+
+def test_report():
+    text = "韦氏第五版\n言语理解 117\n工作记忆 91\n智商:132\n诊断：ADHD\n确诊：注意力障碍\n疑似ASD\n不排除ADHD\n未排除ADHD\n排除ADHD\n诊断：书写障碍\n诊断：ASD"
+    assert select(text) == dict(
+        indices={"言语理解": 117, "工作记忆": 91}, flags=sorted(FLAGS)
+    )
+    for s in [
+        "不排除ADHD",
+        "未排除ADHD",
+        "待排ASD",
+        "ASD可能",
+        "诊断：ADHD",
+        "诊断：注意力障碍",
+        "未达到ADHD标准",
+        "疑似书写障碍",
+        "排除ASD",
+        "诊断：非ASD",
+        "家长诊断为ASD",
+    ]:
+        assert select(s)["flags"] == []
+    assert select("诊断：非ADHD")["flags"] == [FLAGS[0]]
+    assert select("言语理解 111")["indices"] == {}
+    assert select("WISC-IV\n工作记忆\n92")["indices"] == {"工作记忆": 92}
+
+
+def client():
+    return TestClient(
+        app.app,
+        base_url="https://testserver",
+        headers={"Origin": app.ORIGIN, "X-Profile": "1"},
+    )
+
+
+def post(c, k, json=None, code=200):
+    x = c.post(app.API + k, json=json or {})
+    assert x.status_code == code, (k, x.status_code, x.text[:100])
+    return x.json()
+
+
+def z(name, data):
+    f = io.BytesIO()
+    with zipfile.ZipFile(f, "w") as doc:
+        doc.writestr(name, data)
+    return f.getvalue()
+
+
+def test_full(monkeypatch):
+    c = client()
+    c2 = client()
+    teacher = client()
+    assert c.get(app.BASE + "assets/examples.json").status_code == 404
+    assert (
+        c.post(
+            app.API + "enter", headers={"origin": "https://evil.test"}, json={}
+        ).status_code
+        == 403
+    )
+    post(c, "history", {}, 401)
+    login = {"phone": "19900000001", "nickname": "虚构样例", "consent": True}
+    post(c, "enter", login)
+    doc = z(
+        "word/document.xml",
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+        "<w:p><w:r><w:t>韦氏第四版</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t>言语理解：118</w:t></w:r></w:p>"
+        "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>加工速度</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:p><w:r><w:t>84</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+        "<w:p><w:r><w:t>诊断：ADHD</w:t></w:r></w:p></w:body></w:document>",
+    )
+    bundle = z("附录.docx", doc)
+
+    def upload(file, name, code=200):
+        r = c.post(
+            app.API + "file",
+            data={"kind": "report", "guardian": "true"},
+            files={"file": (name, file)},
+        )
+        assert r.status_code == code, r.text[:80]
+        return r.json()
+
+    upload(z("../escape.docx", doc), "bad.zip", 422)
+    upload(b"wrong", "bad.png", 422)
+    f = upload(bundle, "test.zip")
+    assert f["parts"][0]["indices"]["加工速度"] == 84
+    key = f["id"]
+    body = {
+        "answers": answer(focus=8),
+        "verified": [key + ":0"],
+        "files": [key],
+        "requestId": uuid.uuid4().hex,
+    }
+    i = post(c, "submit", body)["id"]
+    assert post(c, "submit", body)["id"] == i
+    assert post(c, "read", dict(id=i))["result"]["types"] == ["2E"]
+    post(c2, "enter", login)
+    assert not post(c2, "history")["rows"]
+    post(c2, "read", dict(id=i), 404)
+    post(c2, "read", dict(id=i, file=key), 404)
+    token = post(c, "transfer")["url"].split("restore=")[1]
+    post(c2, "enter", dict(**login, transfer=token))
+    assert len(post(c2, "history")["rows"]) == 1
+    post(c2, "enter", dict(**login, transfer=token), 403)
+    post(c, "exit")
+    post(c, "enter", login)
+    assert post(c, "history")["rows"][0]["id"] == i
+    assert b"19900000001" not in (d / "vault.sqlite").read_bytes()
+    post(teacher, "teacher", {"login": "test"}, 403)
+    teacher.cookies.set("pie_web_browser", "registered")
+    data = dict(
+        stuhub_teacher_id=15,
+        epoch=1,
+        active=True,
+        blocked=False,
+        is_employed=True,
+        name="模拟教师",
+    )
+
+    def bridge(*args, **kwargs):
+        assert kwargs["json"]["browser"] == "registered"
+        return httpx.Response(
+            200,
+            json={"teacher": data},
+            request=httpx.Request("POST", "http://localhost"),
+        )
+
+    monkeypatch.setattr(app.httpx, "post", bridge)
+    post(teacher, "teacher", {"login": "mock@example.org"})
+    search = dict(teacher=True, phone=login["phone"])
+    assert len(post(teacher, "history", search)["rows"]) == 1
+    b = teacher.post(app.API + "read", json=dict(search, id=i, file=key))
+    assert b.content == bundle
+    post(teacher, "read", dict(search, id=i, phone="19900000002"), 404)
+    data["blocked"] = True
+    post(teacher, "history", search, 403)
+    data.update(blocked=False, epoch=2)
+    post(teacher, "read", dict(search, id=i), 403)
+    post(c, "remove", dict(id=i))
+    assert not post(c2, "history")["rows"]
+
+
+def test_art_and_zip():
+    b = io.BytesIO()
+    Image.new("RGB", (50, 40), "green").save(b, "PNG")
+    assert app.process(b.getvalue(), "png", "art", False) == [{}]
+    assert app.process(z("abc.png", b.getvalue()), "zip", "art", False) == [{}]
+
+
+def test_model_input(monkeypatch):
+    a = answer(read=9, write=8, focus=7)
+    a.update(ai=True, med="保密", grade="保密", sex="保密", attention="明确诊断")
+    r = classify(a)
+
+    def mock(prompt, x):
+        assert "保密" not in str(x) and "明确诊断" not in str(x)
+        return {
+            "types": r["types"],
+            "qa": [x["问答"][0][0]],
+            "focus": ["读题", "书写"],
+            "plan": "请先口述。",
+            "observe": "观察漏字次数。",
+        }
+
+    monkeypatch.setattr(advice, "chat", mock)
+    advice.recommend(a, r, [], [])
+    assert r.get("plan") == "请先口述。"
+    r = classify(a)
+    monkeypatch.setattr(advice, "chat", lambda *_: {"types": ["睡眠"]})
+    advice.recommend(a, r, [], [])
+    assert r["types"] == ["读写障碍"] and "plan" not in r

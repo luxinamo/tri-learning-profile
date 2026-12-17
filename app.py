@@ -1,0 +1,679 @@
+import asyncio
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import unicodedata
+from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
+from urllib.parse import quote
+
+import httpx
+from cryptography.fernet import Fernet
+from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, Response
+
+from advice import artwork, credential, recommend
+from rules import ROOT, classify, need, validate
+
+BASE = "/learning-profile/"
+API = BASE + "api/"
+HOME = Path(os.getenv("PROFILE_DATA", "/var/lib/tri-learning-profile"))
+HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+os.umask(0o077)
+KEY = credential("PROFILE_KEY_FILE", "profile-key").encode()
+BOX = Fernet(KEY)
+ORIGIN = os.getenv("PROFILE_ORIGIN", "https://tri.havingstar.com")
+secure = ORIGIN.startswith("https:")
+
+
+@asynccontextmanager
+async def lifespan(app):
+    async def maintenance():
+        while True:
+            await asyncio.sleep(900)
+            await asyncio.to_thread(clean)
+
+    task = asyncio.create_task(maintenance())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+app = FastAPI(lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None)
+pool = threading.BoundedSemaphore(2)
+MB = 1024**2
+
+
+def stamp():
+    return int(time.time())
+
+
+def uid():
+    return secrets.token_urlsafe(32)
+
+
+def digest(s):
+    return hmac.new(KEY, s.encode(), "sha256").hexdigest()
+
+
+def seal(x):
+    return BOX.encrypt(json.dumps(x, ensure_ascii=False, allow_nan=False).encode())
+
+
+def unseal(x):
+    return json.loads(BOX.decrypt(x))
+
+
+def check(b, code, msg):
+    if not b:
+        raise HTTPException(code, msg)
+
+
+@contextmanager
+def db():
+    con = sqlite3.connect(HOME / "vault.sqlite", timeout=10)
+    con.row_factory = sqlite3.Row
+    try:
+        with con:
+            yield con
+    finally:
+        con.close()
+
+
+with db() as c:
+    c.executescript("""
+    PRAGMA journal_mode=WAL;
+    PRAGMA secure_delete=ON;
+    CREATE TABLE IF NOT EXISTS owners(id TEXT PRIMARY KEY, phone TEXT, family TEXT, name BLOB);
+    CREATE INDEX IF NOT EXISTS search_phone ON owners(phone);
+    CREATE TABLE IF NOT EXISTS devices(token TEXT, owner TEXT, expires INTEGER, PRIMARY KEY(token,owner));
+    CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, role TEXT, subject TEXT, info BLOB, expires INTEGER);
+    CREATE TABLE IF NOT EXISTS transfers(token TEXT PRIMARY KEY, owner TEXT, expires INTEGER);
+    CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY, owner TEXT, entry TEXT, at INTEGER, size INTEGER, info BLOB, data BLOB);
+    CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY, owner TEXT, at INTEGER, payload BLOB);
+    CREATE INDEX IF NOT EXISTS history ON records(owner);
+    CREATE TABLE IF NOT EXISTS limits(bucket TEXT PRIMARY KEY, n INTEGER, expires INTEGER);
+    CREATE TABLE IF NOT EXISTS events(at INTEGER, who TEXT, op TEXT, target TEXT);
+    """)
+
+
+def audit(who, op, target):
+    with db() as c:
+        c.execute(
+            "INSERT INTO events VALUES(?,?,?,?)",
+            (stamp(), digest(who), op, digest(target)),
+        )
+
+
+def clean():
+    with db() as c:
+        for table in ("sessions", "transfers", "devices", "limits"):
+            c.execute("DELETE FROM " + table + " WHERE expires<?", (stamp(),))
+        c.execute("DELETE FROM docs WHERE entry IS NULL AND at<?", (stamp() - 86400,))
+        c.execute("DELETE FROM events WHERE at<?", (stamp() - 180 * 86400,))
+        c.execute(
+            "DELETE FROM owners WHERE id NOT IN (SELECT owner FROM devices UNION SELECT owner FROM records UNION SELECT owner FROM docs)"
+        )
+
+
+clean()
+
+
+def rate(req, kind, max_n, span=3600):
+    bucket = digest(
+        kind
+        + ":"
+        + (req.headers.get("x-profile-ip") or req.client.host)
+        + ":"
+        + str(stamp() // span)
+    )
+    with db() as c:
+        c.execute(
+            "INSERT INTO limits VALUES(?,1,?) ON CONFLICT(bucket) DO UPDATE SET n=n+1",
+            (bucket, stamp() + span),
+        )
+        n = c.execute("SELECT n FROM limits WHERE bucket=?", (bucket,)).fetchone()[0]
+    check(n <= max_n, 429, "操作次数较多，请稍后再试。")
+
+
+@app.exception_handler(RequestValidationError)
+async def validation(req, exc):
+    return JSONResponse({"detail": "请检查输入内容或文件格式。"}, 422)
+
+
+@app.exception_handler(ValueError)
+async def invalid(req, exc):
+    s = str(exc)
+    return JSONResponse(
+        {"detail": s if re.match("^[一-鿿]", s) else "请检查输入内容。"}, 422
+    )
+
+
+@app.middleware("http")
+async def guard(req, next_handler):
+    path = req.url.path
+    if req.method not in ("GET", "HEAD") and (
+        req.headers.get("origin") != ORIGIN or req.headers.get("x-profile") != "1"
+    ):
+        return Response(status_code=403)
+    if (
+        req.method == "POST"
+        and req.headers.get("content-length", "").isdigit()
+        and int(req.headers["content-length"])
+        > (34 * MB if path == API + "file" else 64000)
+    ):
+        return Response(status_code=413)
+    if path == API + "file":
+        try:
+            who(req)
+        except HTTPException:
+            return JSONResponse({"detail": "请重新登录后上传。"}, 401)
+    if (
+        path.startswith(API)
+        and path != API + "file"
+        and req.method == "POST"
+        and not req.headers.get("content-type", "").startswith("application/json")
+    ):
+        return Response(status_code=415)
+    if (
+        path.startswith(API)
+        and req.method == "POST"
+        and not req.headers.get("content-length", "").isdigit()
+    ):
+        return Response(status_code=411)
+    resp = await next_handler(req)
+    resp.headers.update(
+        {
+            "Cache-Control": "private,no-store",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "X-Robots-Tag": "noindex, nofollow",
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+        }
+    )
+    return resp
+
+
+def put(resp, k, v, ttl):
+    resp.set_cookie(
+        k, v, max_age=ttl, path=BASE, httponly=True, secure=secure, samesite="strict"
+    )
+
+
+def session(req, resp, role, sub, info):
+    key = "lp_" + role
+    tok = uid()
+    ttl = 12 * 3600 if role == "parent" else 3600
+    with db() as c:
+        c.execute(
+            "DELETE FROM sessions WHERE token=?", (digest(req.cookies.get(key, "")),)
+        )
+        c.execute(
+            "INSERT INTO sessions VALUES(?,?,?,?,?)",
+            (digest(tok), role, sub, seal(info), stamp() + ttl),
+        )
+    put(resp, key, tok, ttl)
+    resp.headers["X-Profile-Context"] = digest("context:" + tok)
+
+
+def verify_teacher(req, login):
+    browser = req.cookies.get("pie_web_browser", "")
+    check(browser, 403, "请在已登记的教师浏览器中打开，再用本人姓名或邮箱登录。")
+    try:
+        token = credential("PROFILE_TEACHER_VERIFY_TOKEN_FILE", "teacher-verify-token")
+        resp = httpx.post(
+            os.environ["PROFILE_TEACHER_VERIFY_URL"],
+            headers={"Authorization": "Bearer " + token},
+            json={"login": login, "browser": browser},
+            timeout=7,
+            trust_env=False,
+        )
+        if resp.status_code == 409:
+            raise HTTPException(
+                409,
+                "此邮箱对应多个账号，请联系管理员。"
+                if "@" in login
+                else "教师姓名有重名，请改用教师邮箱。",
+            )
+        if resp.status_code in (401, 403, 404):
+            raise HTTPException(403, "未能验证教师或浏览器权限。")
+        resp.raise_for_status()
+        t = resp.json()["teacher"]
+        ident = t["stuhub_teacher_id"]
+        check(
+            type(ident) is int
+            and ident > 0
+            and t["active"] is True
+            and t["blocked"] is False
+            and t["is_employed"] is True
+            and str(t["epoch"]).strip()
+            and t["epoch"] is not None,
+            403,
+            "教师权限已失效。",
+        )
+        return str(ident), dict(
+            login=login, name=t["name"], epoch=str(t["epoch"]), browser=digest(browser)
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, "教师身份服务暂不可用，请稍后重试。")
+
+
+def who(req, role="parent"):
+    k = digest(req.cookies.get("lp_" + role, ""))
+    with db() as c:
+        row = c.execute(
+            "SELECT * FROM sessions WHERE token=? AND role=? AND expires>?",
+            (k, role, stamp()),
+        ).fetchone()
+    check(row, 401, "登录已过期，请重新登录。")
+    ctx = req.headers.get("x-profile-context")
+    if ctx is not None:
+        check(
+            ctx == digest("context:" + req.cookies.get("lp_" + role, "")),
+            401,
+            "此浏览器的登录已改变，请重新登录。",
+        )
+    info = unseal(row["info"])
+    if role == "teacher":
+        ident, actual = verify_teacher(req, info["login"])
+        check(
+            ident == row["subject"]
+            and info["browser"] == actual["browser"]
+            and info["epoch"] == actual["epoch"],
+            403,
+            "权限已变化，请重新登录。",
+        )
+    return row["subject"], info
+
+
+def phone(x):
+    n = re.sub(r"[\s-]", "", str(x or ""))
+    need(re.fullmatch("1[3-9][0-9]{9}", n), "请填写 11 位手机号。")
+    return digest("tel:" + n)
+
+
+@app.get(BASE + "health")
+def health():
+    return {"ok": True, "release": os.getenv("PROFILE_VERSION", "local")[:16]}
+
+
+@app.get(BASE)
+@app.get(BASE + "teacher/")
+def front():
+    return FileResponse(ROOT / "static/index.html")
+
+
+@app.get(BASE + "assets/{filename}")
+def assets(filename: str):
+    check(
+        filename
+        in ("app.js", "theme.css", "form.json", "qna.json", "logo.svg", "map.svg"),
+        404,
+        "文件不存在。",
+    )
+    return FileResponse(ROOT / "static" / filename)
+
+
+@app.post(API + "enter")
+def login(req: Request, d: dict):
+    rate(req, "login", 40, 600)
+    no = phone(d.get("phone"))
+    need(isinstance(d.get("nickname"), str), "请填写孩子昵称。")
+    nickname = unicodedata.normalize("NFKC", str(d.get("nickname", ""))).strip()
+    need(
+        1 <= len(nickname) <= 28 and d.get("consent") is True,
+        "请填写昵称并确认监护人授权。",
+    )
+    family = digest(no + "|" + nickname.casefold())
+    device = req.cookies.get("lp_device") or uid()
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        takeover = d.get("transfer")
+        if takeover:
+            need(type(takeover) is str, "链接无效。")
+            row = c.execute(
+                "SELECT owner FROM transfers JOIN owners ON owners.id=owner WHERE token=? AND family=? AND expires>?",
+                (digest(str(takeover)), family, stamp()),
+            ).fetchone()
+            check(row, 403, "链接已失效或信息不匹配，请从原设备重新生成。")
+            c.execute("DELETE FROM transfers WHERE token=?", (digest(takeover),))
+        else:
+            row = c.execute(
+                "SELECT owner FROM devices JOIN owners ON owner=id WHERE family=? AND token=? AND expires>? ORDER BY expires DESC LIMIT 1",
+                (family, digest(device), stamp()),
+            ).fetchone()
+        sub = row[0] if row else uid()
+        if not row:
+            c.execute(
+                "INSERT INTO owners VALUES(?,?,?,?)", (sub, no, family, seal(nickname))
+            )
+        c.execute(
+            "DELETE FROM devices WHERE token=? AND owner IN (SELECT id FROM owners WHERE family=?)",
+            (digest(device), family),
+        )
+        c.execute(
+            "INSERT INTO devices VALUES(?,?,?)",
+            (digest(device), sub, stamp() + 31536000),
+        )
+    res = JSONResponse({"name": nickname})
+    put(res, "lp_device", device, 31536000)
+    session(req, res, "parent", sub, {"name": nickname})
+    return res
+
+
+@app.post(API + "teacher")
+def teacher(req: Request, d: dict):
+    rate(req, "teacher", 30, 600)
+    need(isinstance(d.get("login"), str), "请输入教师姓名或邮箱。")
+    name = d["login"].strip()
+    need(1 <= len(name) <= 254, "请输入教师姓名或邮箱。")
+    ident, info = verify_teacher(req, name)
+    resp = JSONResponse({"name": info["name"]})
+    session(req, resp, "teacher", ident, info)
+    audit(ident, "login", ident)
+    return resp
+
+
+@app.post(API + "exit")
+def exit_account(req: Request, d: dict):
+    key = "lp_teacher" if d.get("teacher") else "lp_parent"
+    resp = JSONResponse({})
+    with db() as c:
+        c.execute(
+            "DELETE FROM sessions WHERE token=?", (digest(req.cookies.get(key, "")),)
+        )
+        if d.get("forget") and key == "lp_parent":
+            c.execute(
+                "DELETE FROM devices WHERE token=?",
+                (digest(req.cookies.get("lp_device", "")),),
+            )
+            resp.delete_cookie("lp_device", path=BASE)
+    resp.delete_cookie(key, path=BASE)
+    return resp
+
+
+@app.post(API + "transfer")
+def transfer(req: Request):
+    sub, _ = who(req)
+    token = uid()
+    with db() as c:
+        c.execute("DELETE FROM transfers WHERE owner=?", (sub,))
+        c.execute(
+            "INSERT INTO transfers VALUES(?,?,?)", (digest(token), sub, stamp() + 600)
+        )
+    return {"url": ORIGIN + BASE + "#restore=" + token}
+
+
+def process(data, ext, kind, consent):
+    if not pool.acquire(timeout=3):
+        raise HTTPException(503, "正在处理其他材料，请稍后重试。")
+    try:
+        env = {
+            "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+            "LANG": "C.UTF-8",
+            "OMP_THREAD_LIMIT": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        p = subprocess.run(
+            [sys.executable, str(ROOT / "extract.py"), ext, kind],
+            input=data,
+            capture_output=True,
+            env=env,
+            timeout=75,
+            cwd=ROOT,
+        )
+        need(
+            p.returncode == 0,
+            "无法读取这份文件。请检查格式、页数、压缩包内容或密码后重试。",
+        )
+        files = json.loads(p.stdout)
+        if kind == "art":
+            need(len(files) == 1, "一份作品请单独上传。")
+            return [artwork(files[0]["picture"]) if consent else {}]
+        return files
+    except subprocess.TimeoutExpired:
+        raise HTTPException(422, "处理时间过长，请只上传关键页。")
+    finally:
+        pool.release()
+
+
+@app.post(API + "file")
+def upload(
+    req: Request,
+    file: UploadFile,
+    kind: str = Form(),
+    consent: bool = Form(False),
+    guardian: bool = Form(False),
+):
+    sub, _ = who(req)
+    rate(req, "file", 36)
+    need(guardian and kind in ("report", "art"), "请确认材料授权和用途。")
+    data = file.file.read(32 * MB + 1)
+    name = re.sub(r"[^\w. （）()-]", "_", file.filename or "")[-125:]
+    ext = name.rsplit(".", 1)[-1].lower()
+    need(0 < len(data) <= 32 * MB, "单个文件须在 32 MB 以内。")
+    with db() as c:
+        check(
+            c.execute(
+                "SELECT count(*) FROM docs WHERE owner=? AND entry IS NULL", (sub,)
+            ).fetchone()[0]
+            < 12,
+            429,
+            "请先移除不用的附件。",
+        )
+    parts = process(data, ext, kind, consent)
+    fid = uid()
+    meta = dict(
+        id=fid,
+        name=name,
+        kind=kind,
+        size=len(data),
+        parts=parts,
+        imageConsent=bool(kind == "art" and consent),
+    )
+    with db() as c:
+        c.execute(
+            "INSERT INTO docs VALUES(?,?,?,?,?,?,?)",
+            (fid, sub, None, stamp(), len(data), seal(meta), BOX.encrypt(data)),
+        )
+    return meta
+
+
+@app.post(API + "discard")
+def discard(req: Request, d: dict):
+    sub, _ = who(req)
+    need(type(d.get("id")) is str, "请检查文件编号。")
+    with db() as c:
+        c.execute(
+            "DELETE FROM docs WHERE id=? AND owner=? AND entry IS NULL",
+            (d.get("id"), sub),
+        )
+    return {}
+
+
+@app.post(API + "submit")
+def submit(req: Request, d: dict):
+    sub, _ = who(req)
+    rate(req, "submit", 12)
+    ans = d.get("answers", {})
+    validate(ans)
+    ids = d.get("files", [])
+    need(
+        type(ids) is list
+        and len(ids) <= 8
+        and all(type(i) is str for i in ids)
+        and len(set(ids)) == len(ids),
+        "最多上传 8 个文件。",
+    )
+    code = d.get("requestId", "")
+    need(
+        type(code) is str and re.fullmatch("[a-zA-Z0-9-]{16,60}", code),
+        "提交编号无效。",
+    )
+    key = digest(sub + code)
+    reports = []
+    works = []
+    files = []
+    checked = d.get("verified", [])
+    need(
+        type(checked) is list and all(type(x) is str for x in checked),
+        "请重新核对材料。",
+    )
+    with db() as c:
+        if c.execute(
+            "SELECT 1 FROM records WHERE id=? AND owner=?", (key, sub)
+        ).fetchone():
+            return {"id": key}
+        for fid in ids:
+            f = c.execute(
+                "SELECT info FROM docs WHERE owner=? AND id=? AND entry IS NULL",
+                (sub, fid),
+            ).fetchone()
+            need(f, "附件已失效，请重新上传。")
+            meta = unseal(f[0])
+            files.append(meta)
+            if meta["kind"] == "report":
+                for i, p in enumerate(meta["parts"]):
+                    if fid + ":" + str(i) in checked and (p["flags"] or p["indices"]):
+                        reports.append(p)
+            elif ans.get("imageConsent"):
+                works.extend(w for w in meta["parts"] if w)
+    need(sum(f["size"] for f in files) <= 64 * MB, "每次评测的附件总计不可超过 64 MB。")
+    need(sum(f["kind"] == "art" for f in files) <= 1, "请只选一件作品。")
+    result = classify(ans, reports, works)
+    if sum(len(f["parts"]) for f in files if f["kind"] == "report") > len(reports):
+        result["flags"].append(
+            "有报告未识别或未确认，已保留给老师查看，未用于自动分析。"
+        )
+    recommend(ans, result, reports, works)
+    payload = {
+        "answers": ans,
+        "files": files,
+        "result": result,
+        "verifiedReports": reports,
+        "works": works,
+    }
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        if c.execute("SELECT 1 FROM records WHERE id=?", (key,)).fetchone():
+            return {"id": key}
+        for fid in ids:
+            need(
+                c.execute(
+                    "UPDATE docs SET entry=? WHERE id=? AND owner=? AND entry IS NULL",
+                    (key, fid, sub),
+                ).rowcount
+                == 1,
+                "附件已过期，请重新上传。",
+            )
+        c.execute(
+            "INSERT INTO records VALUES(?,?,?,?)", (key, sub, stamp(), seal(payload))
+        )
+    return {"id": key}
+
+
+@app.post(API + "history")
+def history(req: Request, d: dict):
+    staff = d.get("teacher") is True
+    ident, info = who(req, "teacher" if staff else "parent")
+    field = "o.id"
+    val = ident
+    if staff:
+        rate(req, "search", 150)
+        val = phone(d.get("phone"))
+        field = "o.phone"
+        audit(ident, "search", val)
+    with db() as c:
+        rows = c.execute(
+            "SELECT r.id,r.at,o.name,r.payload FROM records r JOIN owners o ON r.owner=o.id WHERE "
+            + field
+            + "=? ORDER BY r.at DESC,r.rowid DESC",
+            (val,),
+        ).fetchall()
+    return {
+        "name": info["name"],
+        "rows": [
+            {
+                "id": r[0],
+                "at": r[1],
+                "name": unseal(r[2]),
+                "types": unseal(r[3])["result"]["types"],
+            }
+            for r in rows
+        ],
+    }
+
+
+@app.post(API + "read")
+def read(req: Request, d: dict):
+    staff = d.get("teacher") is True
+    whoid, _ = who(req, "teacher" if staff else "parent")
+    need(
+        type(d.get("id")) is str and type(d.get("file", "")) is str, "请检查记录编号。"
+    )
+    with db() as c:
+        row = c.execute(
+            "SELECT o.phone,o.name,r.* FROM records r JOIN owners o ON r.owner=o.id WHERE r.id=?",
+            (d.get("id"),),
+        ).fetchone()
+        check(
+            row
+            and (
+                row["phone"] == phone(d.get("phone"))
+                if staff
+                else row["owner"] == whoid
+            ),
+            404,
+            "未找到该记录。",
+        )
+        r = unseal(row["payload"])
+        if staff:
+            audit(whoid, "read", row["id"])
+        if d.get("file"):
+            f = c.execute(
+                "SELECT data,info FROM docs WHERE entry=? AND owner=? AND id=?",
+                (row["id"], row["owner"], d["file"]),
+            ).fetchone()
+            check(f, 404, "未找到附件。")
+            if staff:
+                audit(whoid, "file", d["file"])
+            return Response(
+                BOX.decrypt(f[0]),
+                media_type="application/octet-stream",
+                headers={
+                    "Content-Disposition": "attachment; filename*=UTF-8''"
+                    + quote(unseal(f[1])["name"], safe="")
+                },
+            )
+        return dict(**r, at=row["at"], name=unseal(row["name"]), id=row["id"])
+
+
+@app.post(API + "remove")
+def remove(req: Request, d: dict):
+    sub, _ = who(req)
+    need(type(d.get("id")) is str, "请检查记录编号。")
+    with db() as c:
+        c.execute("DELETE FROM docs WHERE entry=? AND owner=?", (d["id"], sub))
+        c.execute("DELETE FROM records WHERE id=? AND owner=?", (d["id"], sub))
+    return {}
+
+
+@app.post(API + "examples")
+def demos(req: Request):
+    ident, _ = who(req, "teacher")
+    audit(ident, "examples", "training")
+    return json.loads(
+        Path(os.getenv("PROFILE_EXAMPLES", ROOT / "examples.json")).read_text()
+    )

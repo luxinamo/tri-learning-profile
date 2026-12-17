@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+cryptography
+pillow
+pypdfium2
+python-multipart
+httpx
+defusedxml
+pillow-heif
