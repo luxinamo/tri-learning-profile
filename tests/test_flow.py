@@ -473,3 +473,166 @@ def test_local_name_or_malformed_proof_insufficient():
             app.teacher_subject("lux", {**local, **delta})
     with pytest.raises(app.HTTPException):
         app.teacher_subject("other", local)
+
+
+@pytest.fixture
+def demo_pack(tmp_path, monkeypatch):
+    """Synthetic only. Never read the credential-bearing release file here."""
+    import base64
+    import json
+    from rules import TYPES
+
+    rows = []
+    path = tmp_path / "profiles.json"
+    for i in range(12):
+        label = TYPES[i // 2]
+        files = [
+            dict(id=f"{i}-{kind}", name=kind, kind=kind, size=2)
+            for kind in ("report", "art")
+        ]
+        rows.append(
+            dict(
+                phone=str(10000000001 + i),
+                nickname=f"测试{i}-abcdefghijkl",
+                group=label,
+                record=dict(
+                    id=f"record-{i}",
+                    name=f"测试{i}",
+                    at=1,
+                    answers=answer(),
+                    result=dict(types=[label], qa=[1]),
+                    origin=dict(exercise="试一试"),
+                    verifiedReports=[],
+                    works=[],
+                    files=files,
+                ),
+                attachments={
+                    f["id"]: base64.b64encode(bytes([i, j])).decode()
+                    for j, f in enumerate(files)
+                },
+            )
+        )
+    path.write_text(json.dumps(rows))
+    monkeypatch.setenv("PROFILE_EXAMPLES", str(path))
+
+    # Separate buckets from other tests without disabling per-client limits.
+    def fresh():
+        c = client()
+        c.headers["x-profile-ip"] = str(uuid.uuid4())
+        return c
+
+    return rows, fresh, path
+
+
+def test_demonstration_logins_and_material_isolation(demo_pack):
+    rows, fresh, _ = demo_pack
+
+    def counts():
+        with app.db() as c:
+            return [
+                c.execute(f"SELECT count(*) FROM {k}").fetchone()[0]
+                for k in ("owners", "devices", "transfers", "records", "docs")
+            ]
+
+    before = counts()
+    for i, r in enumerate(rows):
+        c = fresh()
+        no = r["phone"]
+        d = dict(demo=True, id=r["record"]["id"])
+        post(c, "enter", dict(phone=no, nickname="错误"), 403)
+        post(c, "history", dict(demo=True), 401)
+        for k in ("examples", "qna"):
+            post(c, k, code=401)
+        login = dict(phone=no, nickname=r["nickname"])
+        post(c, "enter", dict(login, transfer="unused"), 403)
+        assert post(c, "enter", login)["demo"]
+        assert c.cookies.get("lp_parent") is None
+        assert len(post(c, "history", dict(demo=True))["rows"]) == 1
+        unlocked = post(c, "read", d)
+        assert "attachments" not in unlocked and "qa" not in unlocked["result"]
+        assert len(unlocked["answers"]["scores"]) == 25
+        for j, f in enumerate(unlocked["files"]):
+            response = c.post(app.API + "read", json=dict(d, file=f["id"]))
+            assert response.status_code == 200 and response.content == bytes([i, j])
+            assert "no-store" in response.headers["cache-control"]
+        other = rows[(i + 1) % 12]
+        post(c, "read", dict(d, id=other["record"]["id"], phone=other["phone"]), 404)
+        post(c, "read", dict(d, file=other["record"]["files"][0]["id"]), 404)
+        post(c, "read", dict(d, teacher=True, phone=no), 401)
+        for op in ("remove", "submit", "transfer", "discard", "examples", "qna"):
+            post(c, op, d, 401)
+        other_browser = fresh()
+        post(other_browser, "enter", login)
+        assert post(other_browser, "read", d) == unlocked
+        post(c, "exit", dict(demo=True))
+        post(c, "read", d, 401)
+    assert counts() == before
+
+
+def test_demo_teacher_verification_and_projection(demo_pack, monkeypatch):
+    rows, fresh, _ = demo_pack
+    t = fresh()
+    t.cookies.set("pie_web_browser", "registered")
+    data = dict(
+        stuhub_teacher_id=8,
+        epoch=1,
+        active=True,
+        blocked=False,
+        is_employed=True,
+        name="老师",
+    )
+    monkeypatch.setattr(
+        app.httpx,
+        "post",
+        lambda *args, **kw: httpx.Response(200, json={"teacher": data}),
+    )
+    post(t, "teacher", dict(login="老师"))
+    directory = post(t, "examples")
+    assert len(directory) == 12 and all(
+        set(r) == {"name", "phone", "nickname", "id", "count", "group"}
+        for r in directory
+    )
+    for i, r in enumerate(directory):
+        q = dict(teacher=True, phone=r["phone"])
+        assert post(t, "history", q)["rows"][0]["id"] == r["id"]
+        assert (
+            post(t, "read", dict(q, id=r["id"]))["answers"]
+            == rows[i]["record"]["answers"]
+        )
+        post(t, "read", dict(q, id=directory[i - 1]["id"]), 404)
+    data["epoch"] = 2
+    post(t, "examples", code=403)
+    post(t, "history", q, 403)
+    post(t, "read", dict(q, id=r["id"], file="11-art"), 403)
+    for path in (
+        "assets/profiles.json",
+        "assets/examples.json",
+        "data/demos/profiles.json",
+        "profiles.json",
+    ):
+        assert t.get(app.BASE + path).status_code == 404
+
+
+def test_demo_account_switch_and_invalid_pack(demo_pack):
+    rows, fresh, path = demo_pack
+    c = fresh()
+    post(c, "enter", dict(phone="10000000013", nickname="test"), 422)
+    post(c, "enter", dict(phone="19900000009", nickname="真实流程测试"))
+    family = c.cookies["lp_parent"]
+    for i in range(2):
+        login = {k: rows[i][k] for k in ("phone", "nickname")}
+        resp = c.post(app.API + "enter", json=login)
+        assert resp.status_code == 200
+        if i == 0:
+            old = resp.headers["x-profile-context"]
+    c.headers["x-profile-context"] = old
+    post(c, "read", dict(id="record-0", demo=True), 401)
+    post(c, "exit", dict(demo=True), 401)
+    del c.headers["x-profile-context"]
+    assert post(c, "read", dict(id="record-1", demo=True))["demo"]
+    assert family == c.cookies["lp_parent"]
+    assert not post(c, "history")["rows"]
+    path.write_text('[{"group":"legacy"}]')
+    post(c, "enter", login, 503)
+    post(c, "read", dict(id="record-1", demo=True), 503)
+    assert not post(c, "history")["rows"]

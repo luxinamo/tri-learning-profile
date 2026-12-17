@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import hmac
 import json
 import os
@@ -11,6 +12,7 @@ import threading
 import time
 import unicodedata
 from contextlib import asynccontextmanager, contextmanager
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID
@@ -22,7 +24,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from advice import QA, artwork, credential, recommend
-from rules import ROOT, classify, need, validate
+from rules import ROOT, TYPES, classify, need, validate
 
 BASE = "/learning-profile/"
 API = BASE + "api/"
@@ -199,7 +201,7 @@ async def guard(req, next_handler):
             "X-Content-Type-Options": "nosniff",
             "X-Frame-Options": "DENY",
             "X-Robots-Tag": "noindex, nofollow",
-            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
         }
     )
     return resp
@@ -228,8 +230,12 @@ def session(req, resp, role, sub, info):
 
 
 BROWSER_HELP = "请在这个浏览器里用本人账号登录学生库，再回到这里重试。"
-LOCAL_BROWSER_HELP = "请用原来已登记的浏览器登录学生库，再回来重试。新设备请联系管理员。"
-TEACHER_HELP = "未能确认教师身份。请核对姓名或改用登记邮箱。仍无法登录，请联系管理员核对账号。"
+LOCAL_BROWSER_HELP = (
+    "请用原来已登记的浏览器登录学生库，再回来重试。新设备请联系管理员。"
+)
+TEACHER_HELP = (
+    "未能确认教师身份。请核对姓名或改用登记邮箱。仍无法登录，请联系管理员核对账号。"
+)
 VERIFY_DOWN = "教师登录服务暂时不可用，请稍后重试。"
 
 
@@ -356,8 +362,7 @@ def front():
 @app.get(BASE + "assets/{filename}")
 def assets(filename: str):
     check(
-        filename
-        in ("app.js", "motion.js", "theme.css", "form.json", "map.svg"),
+        filename in ("app.js", "motion.js", "theme.css", "form.json", "map.svg"),
         404,
         "文件不存在。",
     )
@@ -367,10 +372,13 @@ def assets(filename: str):
 @app.post(API + "enter")
 def login(req: Request, d: dict):
     rate(req, "login", 40, 600)
-    no = phone(d.get("phone"))
     need(isinstance(d.get("nickname"), str), "请填写孩子昵称。")
     nickname = unicodedata.normalize("NFKC", str(d.get("nickname", ""))).strip()
     need(1 <= len(nickname) <= 28, "请填写孩子昵称，最多 28 个字。")
+    number = demo_number(d.get("phone"))
+    if number:
+        return demo_login(req, number, nickname, d.get("transfer"))
+    no = phone(d.get("phone"))
     family = digest(no + "|" + nickname.casefold())
     device = req.cookies.get("lp_device") or uid()
     with db() as c:
@@ -430,7 +438,15 @@ def teacher_qna(req: Request):
 
 @app.post(API + "exit")
 def exit_account(req: Request, d: dict):
-    key = "lp_teacher" if d.get("teacher") else "lp_parent"
+    key = (
+        "lp_teacher"
+        if d.get("teacher")
+        else "lp_demo"
+        if d.get("demo") is True
+        else "lp_parent"
+    )
+    if key == "lp_demo":
+        who(req, "demo")
     resp = JSONResponse({})
     with db() as c:
         c.execute(
@@ -629,7 +645,19 @@ def submit(req: Request, d: dict):
 @app.post(API + "history")
 def history(req: Request, d: dict):
     staff = d.get("teacher") is True
-    ident, info = who(req, "teacher" if staff else "parent")
+    ident, info, demo = record_owner(req, d)
+    if demo:
+        rec = demo["record"]
+        return {
+            "name": info.get("name", rec["name"]),
+            "rows": [
+                {
+                    **{k: rec[k] for k in ("id", "name", "at")},
+                    "types": rec["result"]["types"],
+                    "demo": True,
+                }
+            ],
+        }
     field = "o.id"
     val = ident
     if staff:
@@ -661,10 +689,12 @@ def history(req: Request, d: dict):
 @app.post(API + "read")
 def read(req: Request, d: dict):
     staff = d.get("teacher") is True
-    whoid, _ = who(req, "teacher" if staff else "parent")
+    whoid, _, demo = record_owner(req, d)
     need(
         type(d.get("id")) is str and type(d.get("file", "")) is str, "请检查记录编号。"
     )
+    if demo:
+        return demo_read(demo, d)
     with db() as c:
         row = c.execute(
             "SELECT o.phone,o.name,r.* FROM records r JOIN owners o ON r.owner=o.id WHERE r.id=?",
@@ -715,10 +745,141 @@ def remove(req: Request, d: dict):
     return {}
 
 
+# Reserved numbers never enter the real family/device lookup, including on errors.
+def demo_number(raw):
+    n = re.sub(r"[\s-]", "", str(raw or ""))
+    return n if re.fullmatch(r"100000000(?:0[1-9]|1[0-2])", n) else None
+
+
+@lru_cache(maxsize=1)
+def load_demos(path, version):
+    # Immutable, read-only snapshot. The browser only receives explicit projections.
+    rows = json.loads(Path(path).read_bytes())
+    assert_valid = (
+        isinstance(rows, list)
+        and len(rows) == 12
+        and {r["phone"] for r in rows} == {str(10000000001 + i) for i in range(12)}
+        and len({r["nickname"].casefold() for r in rows}) == 12
+        and len({r["record"]["id"] for r in rows}) == 12
+        and sorted(r["group"] for r in rows) == sorted(TYPES * 2)
+    )
+    if not assert_valid:
+        raise ValueError
+    for row in rows:
+        rec = row["record"]
+        a = rec["answers"]
+        validate(a)
+        fs = rec["files"]
+        if not (
+            row["nickname"].startswith(rec["name"])
+            and 12 <= len(row["nickname"]) <= 28
+            and rec["result"]["types"][0] == row["group"]
+            and all(v is not None for v in a["scores"].values())
+            and rec["origin"]["exercise"]
+            and sum(f["kind"] == "art" for f in fs) == 1
+            and len(fs) >= 2
+            and {f["kind"] for f in fs} == {"report", "art"}
+            and len(fs) == len(row["attachments"])
+            and {f["id"] for f in fs} == set(row["attachments"])
+        ):
+            raise ValueError
+    return {r["phone"]: r for r in rows}
+
+
+def demo_store():
+    path = Path(
+        os.getenv("PROFILE_EXAMPLES", ROOT / "data" / "demos" / "profiles.json")
+    )
+    try:
+        stat = path.stat()
+        return load_demos(path, (stat.st_ino, stat.st_size, stat.st_mtime_ns))
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, IndexError):
+        raise HTTPException(503, "演示记录暂时不可用，请稍后重试。") from None
+
+
+def demo_identity(row):
+    return digest("demo:" + row["record"]["id"] + ":" + row["nickname"])
+
+
+def demo_login(req, number, nickname, transfer):
+    row = demo_store()[number]
+    check(
+        not transfer
+        and hmac.compare_digest(nickname.encode(), row["nickname"].encode()),
+        403,
+        "演示手机号和昵称不匹配，请复制完整昵称。",
+    )
+    resp = JSONResponse({"name": row["record"]["name"], "demo": True})
+    session(req, resp, "demo", demo_identity(row), {"number": number})
+    return resp
+
+
+def record_owner(req, d):
+    staff = d.get("teacher") is True
+    if staff:
+        ident, info = who(req, "teacher")
+        number = demo_number(d.get("phone"))
+        if number:
+            rate(req, "demo-read", 600)
+            audit(ident, "demo-access", number)
+            return ident, info, demo_store()[number]
+        return ident, info, None
+    if d.get("demo") is True:
+        ident, info = who(req, "demo")
+        row = demo_store()[info["number"]]
+        check(ident == demo_identity(row), 401, "演示用户已更新，请重新登录。")
+        return ident, info, row
+    ident, info = who(req, "parent")
+    return ident, info, None
+
+
+def demo_read(row, d):
+    rec = row["record"]
+    check(rec["id"] == d.get("id"), 404, "未找到该记录。")
+    if d.get("file"):
+        f = next((x for x in rec["files"] if x["id"] == d["file"]), None)
+        check(f, 404, "未找到附件。")
+        content = base64.b64decode(row["attachments"][f["id"]], validate=True)
+        check(len(content) == f["size"], 503, "附件不完整，请联系管理员。")
+        return Response(
+            content,
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": "attachment; filename*=UTF-8''"
+                + quote(f["name"], safe="")
+            },
+        )
+    return {
+        **{
+            k: rec[k]
+            for k in (
+                "id",
+                "at",
+                "name",
+                "origin",
+                "answers",
+                "files",
+                "works",
+                "verifiedReports",
+            )
+        },
+        "demo": True,
+        "result": {k: v for k, v in rec["result"].items() if k != "qa"},
+    }
+
+
 @app.post(API + "examples")
 def demos(req: Request):
     ident, _ = who(req, "teacher")
     audit(ident, "examples", "training")
-    return json.loads(
-        Path(os.getenv("PROFILE_EXAMPLES", ROOT / "examples.json")).read_text()
-    )
+    return [
+        dict(
+            phone=n,
+            nickname=r["nickname"],
+            group=r["group"],
+            name=r["record"]["name"],
+            id=r["record"]["id"],
+            count=len(r["record"]["files"]),
+        )
+        for n, r in sorted(demo_store().items())
+    ]
