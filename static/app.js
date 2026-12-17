@@ -57,10 +57,21 @@ async function home(){
     ${historyRows.length?button('生成一次性链接','transfer','outline'):''} ${button('退出并移除此设备','forget')}<div id="transfer"></div></details></section>`)
 }
 function rows(){return historyRows.length?`<div class="rows"><div class="row muted"><span>孩子昵称</span><span>评测时间</span><span>教学方向</span><span></span></div>${historyRows.map(r=>`<div class="row"><b>${esc(r.name)}</b><span>${dt(r.at)}</span><span>${chips(r.types)}</span>${button('查看结果','read','outline',r.id)}</div>`).join('')}</div>`:'<p>未找到这个手机号的评测，请核对号码。</p>'}
-function faq(list){return list.map(i=>{let q=qa[i];return `<details class="qa"><summary>${esc(q.q)}</summary><p>${esc(q.a)}</p><small>${esc(q.for.join(' × ')||'通用')} · 铁三角教学问答</small></details>`}).join('')}
+function faq(list){
+  return list.map(i=>{
+    const q=qa[i];
+    if(!q)return '';
+    const passages=q.a.split('\n\n').map((text,j)=>{
+      const speaker=q.speakers?.[j],id=q.refs?.[j];
+      const credit=speaker&&id?`<small>《话术库》 · ${esc(speaker)} · ${esc(id)}</small>`:'';
+      return `<div class="excerpt"><p>${esc(text)}</p>${credit}</div>`;
+    }).join('');
+    return `<details class="qa"><summary>${esc(q.q)}</summary><small>${esc(q.for.join(' × ')||'通用')}</small>${passages}</details>`;
+  }).join('');
+}
 function library(filter='全部'){
   const types=['全部',...groups,'交叉问题'];
-  draw(`<section class="paper">${button('← 返回','back')}<h1>家长问答</h1><p class="muted">从实际学习场景出发，选一个办法试一试。</p>
+  draw(`<section class="paper">${button('← 返回','back')}<h1>家长问答</h1><p class="muted">问题按家长遇到的情境整理。回答摘自铁三角《话术库》，每段都标明讲述人和编号。</p>
    <div class="filters">${types.map(t=>button(t,'filter',t===filter?'primary':'outline',t)).join('')}</div>
    ${faq(qa.flatMap((q,i)=>filter==='全部'||(filter==='交叉问题'?q.for.length>1:q.for.includes(filter))?[i]:[]))}</section>`)
 }
@@ -294,5 +305,10 @@ for(const k of ['dragover','dragleave','drop'])document.addEventListener(k,e=>{
 window.addEventListener('beforeunload',e=>{if(started){e.preventDefault();e.returnValue=''}});
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 Promise.all(['form','qna'].map(k=>fetch('assets/'+k+'.json').then(r=>r.json()))).then(data=>{
- [form,qa]=data;opts=form.options;items=form.items;login()
+ [form,qa]=data;opts=form.options;items=form.items;
+ if(location.hash==='#qna'||location.hash==='#qna-cross'){
+   const cross=location.hash==='#qna-cross';
+   history.replaceState({},'',location.pathname+location.search);
+   library(cross?'交叉问题':'全部');
+ }else login()
 }).catch(()=>message('问卷未加载，请刷新页面重试。',true))

@@ -96,7 +96,13 @@ legend{font-weight:600;margin-bottom:10px;padding:0;max-width:100%}
 .row.muted{background:#f1f6f8}
 .chip{display:inline-block;border-radius:5px;padding:2px 7px;font-size:14px}
 .filters{margin:22px 0}
-.qa{padding:20px 0}
+.qa{padding:8px 0}
+.qa summary{padding:12px 0}
+.qa[open]{padding-bottom:22px}
+.qa[open]>small{margin-top:-4px}
+.excerpt{max-width:43em;margin-top:12px}
+.excerpt+.excerpt{margin-top:16px}
+.excerpt p{margin:0;line-height:1.7}
 .qa small,.scoreline small{display:block;margin-top:8px}
 .result{background:#0b3647;color:#ddfff9;border-radius:12px;padding:24px;margin:24px 0}
 .result h2{color:#91f6e5}
