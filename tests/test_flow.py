@@ -25,7 +25,7 @@ os.environ.update(
     PROFILE_TEACHER_VERIFY_URL="http://127.0.0.1:8166/verify",
     PROFILE_TEACHER_VERIFY_TOKEN_FILE=str(d / "key"),
 )
-import app
+import app  # noqa: E402 - the temporary vault must be configured before import
 
 
 def answer(**kw):
@@ -272,3 +272,79 @@ def test_model_input(monkeypatch):
     monkeypatch.setattr(advice, "chat", lambda *_: {"types": ["睡眠"]})
     advice.recommend(a, r, [], [])
     assert r["types"] == ["读写障碍"] and "plan" not in r
+
+
+def test_mixed_conclusion_and_table():
+    assert select("诊断：ASD、ADHD、书写障碍")["flags"] == sorted(FLAGS[1:])
+    assert select("临床诊断：孤独症谱系障碍（ASD），多动症")["flags"] == [FLAGS[1]]
+    assert select("诊断：未见多动症、书写障碍")["flags"] == []
+    assert select("诊断：ADHD、疑似ASD")["flags"] == []
+    assert select("报告结论：排除ADHD")["flags"] == [FLAGS[0]]
+    assert select("诊断：注意缺陷多动障碍已排除")["flags"] == [FLAGS[0]]
+    t = "WISC-IV\n指数 量表分总和 合成分数 百分等级 置信区间\n言语理解 39 118 82 109-125\n知觉推理 35 110 75 100-116\n工作记忆 20 99 49 91-105\n加工速度 16 88 24 78-97"
+    assert select(t)["indices"] == dict(zip(W4, [118, 110, 99, 88]))
+    assert not select(t.replace("合成分数", "未标明"))["indices"]
+    assert not select("韦氏成人测验\n言语理解：132\n加工速度：89")["indices"]
+
+
+def test_browser_session_replacement():
+    c = client()
+    old = c.post(
+        app.API + "enter",
+        json={"phone": "19900000007", "nickname": "测试一", "consent": True},
+    )
+    new = c.post(
+        app.API + "enter",
+        json={"phone": "19900000007", "nickname": "测试二", "consent": True},
+    )
+    assert old.headers["X-Profile-Context"] != new.headers["X-Profile-Context"]
+    c.headers["X-Profile-Context"] = old.headers["X-Profile-Context"]
+    post(c, "history", code=401)
+
+
+def test_docx_header_and_score():
+    rows = [
+        ["指数", "量表分总和", "合成分数", "百分等级"],
+        ["言语理解", "39", "118", "82"],
+        ["加工速度", "15", "88", "21"],
+    ]
+    xml = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p>韦氏第四版</w:p><w:tbl>'
+    for row in rows:
+        xml += (
+            "<w:tr>"
+            + "".join(
+                f"<w:tc><w:p><w:r><w:t>{value}</w:t></w:r></w:p></w:tc>"
+                for value in row
+            )
+            + "</w:tr>"
+        )
+    file = z("word/document.xml", xml + "</w:tbl></w:document>")
+    out = app.process(file, "docx", "report", False)
+    assert out[0]["indices"] == {"言语理解": 118, "加工速度": 88}
+
+
+def test_advice_questions_and_safety(monkeypatch):
+    a = answer(read=9, write=9, logic=9, word=8)
+    a["ai"] = True
+    for value in [["14"], ["不可用"], [], [-99]]:
+        r = classify(a)
+        res = dict(
+            types=r["types"],
+            focus=["听后处理", "数学总分"],
+            qa=value,
+            plan="把两道相近的题分成口答和笔答。",
+            observe="看看在哪里停了下来。",
+        )
+        monkeypatch.setattr(advice, "chat", lambda *args, res=res: res)
+        advice.recommend(a, r, [], [])
+        assert r["qa"][0] == 14
+        assert r["plan"] == res["plan"] and r["comparison"] == ["听后处理 1 分"]
+        for k in ("plan", "observe"):
+            r = classify(a)
+            monkeypatch.setattr(
+                advice,
+                "chat",
+                lambda *args, res=res, k=k: {**res, k: "这说明可以确诊。"},
+            )
+            advice.recommend(a, r, [], [])
+            assert "plan" not in r

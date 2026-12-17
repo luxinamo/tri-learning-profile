@@ -86,14 +86,22 @@ def artwork(pic):
             complexity=r["complexity"],
             features=features,
         )
-    except Exception:
+    except (
+        httpx.HTTPError,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        OSError,
+        AttributeError,
+    ):
         return {}
 
 
 PROMPT = """你是家长教学问卷的分析员。只按所给数据，为家长选出最值得先做的教学对照。返回一个 JSON 对象。没有给出的事不猜。
 1. 项目为符合程度0至10，null是不清楚。先对同一孩子找模式，不计算全题均分。正向项（逻辑兴趣、兴趣专注、反复做、对话回应、协商玩法）不能当困难加总。看题内具体勾选，分清数感差、后程下滑，概念不懂、语义困难，漏读、猜读，遗忘所学、丢物，情绪、反抗。对照学习与生活的启动、分心、收尾。成绩档0至3为低于40、40至69、70至89、90以上，-1缺失。
 2. 对照执行第二高项与理解中位数、读写较轻项与听说较重项。按已核主指数差至少20、完整主指数全部小于100且算术平均低于90来理解能力方向，不用总智商。已有指数时不以他评覆盖。无报告时区分各项普遍困难与强弱反差，逻辑兴趣强而语义弱、应用题理解轻松而卷面低分，给不同支持。
-3. 注意只作单列候选，明确排除或无注意问题时不列，其他类型出现时撤下。谱系观察综合坚持原样、规则适应、话题转换、协商、重复投入；作品高分按教学观察优先级处理，不作医学推断。读写和其他方向并存时为第二项，否则单列。天赋须高成绩且困难少。按服务端已计算的方向分析，不可添改或确诊、排除疾病。不能从未勾选推断否定。
+3. 注意只作单列候选，明确排除或无注意问题时不列，其他类型出现时撤下。谱系观察综合坚持原样、规则适应、话题转换、协商、重复投入。作品高分按教学观察优先级处理，不作医学推断。读写和其他方向并存时为第二项，否则单列。天赋须高成绩且困难少。按服务端已计算的方向分析，不可添改或确诊、排除疾病。不能从未勾选推断否定。
 4. 只从给出的问答编号选择1至3条，优先交叉。输出 {"types":["照抄方向"],"focus":["实际有分的项目名","另一个项目名"],"qa":[编号],"plan":"一句具体比较方法","observe":"一句下一次可记录的观察"}。plan、observe 各不超过65字，口语、无标签、无病因、无用药、无诊断、无引文、无网址，不把建议说成已经做过。信息不足不虚构表现。"""
 
 
@@ -122,17 +130,38 @@ def recommend(d, r, reports, works):
         "独立": d.get("solo"),
         "问答": [[i, QA[i]["q"]] for i in pool],
     }
+    required = json.dumps(types, ensure_ascii=False)
+    method = (
+        PROMPT
+        + "\n本次输出 types 必须逐字按此顺序复制 "
+        + required
+        + "。qa 返回问答二维数组中各行最左侧的整数，不能自行从1编号。"
+        + "focus 只填项目里的原始键名，不带分数或括号。"
+        + "只给一次家里能做的短练习，建议不出现任何诊断或标签名称。"
+    )
     try:
-        res = chat(PROMPT, body)
+        res = chat(method, body)
         if res["types"] != types:
             return
         focus = list(
             dict.fromkeys(
-                x for x in res["focus"] if x in signals and signals[x][0] is not None
+                x
+                for x in res.get("focus", [])
+                if isinstance(x, str) and x in signals and signals[x][0] is not None
             )
         )[:2]
-        qa = [i for i in res["qa"] if type(i) is int and i in pool][:3]
-        if not qa or not all(
+        selected = res.get("qa", [])
+        qa = (
+            [
+                int(str(i))
+                for i in selected
+                if re.fullmatch("[0-9]{1,4}", str(i)) and int(str(i)) in pool
+            ][:3]
+            if type(selected) is list
+            else []
+        )
+        # Bad question references never override the locally ranked teaching library.
+        if not all(
             isinstance(res[k], str)
             and 4 <= len(res[k]) <= 100
             and not re.search(
@@ -152,5 +181,13 @@ def recommend(d, r, reports, works):
             observe=res["observe"],
             aiState=MODEL,
         )
-    except Exception:
-        pass
+    except (
+        httpx.HTTPError,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        OSError,
+        AttributeError,
+    ):
+        return

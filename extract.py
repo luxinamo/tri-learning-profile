@@ -86,7 +86,7 @@ def sample(im, art):
             timeout=10,
             check=True,
         ).stdout.decode()[:30000]
-    except Exception:
+    except (subprocess.SubprocessError, OSError, UnicodeError):
         return ""
 
 
@@ -101,7 +101,39 @@ def select(text):
     )
     alias.update({"语言理解": "言语理解", "处理速度": "加工速度"})
     lines = [re.sub(r"[\s　]+", "", s).upper() for s in text.splitlines()]
-    wisc = bool(re.search(r"韦氏|韦茨|WISC|WPPSI", "".join(lines), re.I))
+    heading = "".join(lines)
+    wisc = bool(re.search(r"韦氏|韦茨|WISC", heading, re.I)) and not re.search(
+        r"WPPSI|WAIS|韦氏成人|韦氏幼儿|韦氏学前|WISC[-－]?III\b|韦氏第三版",
+        heading,
+        re.I,
+    )
+    # On tables require an explicit composite-score column. Do not use the
+    # neighbouring scale sum, percentile or confidence interval as an index.
+    column = None
+    for raw in text.splitlines():
+        cells = [x for x in re.split(r"[\s|｜]+", raw.strip()) if x]
+        if not cells:
+            continue
+        if cells[0] in ("指数", "项目", "量表", "指数名称", "分量表", "合成分数名称"):
+            target = [
+                i
+                for i, c in enumerate(cells)
+                if c
+                in ("指数分", "指数分数", "合成分", "合成分数", "标准分", "综合分数")
+            ]
+            column = target[0] if len(target) == 1 else None
+        elif (
+            column
+            and len(cells) > column
+            and re.fullmatch(
+                "(" + names + r")(?:指数)?(?:[（(][A-Z]{3}[）)])?", cells[0]
+            )
+            and re.fullmatch(r"\d{2,3}", cells[column])
+        ):
+            if all(re.fullmatch(r"[0-9]{1,3}", c) for c in cells[1:column]):
+                lines.append(cells[0] + "：" + cells[column])
+        else:
+            column = None
     # Paired label/value on successive lines in PDF tables. Never infer order of unnamed numbers.
     for a, b in zip(lines[:], lines[1:]):
         if re.fullmatch("(" + names + ")(?:指数)?", a) and re.fullmatch(
@@ -109,6 +141,8 @@ def select(text):
         ):
             lines.append(a + "：" + b)
     for line in lines:
+        if line.count("|") > 1 and re.search(r"[|]\d+[|]\d", line):
+            continue
         for key, x in re.findall(
             r"(?:^|[,，;；|])("
             + names
@@ -127,16 +161,25 @@ def select(text):
             ):
                 continue
             if re.fullmatch(
-                r"(?:诊断|评估结论|结论|临床诊断)?[:：]?(?:明确)?(?:已排除|排除|不符合|非|无)(?:ADHD|注意缺陷多动障碍|多动症)(?:诊断标准|诊断)?",
+                r"(?:诊断|评估结论|报告结论|结论|临床诊断|诊断意见)?[:：]?(?:(?:明确)?(?:已排除|排除|不符合|非|无)(?:ADHD|注意缺陷多动障碍|多动症)(?:诊断标准|诊断)?|(?:ADHD|注意缺陷多动障碍|多动症)[:：]?(?:已排除|明确排除))",
                 fragment,
             ):
                 flags.append(FLAGS[0])
             m = re.fullmatch(
-                r"(?:确诊为?|诊断为?|临床诊断|最终诊断|明确诊断)[:：]?(ASD|谱系障碍|孤独症谱系障碍|自闭症谱系障碍|儿童孤独症|孤独症|自闭症|书写障碍|书写表达障碍)(?:[（(]ASD[）)])?",
+                r"(?:确诊为?|诊断为?|临床诊断|最终诊断|明确诊断|诊断意见)[:：]?(.+)",
                 fragment,
             )
-            if m:
-                flags.append(FLAGS[2] if "书写" in m[1] else FLAGS[1])
+            if m and not re.search(
+                "否认|排除|未见|不符合|未发现|并非|没有|不能|无证据", m[1]
+            ):
+                for term in re.split(r"[,，、＋+]", m[1]):
+                    if re.fullmatch(
+                        r"(?:ASD|谱系障碍|孤独症谱系障碍|自闭症谱系障碍|儿童孤独症|孤独症|自闭症)(?:[（(]ASD[）)])?",
+                        term,
+                    ):
+                        flags.append(FLAGS[1])
+                    elif term in ("书写障碍", "书写表达障碍"):
+                        flags.append(FLAGS[2])
     return dict(
         indices={k: v for k, v in idx.items() if k not in seen},
         flags=sorted(set(flags)),
@@ -144,7 +187,7 @@ def select(text):
 
 
 def scan(data, ext, art=False, nested=False):
-    global count, pages
+    global count
     if not data or len(data) > 32 * M:
         raise ValueError
     if ext == "zip" and not nested:
@@ -193,12 +236,27 @@ def scan(data, ext, art=False, nested=False):
         with archive(data, True) as z:
             root = fromstring(z.read("word/document.xml"))
             if not art:
+                in_table = {
+                    node
+                    for table in root.iter()
+                    if table.tag.endswith("}tr")
+                    for node in table.iter()
+                }
                 parts.append(
                     "\n".join(
                         "".join(p.itertext())
                         for p in root.iter()
-                        if p.tag.endswith("}p") or p.tag == "p"
+                        if (p.tag.endswith("}p") or p.tag == "p") and p not in in_table
                     )
+                )
+                parts.extend(
+                    " | ".join(
+                        "".join(c.itertext()).strip()
+                        for c in tr
+                        if c.tag.endswith("}tc")
+                    )
+                    for tr in root.iter()
+                    if tr.tag.endswith("}tr")
                 )
             for f in z.namelist():
                 if f.startswith("word/media/") and f.split(".")[-1].lower() in IMAGES:
@@ -211,6 +269,7 @@ def scan(data, ext, art=False, nested=False):
                 input=data,
                 capture_output=True,
                 timeout=12,
+                check=False,
             )
             if result.returncode:
                 raise ValueError

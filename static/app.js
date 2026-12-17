@@ -215,7 +215,7 @@ async function readRecord(id){
   ${r.evidence.map(t=>`<p>${esc(t)}</p>`).join('')}</div>
   ${r.facts.length?'<h3>这次较明显的表现</h3>'+r.facts.map(f=>`<p>${esc(f)}</p>`).join(''):''}
   ${r.flags.map(t=>`<p class="note">${esc(t)}</p>`).join('')}
-  ${r.plan?`<h3>可以这样试一次</h3><small>DeepSeek 生成的教学建议 · ${esc(r.comparison.join(' / '))}</small><p>${esc(r.plan)}</p><p>${esc(r.observe)}</p>`:`<p class="muted">${r.aiState==='未授权'?'本次使用问卷规则和教学问答。':'智能建议暂未生成，以下按教学规则匹配。'}</p>`}
+  ${r.plan?`<h3>可以这样试一次</h3><small>DeepSeek 生成的教学建议${r.comparison.length?' · '+esc(r.comparison.join(' / ')):''}</small><p>${esc(r.plan)}</p><p>${esc(r.observe)}</p>`:`<p class="muted">${r.aiState==='未授权'?'本次使用问卷规则和教学问答。':'智能建议暂未生成，以下按教学规则匹配。'}</p>`}
   <h2>适合这次情况的问答</h2>${faq(r.qa)}
   <details><summary>本次答卷与项间分差</summary>${summary(c.answers)}
   <h3>同一孩子的项间分差</h3><dl>${Object.entries(r.patterns).map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${v>0?'+':''}${v}</dd></div>`).join('')}</dl>
@@ -296,4 +296,3 @@ window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 Promise.all(['form','qna'].map(k=>fetch('assets/'+k+'.json').then(r=>r.json()))).then(data=>{
  [form,qa]=data;opts=form.options;items=form.items;login()
 }).catch(()=>message('问卷未加载，请刷新页面重试。',true))
-
