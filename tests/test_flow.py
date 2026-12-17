@@ -480,16 +480,25 @@ def demo_pack(tmp_path, monkeypatch):
     """Synthetic only. Never read the credential-bearing release file here."""
     import base64
     import json
-    from rules import TYPES
 
     rows = []
     path = tmp_path / "profiles.json"
     for i in range(12):
-        label = TYPES[i // 2]
+        a = answer(**{k: None for k in ITEMS if k not in app.LEGACY_ITEMS})
+        if i:
+            a["scores"].update(focus=5 if i % 2 else 0, read=8, write=8)
+        legacy = {k: a["scores"][k] for k in app.LEGACY_ITEMS}
+        computed = classify(a)
+        label = (computed["types"] or ["待补充观察"])[0]
         files = [
             dict(id=f"{i}-{kind}", name=kind, kind=kind, size=2)
             for kind in ("report", "art")
         ]
+        files[0].update(
+            name="家长量表原始评分.pdf",
+            parts=[{}],
+            lines=[f"{label}　{legacy[k]} 分" for k, label in app.LEGACY_ITEMS.items()],
+        )
         rows.append(
             dict(
                 phone=str(10000000001 + i),
@@ -499,9 +508,9 @@ def demo_pack(tmp_path, monkeypatch):
                     id=f"record-{i}",
                     name=f"测试{i}",
                     at=1,
-                    answers=answer(),
-                    result=dict(types=[label], qa=[1]),
-                    origin=dict(exercise="试一试"),
+                    answers=a,
+                    result=dict(**computed, qa=[1]),
+                    origin=dict(legacy=legacy, fields=["math"]),
                     verifiedReports=[],
                     works=[],
                     files=files,
@@ -589,7 +598,7 @@ def test_demo_teacher_verification_and_projection(demo_pack, monkeypatch):
     post(t, "teacher", dict(login="老师"))
     directory = post(t, "examples")
     assert len(directory) == 12 and all(
-        set(r) == {"name", "phone", "nickname", "id", "count", "group"}
+        set(r) == {"name", "phone", "nickname", "id", "count", "group", "types"}
         for r in directory
     )
     for i, r in enumerate(directory):
@@ -636,3 +645,39 @@ def test_demo_account_switch_and_invalid_pack(demo_pack):
     post(c, "enter", login, 503)
     post(c, "read", dict(id="record-1", demo=True), 503)
     assert not post(c, "history")["rows"]
+
+
+@pytest.mark.parametrize(
+    "change", ["score", "new", "pdf", "target", "legacy", "detail", "report"]
+)
+def test_demo_replay_rejects_altered_records(demo_pack, change):
+    import copy
+
+    rec = copy.deepcopy(demo_pack[0][1]["record"])
+    assert app.check_replay(rec) == ["读写障碍"]
+    if change == "score":
+        rec["answers"]["scores"]["mood"] = 2
+    elif change == "new":
+        rec["answers"]["scores"]["logic"] = 9
+    elif change == "pdf":
+        rec["files"][0]["lines"][0] = "情绪　2 分"
+    elif change == "target":
+        rec["result"]["types"] = ["天赋"]
+    elif change == "legacy":
+        rec["origin"]["legacy"]["focus"] = 0
+    elif change == "detail":
+        rec["result"]["patterns"] = {}
+    else:
+        rec["verifiedReports"] = [{"indices": {"加工速度": 70}}]
+    with pytest.raises(ValueError):
+        app.check_replay(rec)
+
+
+def test_offline_replay():
+    from tools.assess_profiles import replay
+
+    row = {"key": "blind", "answers": answer(focus=6)}
+    assert replay([row])[0]["result"] == classify(row["answers"])
+    for bad in [[row, row], [dict(row, target=["ADHD"])], []]:
+        with pytest.raises(ValueError):
+            replay(bad)

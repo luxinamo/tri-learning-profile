@@ -247,16 +247,15 @@ function resultBody(c){
   const indices=Object.entries(c.verifiedReports?.[0]?.indices||{}).sort((a,b)=>b[1]-a[1]);
   const high=indices[0],low=indices.at(-1);
   const spread=c.demo&&indices.length>1?`<p>${esc(high[0])}最高（${high[1]}），${esc(low[0])}最低（${low[1]}），相差 ${high[1]-low[1]} 分。</p>`:'';
-  const notes=c.demo?r.flags.filter(x=>!x.startsWith('有报告未识别或未确认')):r.flags;
+  const notes=r.flags.filter(x=>!(c.demo&&x.startsWith('有报告未识别或未确认')));
   return `<div class="result"><h2>${r.types.map(x=>'<span>'+esc(friendly[x])+'</span>').join('')||'再观察几个具体情境'}</h2>
   ${spread}${r.evidence.filter(t=>!spread||!t.startsWith('已确认的韦氏主指数')).map(t=>`<p>${esc(t)}</p>`).join('')}</div>
-  ${r.facts.length?'<h3>这次较明显的表现</h3>'+r.facts.map(f=>`<p>${esc(f.replace(/^(.+?) (\d+) 分（\1）$/,'$1 $2 分'))}</p>`).join(''):''}
+  ${r.facts.length?'<h3>这次较明显的表现</h3>'+r.facts.map(f=>`<p>${esc((c.demo?f.replace(/^计算 /,'原表数学综合 '):f).replace(/^(.+?) (\d+) 分（\1）$/,'$1 $2 分'))}</p>`).join(''):''}
   ${notes.map(t=>`<p class="note">${esc(t)}</p>`).join('')}
-  ${c.demo?`<p class="muted">本次演示按在线答卷${indices.length?'及已核的韦氏分项':''}计算。作品和其他附件只供对照。${r.types.includes('天赋')?'天赋方向为对照情境，含模拟成绩和补填项目。':''}</p>`:''}
-  ${c.origin?`<h3>下一次练习</h3><p>${esc(c.origin.exercise)}</p>`:''}
+  ${c.demo?`<p class="muted">根据原表评分、档案里可核实的回答${indices.length?'和已确认的韦氏分项':''}计算。作品和其余附件只供核对。</p>`:''}
   ${r.plan?`<h3>可以这样试一次</h3><small>DeepSeek 生成的教学建议${r.comparison.length?' · '+esc(r.comparison.join(' / ')):''}</small><p>${esc(r.plan)}</p><p>${esc(r.observe)}</p>`:r.aiState==='未授权'?'':'<p class="muted">个性化建议暂未生成。</p>'}
   <h3>项间分差</h3><dl>${Object.entries(r.patterns).map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${v>0?'+':''}${v}</dd></div>`).join('')}</dl>
-  <p class="muted">正值表示前项评分较高。执行项取书写、读题、学习分心、遗忘，理解项取计算、表达、听后处理。缺项不计算。</p>
+  <p class="muted">正值表示前项评分较高。执行项取书写、读题、学习分心、遗忘，理解项取${c.demo?'原表数学综合':'计算'}、表达、听后处理。缺项不计算。</p>
   ${!staff&&!c.demo?button('删除本次记录及附件','remove','danger',c.id):''}`
 }
 function fullForm(c){
@@ -265,23 +264,23 @@ function fullForm(c){
  const fields=rows=>'<dl class="responses">'+rows.map(([k,title,val=a[k]])=>{
    const value=Array.isArray(val)?val.join('、'):val;
    const known=source?.fields.includes(k);
-   return `<div><dt>${title}</dt><dd>${esc(value===0?0:value||'未填写')}${known?'<small>档案记录</small>':''}</dd></div>`
+   const unavailable=source&&!known&&!['ai','imageConsent'].includes(k);
+   const show=unavailable?(k==='dob'?'已隐去':'不清楚'):value===0?0:value||'未填写';
+   return `<div><dt>${title}</dt><dd>${esc(show)}${known?`<small>${source.mapped?.includes(k)?'据家长描述勾选':'档案记录'}</small>`:''}</dd></div>`
  }).join('')+'</dl>';
- return `${source?`<p class="sourceNote">“原表”和“档案记录”标出原始数据。其余内容为演示填写，包括身份信息、勾选细节和作品用时。${source.scores.length<9?'这份天赋对照调整了三项评分，原分列在对应题目下。':''}</p>`:''}
+ return `${source?`<p class="sourceNote">按家长原表和档案复填。9 项评分保留原分，旧表的数学综合分放在计算栏。原表未单独评的项目保留为“不清楚”。</p>`:''}
  <h3>在校学习</h3>${fields([['dob','出生日期'],['sex','性别'],['grade','年级'],['hand','惯用手'],['schoolType','学校类型'],['schoolLevel','学校水平'],['hours','校内学习（小时）'],['minutes','放学后（分钟）'],['math','数学成绩',grade('math')],['chinese','语文成绩',grade('chinese')],['quiz','数学课堂小测']])}
- <h3>学习与日常表现 <small>${Object.keys(a.scores).length} / ${items.length} 项</small></h3>
- <p class="muted">0 分完全不符合，10 分完全符合。题目下方列出勾选的表现。</p>
+ <h3>学习与日常表现 <small>${Object.values(a.scores).filter(n=>n!=null).length} / ${items.length} 项有评分</small></h3>
+ <p class="muted">${source?'原表分数越高，表示家长认为这项困难的影响越大。':'0 分完全不符合，10 分完全符合。题目下方列出勾选的表现。'}</p>
  ${items.map(({id,text,choices},i)=>{
    const n=a.scores[id], v=a.detail?.[id]||[];
-   const origin=!source?'':source.scores.includes(id)?id==='calc'?'原表数学':'原表':'演示填写';
-   const prior=source&&!source.scores.includes(id)&&Object.hasOwn(source.legacy,id);
+   const origin=source&&n!=null?(id==='calc'?'原表数学':'原表'):'';
    return `<div class="scoreline"><div><span class="ordinal">${i+1}.</span>${esc(text)}
-     ${choices.length&&n?`<small>${v.length?'已选　'+esc(v.join('、')):'未勾选具体表现'}</small>`:''}
-     ${prior?`<small>对照前的原表评分为 ${esc(source.legacy[id])} 分</small>`:''}</div>
+     ${choices.length&&n?`<small>${v.length?(source?'据家长描述勾选　':'已选　')+esc(v.join('、')):'未勾选具体表现'}</small>`:''}</div>
      <strong>${n==null?'不清楚':n+' 分'}${origin?`<small>${origin}</small>`:''}</strong></div>`
  }).join('')}
  <h3>家庭期望</h3>${fields([['goals','希望孩子有进步的方面']])}
- <h3>已有评估与作品说明</h3>${fields([['sources','已有评估'],['attention','医院 ADHD 评估'],['med','用药或固定干预'],
+ <h3>已有评估与作品说明</h3>${fields([['sources','已有评估'],['attention',source?'医院 ADHD 评估（家长自报）':'医院 ADHD 评估'],['med','用药或固定干预'],
  ...(['age','iq','low','high','lowName','highName'].some(k=>a[k])?[['age','测评时年龄'],['iq','总智商'],['lowName','最低项'],['low','最低分'],['highName','最高项'],['high','最高分']]:[]),
  ['solo','作品完成方式'],['artTime','作品用时（分钟）'],['imageConsent','作品智能分析',a.imageConsent?'开启':'未开启'],['ai','个性化建议',a.ai?'开启':'未开启']])}`
 }
@@ -314,14 +313,17 @@ async function displayRecord(){
 }
 function showDemos(t='全部'){
  group=t;current=null;fromList=false;
- const rows=examples.filter(x=>t==='全部'||x.group===t);
+ const byType=k=>examples.filter(x=>k==='全部'||(x.types.length?x.types:['待补充观察']).includes(k));
+ const rows=byType(t);
+ const filters=['全部',...groups,'待补充观察'];
  draw(`<section class="paper roster">${button('← 返回查询','home')}
  <h1>演示用户 <small>${examples.length} 人</small></h1>
- <p class="muted">点击手机号或昵称即可复制。用这两项登录家长页，或直接打开家长视图。</p>
- <div class="filters cohorts">${['全部',...groups].map(x=>button(x,'demoType',x===t?'primary':'outline',x)).join('')}</div>
- <div class="demoRow demoHead"><span>用户</span><span>教学方向</span><span>演示手机号</span><span>登录昵称</span><span>材料</span><span></span></div>
+ <p class="muted">按实际评测结果筛选。两个方向的孩子在两组都能查到。点击手机号或昵称可复制。</p>
+ <div class="filters cohorts">${filters.map(x=>button(x+' '+byType(x).length,'demoType',x===t?'primary':'outline',x)).join('')}</div>
+ ${!rows.length?`<p class="sourceNote">这 12 份答卷中，没有评为“${esc(t)}”的记录。</p>`: ''}
+ <div class="demoRow demoHead" ${!rows.length?'hidden':''}><span>用户</span><span>教学方向</span><span>演示手机号</span><span>登录昵称</span><span>材料</span><span></span></div>
  ${rows.map(x=>`<div class="demoRow">
- <strong>${esc(x.name)}</strong><span class="kind">${esc(x.group)}</span>
+ <strong>${esc(x.name)}</strong><span class="kind">${x.types.map(t=>esc(t)).join('<br>')||'待补充观察'}</span>
  <button class="copyCell" data-action="copy" aria-label="复制手机号 ${esc(x.phone)}">${esc(x.phone)}</button>
  <button class="copyCell" data-action="copy" aria-label="复制登录昵称 ${esc(x.nickname)}">${esc(x.nickname)}</button>
  <span class="count">${x.count} 份</span><div class="pair">${button('查看记录','profile','plain',x.phone)}${button('家长视图 ↗','family','outline',x.phone)}</div></div>`).join('')}</section>`)

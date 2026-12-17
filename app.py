@@ -24,7 +24,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from advice import QA, artwork, credential, recommend
-from rules import ROOT, TYPES, classify, need, validate
+from rules import ROOT, classify, need, validate
 
 BASE = "/learning-profile/"
 API = BASE + "api/"
@@ -751,6 +751,62 @@ def demo_number(raw):
     return n if re.fullmatch(r"100000000(?:0[1-9]|1[0-2])", n) else None
 
 
+LEGACY_ITEMS = {
+    "mood": "情绪",
+    "calc": "数学",
+    "write": "写字",
+    "read": "漏读",
+    "express": "表达",
+    "listen": "听后",
+    "focus": "分心",
+    "forget": "遗忘",
+    "resist": "对立",
+}
+
+
+def check_replay(rec):
+    """A demo is a replay of one legacy form, with no label quota or imputation."""
+    a, origin = rec["answers"], rec["origin"]
+    validate(a)
+    legacy = origin["legacy"]
+    need(set(legacy) == set(LEGACY_ITEMS), "原表项目不完整")
+    need(
+        all(type(n) is int and a["scores"][k] == n for k, n in legacy.items()),
+        "原表评分不一致",
+    )
+    need(
+        all(n is None for k, n in a["scores"].items() if k not in legacy),
+        "旧表没有该项评分",
+    )
+    lines = [f"{label}　{legacy[k]} 分" for k, label in LEGACY_ITEMS.items()]
+    sheets = [
+        f
+        for f in rec["files"]
+        if f["name"] == "家长量表原始评分.pdf" and f["kind"] == "report"
+    ]
+    need(len(sheets) == 1 and sheets[0]["lines"] == lines, "原表与附件记录不一致")
+    need(
+        not a.get("ai") and not a.get("imageConsent") and not rec["works"],
+        "请核对演示材料",
+    )
+    reports = [
+        p
+        for f in rec["files"]
+        if f["kind"] == "report"
+        for p in f["parts"]
+        if p.get("indices") or p.get("flags")
+    ]
+    need(reports == rec["verifiedReports"], "分项与确认的材料不一致")
+    actual = classify(a, reports)
+    expected = rec["result"]
+    need(
+        all(expected[k] == v for k, v in actual.items() if k != "flags"),
+        "演示结果与答卷不一致",
+    )
+    need(expected["flags"][: len(actual["flags"])] == actual["flags"], "缺少观察提示")
+    return actual["types"]
+
+
 @lru_cache(maxsize=1)
 def load_demos(path, version):
     # Immutable, read-only snapshot. The browser only receives explicit projections.
@@ -761,21 +817,17 @@ def load_demos(path, version):
         and {r["phone"] for r in rows} == {str(10000000001 + i) for i in range(12)}
         and len({r["nickname"].casefold() for r in rows}) == 12
         and len({r["record"]["id"] for r in rows}) == 12
-        and sorted(r["group"] for r in rows) == sorted(TYPES * 2)
     )
     if not assert_valid:
         raise ValueError
     for row in rows:
         rec = row["record"]
-        a = rec["answers"]
-        validate(a)
+        directions = check_replay(rec)
         fs = rec["files"]
         if not (
             row["nickname"].startswith(rec["name"])
             and 12 <= len(row["nickname"]) <= 28
-            and rec["result"]["types"][0] == row["group"]
-            and all(v is not None for v in a["scores"].values())
-            and rec["origin"]["exercise"]
+            and row["group"] == (directions[0] if directions else "待补充观察")
             and sum(f["kind"] == "art" for f in fs) == 1
             and len(fs) >= 2
             and {f["kind"] for f in fs} == {"report", "art"}
@@ -877,6 +929,7 @@ def demos(req: Request):
             phone=n,
             nickname=r["nickname"],
             group=r["group"],
+            types=r["record"]["result"]["types"],
             name=r["record"]["name"],
             id=r["record"]["id"],
             count=len(r["record"]["files"]),
