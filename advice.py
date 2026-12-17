@@ -167,9 +167,14 @@ def inspect_evidence(d, reports, works):
 
 def recommend(d, r, reports, works):
     types = r["types"]
-    pool = [i for i, q in enumerate(QA) if set(q["for"]) <= set(types) or not q["for"]]
-    pool.sort(key=lambda i: -len(QA[i]["for"]))
-    r.update(qa=pool[:4], aiState="未授权" if not d["ai"] else "暂未生成")
+    # Balance both directions and keep new indices pinned to their edition.
+    by_type = [[i for i, q in enumerate(QA) if q["for"] == [kind]] for kind in types]
+    pool = [row[n] for n in range(3) for row in by_type if n < len(row)]
+    r.update(
+        qaVersion="six-20261218",
+        qa=pool[:4],
+        aiState="未授权" if not d["ai"] else "暂未生成",
+    )
     if not d["ai"]:
         return
     signals = {
@@ -188,6 +193,10 @@ def recommend(d, r, reports, works):
         "问答": [[i, QA[i]["q"]] for i in pool],
     }
     try:
+        if d.get("scale") == "four-v1":
+            body["量表"] = (
+                "1没有和2偶尔都算无，3经常和4严重算有。缺失未知，正向项目高表示强项。"
+            )
         res = chat(PROMPT, body)
         if res.get("types", types) != types:
             return
@@ -221,10 +230,16 @@ def recommend(d, r, reports, works):
         ):
             return
         r.update(
-            qa=list(
-                dict.fromkeys([i for i in pool if len(QA[i]["for"]) > 1] + qa + pool)
-            )[:5],
-            comparison=[f"{k} {signals[k][0]} 分" for k in focus],
+            qa=list(dict.fromkeys(qa + pool))[:5],
+            comparison=[
+                f"{k} "
+                + (
+                    ["", "没有", "偶尔", "经常", "严重"][signals[k][0]]
+                    if d.get("scale") == "four-v1"
+                    else f"{signals[k][0]} 分"
+                )
+                for k in focus
+            ],
             plan=res["plan"],
             observe=res["observe"],
             aiState=MODEL,

@@ -52,6 +52,9 @@ def strict_json(raw):
 
 
 def contrasts(row):
+    if row.get("四档"):
+        keys = {k for pair in PAIRS for k in pair} | {"遗忘", "表达", "计算"}
+        row = {k: max(0, v - 2) for k, v in row.items() if k in keys}
     d = {x + "减" + y: row[x] - row[y] for x, y in PAIRS if x in row and y in row}
     output = ("书写", "读题", "学习分心", "遗忘")
     core = ("计算", "表达", "听后处理")
@@ -81,14 +84,18 @@ def check_item(row, seal):
     require(type(row) is dict and row and next(reversed(row)) == "指数差")
     for key, v in row.items():
         if key in seal["scores"]:
-            require(type(v) is int and 0 <= v <= 10)
+            require(
+                type(v) is int and (1 <= v <= 4 if row.get("四档") else 0 <= v <= 10)
+            )
+        elif key == "四档" or key == "已核注意诊断" and row.get("四档"):
+            require(type(v) is int and v == 1)
         elif key in ("数学档", "语文档"):
             require(type(v) is int and 0 <= v <= 3)
         elif key == "数学小测":
             require("数学档" not in row and v in ("通常做完", "一半"))
         elif key in seal["options"]:
             require(
-                row.get(key[2:])
+                row.get(key[2:], 0) >= (3 if row.get("四档") else 1)
                 and type(v) is list
                 and v
                 and v == [x for x in seal["options"][key] if x in v]

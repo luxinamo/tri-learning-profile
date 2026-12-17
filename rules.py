@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).parent
 FORM = json.loads((ROOT / "static/form.json").read_text())
 ITEMS = {i["id"]: i for i in FORM["items"]}
+COMPULSION = "反复检查或重做，自己也很难停下来"
 OPT = FORM["options"]
 TYPES = ["2E", "边缘智力", "ADHD", "谱系", "读写障碍", "天赋"]
 E, B, A, S, R, G = TYPES
@@ -45,6 +46,7 @@ def validate(d):
         "chineseScore",
         "mathFull",
         "chineseFull",
+        "scale",
         "scores",
         "detail",
         "med",
@@ -121,14 +123,25 @@ def validate(d):
         and set(o) <= set(ITEMS),
         "请逐项选择评分或不清楚。",
     )
+    four = "scale" in d
+    need(not four or d["scale"] == "four-v1", "未知的问卷版本。")
     for k, v in s.items():
-        need(v is None or type(v) is int and 0 <= v <= 10, "评分应为 0～10 或不清楚。")
+        if four:
+            need(
+                v is None or type(v) is int and 1 <= v <= 4,
+                "请选择四档中的一项或不清楚。",
+            )
+        else:
+            need(
+                v is None or type(v) is int and 0 <= v <= 10,
+                "评分应为 0～10 或不清楚。",
+            )
         a = o.get(k, [])
         need(
             type(a) is list
             and all(j in ITEMS[k]["choices"] for j in a)
             and len(set(a)) == len(a)
-            and (v or not a),
+            and (not a or v is not None and v >= (3 if four else 1)),
             "请核对评分中的表现选项。",
         )
 
@@ -149,6 +162,11 @@ def quiz_level(d):
 
 
 def classify(d, reports=(), works=(), *, legacy=None, model=None):
+    if "scale" in d:
+        from profile_review import Review
+
+        need(legacy is None, "新旧量表不能混用。")
+        return Review(d, reports, works, model=model).decide()
     from evidence import Evidence
 
     return Evidence(d, reports, works, legacy, model).decide()

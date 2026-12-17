@@ -24,6 +24,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from advice import QA, artwork, credential, inspect_evidence, recommend
+from roles import ROLES, cards, names
 from rules import ROOT, classify, need, validate
 
 BASE = "/learning-profile/"
@@ -362,7 +363,17 @@ def front():
 @app.get(BASE + "assets/{filename}")
 def assets(filename: str):
     check(
-        filename in ("app.js", "motion.js", "theme.css", "form.json", "map.svg"),
+        filename
+        in tuple(f"{v[1]}.webp" for v in ROLES.values())
+        + (
+            "app.js",
+            "motion.js",
+            "three.module.js",
+            "orbit.webp",
+            "theme.css",
+            "form.json",
+            "map.svg",
+        ),
         404,
         "文件不存在。",
     )
@@ -423,7 +434,9 @@ def teacher(req: Request, d: dict):
     name = d["login"].strip()
     need(1 <= len(name) <= 254, "请输入教师姓名或邮箱。")
     ident, info = verify_teacher(req, name)
-    resp = JSONResponse({"name": info["name"]})
+    resp = JSONResponse(
+        {"name": info["name"], "roleNames": {k: v[0] for k, v in ROLES.items()}}
+    )
     session(req, resp, "teacher", ident, info)
     audit(ident, "login", ident)
     return resp
@@ -546,7 +559,22 @@ def upload(
             "INSERT INTO docs VALUES(?,?,?,?,?,?,?)",
             (fid, sub, None, stamp(), len(data), seal(meta), BOX.encrypt(data)),
         )
+    # The family confirms transcription, never the artwork analysis.
+    if kind == "art":
+        return {**meta, "parts": []}
     return meta
+
+
+def family_record(payload):
+    """Only entered values and links to the family's own original documents."""
+    return {
+        "answers": payload["answers"],
+        "roles": cards(payload["result"]["types"]),
+        "files": [
+            {key: f[key] for key in ("id", "name", "size", "kind")}
+            for f in payload["files"]
+        ],
+    }
 
 
 @app.post(API + "discard")
@@ -651,10 +679,15 @@ def history(req: Request, d: dict):
         rec = demo["record"]
         return {
             "name": info.get("name", rec["name"]),
+            **({} if staff else {"latest": cards(rec["result"]["types"])}),
             "rows": [
                 {
                     **{k: rec[k] for k in ("id", "name", "at")},
-                    "types": rec["result"]["types"],
+                    **(
+                        {"types": rec["result"]["types"]}
+                        if staff
+                        else {"roles": names(rec["result"]["types"])}
+                    ),
                     "demo": True,
                 }
             ],
@@ -675,12 +708,23 @@ def history(req: Request, d: dict):
         ).fetchall()
     return {
         "name": info["name"],
+        **(
+            {}
+            if staff
+            else {
+                "latest": cards(unseal(rows[0][3])["result"]["types"]) if rows else []
+            }
+        ),
         "rows": [
             {
                 "id": r[0],
                 "at": r[1],
                 "name": unseal(r[2]),
-                "types": unseal(r[3])["result"]["types"],
+                **(
+                    {"types": unseal(r[3])["result"]["types"]}
+                    if staff
+                    else {"roles": names(unseal(r[3])["result"]["types"])}
+                ),
             }
             for r in rows
         ],
@@ -731,9 +775,7 @@ def read(req: Request, d: dict):
                 },
             )
         if not staff:
-            # Match indices stay on the stored report for teachers, including older reports.
-            r["result"].pop("qa", None)
-            r["result"].pop("steps", None)
+            r = family_record(r)
         return dict(**r, at=row["at"], name=unseal(row["name"]), id=row["id"])
 
 
@@ -825,6 +867,22 @@ def load_demos(path, version):
     for row in rows:
         rec = row["record"]
         directions = check_replay(rec)
+        if "teacherOriginal" in row:
+            from datetime import date
+
+            dates = row["teacherOriginal"]
+            need(
+                type(dates) is dict
+                and set(dates) == {"registered", "original"}
+                and dates["registered"]
+                and all(
+                    type(v) is str and date.fromisoformat(v).isoformat() == v
+                    for v in dates.values()
+                    if v is not None
+                )
+                and not rec["answers"].get("dob"),
+                "请核对演示日期来源",
+            )
         fs = rec["files"]
         if not (
             row["nickname"].startswith(rec["name"])
@@ -903,7 +961,20 @@ def demo_read(row, d):
                 + quote(f["name"], safe="")
             },
         )
+    if d.get("teacher") is not True:
+        origin = rec["origin"]
+        return {
+            **family_record(rec),
+            **{k: rec[k] for k in ("id", "name", "at")},
+            "demo": True,
+            "origin": {k: origin[k] for k in ("fields", "mapped") if k in origin},
+        }
     return {
+        **(
+            {"teacherOriginal": row["teacherOriginal"]}
+            if "teacherOriginal" in row
+            else {}
+        ),
         **{
             k: rec[k]
             for k in (
@@ -918,11 +989,7 @@ def demo_read(row, d):
             )
         },
         "demo": True,
-        "result": {
-            k: v
-            for k, v in rec["result"].items()
-            if k != "qa" and (k != "steps" or d.get("teacher") is True)
-        },
+        "result": rec["result"],
     }
 
 

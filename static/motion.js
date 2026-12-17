@@ -1,141 +1,303 @@
 'use strict';
 
-// Animate the actual curves of the original illustration. A dot follows a
-// strand, so it remains on the ribbon even as the neighbouring curves move.
-window.startProfileMotion = function (host, control) {
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const original = new Image();
-  original.alt = '';
-  const canvas = document.createElement('canvas');
-  const pen = canvas.getContext('2d');
-  const tau = 2 * Math.PI;
-  let disposed = false, paused = false, visible = true;
-  let lines, points, gradient, frame, previous, time = 0;
-  const picture = 'assets/map.svg';
-
-  function resize() {
-    const width = Math.max(1, Math.round(host.clientWidth * Math.min(2.5, devicePixelRatio)));
-    if (!pen || canvas.width === width && gradient) return;
-    canvas.width = width;
-    canvas.height = Math.round(width * .8);
-    pen.setTransform(width / 500, 0, 0, canvas.height / 400, 0, 0);
-    gradient = pen.createLinearGradient(96, 324, 388, 65);
-    gradient.addColorStop(0, '#69aaff');
-    gradient.addColorStop(.55, '#28e6cd');
-    gradient.addColorStop(1, '#befbe7');
-    if (lines) render();
-  }
-
-  function render() {
-    const phase = tau * time / 12;
-    pen.clearRect(0, 0, 500, 400);
-    pen.lineWidth = host.clientWidth < 260 ? 1.1 : .85;
-    pen.strokeStyle = gradient;
-    pen.globalAlpha = .66;
-    for (const {base, xy, depth} of lines) {
-      pen.beginPath();
-      const shift = phase + depth;
-      for (let i = 0; i < xy.length; i += 2) {
-        const angle = tau * i / xy.length;
-        const wave = 10 * Math.sin(3 * angle - shift) + 6 * Math.cos(2 * angle + phase);
-        const twist = 6 * Math.cos(4 * angle + shift) + 3 * Math.sin(phase - depth);
-        const x = xy[i] = base[i] + wave * Math.cos(angle) - twist * Math.sin(angle);
-        const y = xy[i + 1] = base[i + 1] + wave * Math.sin(angle) + twist * Math.cos(angle);
-        pen.lineTo(x, y);
+// Each figure is a cloud of points on three-dimensional, tapered tubes or shells.
+// The vertex shader relights the surfaces and moves the orbital trails in one draw.
+function roleSurface(scene,add){
+  const tau=Math.PI*2, sin=Math.sin, cos=Math.cos;
+  function tube(n,point,radius,turn=0){
+    for(let i=0;i<n;i++){
+      const t=i/n,[x,y,z=0]=point(t),[a,b]=point(t+.001);
+      const ang=Math.atan2(b-y,a-x),r=typeof radius==='function'?radius(t):radius;
+      const count=Math.max(4,Math.round(r*260));
+      for(let j=0;j<count;j++){
+        const phi=tau*(j+(i%2)*.5)/count, h=cos(phi)*r;
+        const u=x-h*sin(ang), v=y+h*cos(ang);
+        add(u*cos(turn)-v*sin(turn),u*sin(turn)+v*cos(turn),5+z+r*sin(phi))
       }
-      pen.closePath();
-      pen.stroke();
-    }
-    for (const {line, index} of points) {
-      const {xy} = lines[line];
-      const n = xy.length / 2;
-      const t = (index + time * n / 32) % n;
-      const a = Math.floor(t) * 2, b = (a + 2) % xy.length, f = t % 1;
-      const x = xy[a] * (1 - f) + xy[b] * f;
-      const y = xy[a + 1] * (1 - f) + xy[b + 1] * f;
-      pen.globalAlpha = .32;
-      pen.fillStyle = '#5aeddc';
-      pen.beginPath();
-      pen.arc(x, y, 10 + 1.8 * Math.sin(3 * phase + index), 0, tau);
-      pen.fill();
-      pen.globalAlpha = 1;
-      pen.fillStyle = '#d5fffc';
-      pen.beginPath();
-      pen.arc(x, y, 4.5, 0, tau);
-      pen.fill();
     }
   }
-
-  function tick(now) {
-    if (!previous || now - previous >= 31) {
-      if (previous) time += Math.min(80, now - previous) / 1000;
-      previous = now;
-      render();
-    }
-    frame = requestAnimationFrame(tick);
+  function line(a,b,r=.022,turn=0){
+    tube(Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])*55),
+      t=>a.map((x,i)=>x*(1-t)+b[i]*t),r,turn)
   }
-  function sync() {
-    cancelAnimationFrame(frame);
-    previous = 0;
-    if (disposed) return;
-    const still = !lines || reduced.matches;
-    control.hidden = still;
-    if (still) {
-      if (!original.src) original.src = picture;
-      host.replaceChildren(original);
-      return;
+  function ellipse(x,y,rx,ry,angle=0,z=0){
+    const n=Math.ceil(ry*106);
+    for(let i=0;i<n;i++){
+      const b=Math.PI*((i+.5)/n-.5),m=Math.max(3,Math.round(rx*cos(b)*299));
+      for(let j=0;j<m;j++){
+        const u=rx*cos(b)*cos(tau*j/m),v=ry*sin(b);
+        add(x+u*cos(angle)-v*sin(angle),y+v*cos(angle)+u*sin(angle),5+z+.58*rx*cos(b)*sin(tau*j/m))
+      }
     }
-    control.setAttribute('aria-label', paused ? '播放动画' : '暂停动画');
-    if (host.firstChild !== canvas) host.replaceChildren(canvas);
-    if (visible && !document.hidden && !paused) frame = requestAnimationFrame(tick);
   }
-  const bounds = new ResizeObserver(resize);
-  const view = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync(); });
-  bounds.observe(host);
-  view.observe(host);
-  reduced.addEventListener('change', sync);
-  document.addEventListener('visibilitychange', sync);
-  control.onclick = () => { paused = !paused; sync(); };
-
-  // Defer curve parsing entirely for users who prefer a static illustration.
-  function prepare() {
-    if (!pen || reduced.matches) return sync();
-    reduced.removeEventListener('change', prepare);
-    fetch(picture).then(r => r.text()).then(xml => {
-      if (disposed) return;
-      const svg = new DOMParser().parseFromString(xml, 'image/svg+xml');
-      const paths = Array.from(svg.querySelectorAll('path'));
-      const tracks = paths.map((path, i) => {
-        const base = Float32Array.from(path.getAttribute('d').match(/-?[\d.]+/g), Number);
-        return {base, xy: new Float32Array(base.length), depth: 2.6 * i / paths.length};
-      });
-      points = Array.from(svg.querySelectorAll('circle[r="4.5"]'), dot => {
-        const x = Math.fround(Number(dot.getAttribute('cx')));
-        const y = Math.fround(Number(dot.getAttribute('cy')));
-        for (const [line, {base}] of tracks.entries()) {
-          for (let i = 0; i < base.length; i += 2) {
-            if (base[i] === x && base[i+1] === y) return {line, index: i / 2};
-          }
+  const ring=(r,w)=>tube(300,t=>[r*cos(t*tau),r*sin(t*tau)],w);
+  switch(scene){
+    case 'bow':{
+      const turn=.66;
+      for(const s of [-1,1]){
+        tube(94,t=>[.38-.78*t*t+.04*cos(t*tau),s*t*1.03,.07*sin(Math.PI*t)],t=>.024+.073*(1-t),turn);
+        line([-.36,1.03*s],[-.83,0],.013,turn);
+        line([.60,.20*s],[1.09,0],t=>.018+.042*sin(t*Math.PI),turn);
+        for(let i=0;i<4;i++)line([-.64-i*.085,0],[-.80-i*.085,s*.136],.023,turn);
+      }
+      line([-.96,0],[1.08,0],.03,turn);break
+    }
+    case 'moon':{
+      // A thick crescent surrounding a small stellar constellation.
+      tube(220,t=>{const a=1.38+4.15*t;return [.05+.77*cos(a),.04+.77*sin(a)]},
+        t=>.012+.23*Math.pow(sin(Math.PI*t),1.28));
+      const star=(x,y,r)=>tube(92,t=>{const a=tau*t;return [x+r*cos(a)**3,y+1.25*r*sin(a)**3]},.018);
+      star(.27,.23,.32);star(.79,.68,.12);star(.82,-.24,.145);
+      ellipse(.27,.23,.065,.079);ellipse(-.09,-.36,.046,.046);
+      break
+    }
+    case 'paw':{
+      for(const s of [-1,1]){
+        ellipse(s*.265,.60,.195,.315,-s*.18);
+        ellipse(s*.735,.25,.173,.265,-s*.43,-.05)
+      }
+      // The palm is a domed, three-lobed cushion.
+      for(let i=0;i<35;i++){
+        const r=(i+.5)/35,n=Math.round(197*r);
+        for(let j=0;j<n;j++){
+          const a=tau*j/n,h=1-.19*sin(3*a);
+          add(.585*h*r*cos(a),-.395+.49*h*r*sin(a),5+.21*Math.sqrt(1-r*r))
         }
-        throw Error('Missing marker');
-      });
-      if (!points.length || !tracks.length) throw Error('Empty illustration');
-      lines = tracks;
-      resize();
-      render();
-      sync();
-    }).catch(() => { lines = null; sync(); });
+      }
+      break
+    }
+    case 'hammer':{
+      const turn=-.54;
+      tube(88,t=>[0,-1.09+1.51*t],t=>.094+.024*cos(t*tau),turn);
+      tube(87,t=>[-.78+t*1.56,.47],t=>.19+.063*cos(t*tau),turn);
+      for(const x of [-.74,-.58,.58,.74])line([x,.21],[x,.73],.028,turn);
+      for(let i=0;i<6;i++)line([-.115,-.99+i*.095],[.115,-.93+i*.095],.013,turn);
+      break
+    }
+    case 'compass':{
+      ring(.88,.024);ring(.96,.014);
+      for(let i=0;i<32;i++){
+        const a=i*tau/32;line([.845,0],[i%8?.78:.64,0],i%8?.01:.022,a)
+      }
+      for(let i=0;i<2;i++){
+        const a=1.04+Math.PI*i;
+        tube(64,t=>[t*1.08,0,.04],t=>.21*(1-t)+.006,a)
+      }
+      ellipse(0,0,.122,.122,0,.20);break
+    }
+    case 'summit':{
+      // Three ridges, route and a pennant at the highest point.
+      for(const [x,y,r,z] of [[-.62,.06,.53,-.19],[.66,.13,.51,-.2],[0,.54,.89,.15]]){
+        for(let j=0;j<13;j++){
+          const q=j/13;
+          for(const s of [-1,1])line([x,y-q*.70,z+.25*q],[x+s*r*(1-.74*q),-.65,z+.19*q],.011)
+        }
+      }
+      line([0,.54],[0,1.13],.021);
+      for(let j=0;j<14;j++)line([0,1.10-j*.019],[.51,.98],.011);
+      for(let i=0;i<5;i++)ellipse([-.50,-.13,-.28,.11,0][i],-.65+.28*i,.045,.045,0,.51);
+      break
+    }
   }
-  if (pen && reduced.matches) reduced.addEventListener('change', prepare);
-  prepare();
-  return () => {
-    disposed = true;
-    cancelAnimationFrame(frame);
-    bounds.disconnect();
-    view.disconnect();
-    document.removeEventListener('visibilitychange', sync);
-    reduced.removeEventListener('change', sync);
-    reduced.removeEventListener('change', prepare);
-    control.onclick = null;
+}
+
+// Parametric surfaces, orbit paths and pulse trails share a single GPU draw.
+window.startProfileMotion = (host, role=null) => {
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+  const poster=new Image();
+  poster.alt='';
+  poster.src='assets/'+(role||'orbit')+'.webp';
+  host.replaceChildren(poster);
+  let disposed=false, visible=true, failed=false, loading=false;
+  let frame, renderer, geometry, material, scene, camera, width=0, last=0;
+  let mx=0,my=0;
+  const uniforms={clock:{value:0}, resolution:{value:1}};
+  const vertexShader=`
+    uniform float clock;
+    uniform float resolution;
+    attribute vec3 seed;
+    varying vec3 tint;
+    varying float alpha;
+    varying float flare;
+    const float tau=6.283185307;
+    mat2 rot(float x){float c=cos(x),s=sin(x);return mat2(c,s,-s,c);}
+    void main(){
+      float t=clock;
+      float u=position.x, v=position.y, layer=position.z;
+      float radius=1.0;
+      vec3 blue=vec3(.13,.53,1.);
+      vec3 aqua=vec3(.05,.98,.91);
+      vec3 violet=vec3(.54,.36,1.);
+      vec3 p;
+      flare=0.;
+      if(layer>4.2){
+        p=vec3(u,v,layer-5.);
+        float ridge=sin(5.*p.y-3.*p.x+1.4*t);
+        p.xz=rot(.32*sin(.73*t)+.15*p.y)*p.xz;
+        p.yz=rot(.19*cos(.54*t))*p.yz;
+        p.xy=rot(.065*sin(.85*t))*p.xy;
+        p+=.009*ridge*(seed-.5);
+        float sweep=pow(max(0.,cos(4.*p.y+2.*p.x-t*1.9)),8.);
+        tint=mix(blue,aqua,smoothstep(-.8,.73,p.y-.36*p.x+.16*ridge));
+        tint=mix(tint,violet,smoothstep(.51,1.07,p.x-.54*p.y));
+        tint+=vec3(.32,.23,.24)*sweep;
+        radius=1.5+.84*seed.x+.28*sweep;
+        alpha=(.59+.24*sweep+.13*ridge)*(.55+.45*smoothstep(-.23,.27,p.z));
+      } else if(layer<.5){
+        // A rippling sphere. Variable shear creates folds and changing silhouettes.
+        float a=tau*u+.19*t;
+        float b=(v-.5)*3.14159;
+        float ripple=sin(a*3.+4.*b-.67*t);
+        float z=cos(b);
+        float h=b+z*(.17*ripple+.12*sin(2.*a+2.*b+.36*t));
+        float r=1.+z*(.065*ripple+.055*cos(4.*a-3.*b+.8*t))+.03*sin(7.*b-t);
+        p=vec3(cos(h)*cos(a),sin(h),cos(h)*sin(a))*r;
+        p.xz=rot(p.y*.86+.34*sin(b*3.-.44*t))*p.xz;
+        p.yz=rot(.30*sin(.4*t)+.12)*p.yz;
+        p.xy=rot(.46+.18*cos(.32*t))*p.xy;
+        float wave=cos(b*9.-.64*t+a*2.);
+        float streak=pow(max(0.,cos(6.*b+2.*a-.76*t)),5.);
+        tint=mix(blue,aqua,smoothstep(-.84,.86,p.x+p.y+.36*wave));
+        tint=mix(tint,violet,smoothstep(.62,1.14,p.x-p.y));
+        tint+=vec3(.2,.17,.12)*streak;
+        radius=1.10+.78*seed.x+.52*streak;
+        alpha=(.38+.47*streak+.15*wave)*(.30+.70*smoothstep(-.65,.46,p.z))*smoothstep(.02,.26,z);
+      } else if(layer<1.5){
+        // Tiny drifting dust, outside the main surface.
+        p=vec3(2.*seed-1.)*vec3(1.93,1.46,1.1);
+        p.xz=rot(.06*t)*p.xz;
+        p.y+=.052*sin(8.*seed.x+t*.5);
+        alpha=(.16+.35*pow(seed.z,4.))*(.73+.27*sin(t*1.8+u*42.))*smoothstep(.9,1.18,length(p.xy));
+        radius=1.05+seed.x*1.1;
+        tint=mix(blue,aqua,seed.y);
+      } else {
+        float j=floor(v);
+        bool spark=layer>2.5;
+        float head=1.65+3.73*j+(.31+.054*j)*t;
+        float a=spark?head-u*.88:tau*u;
+        float r=1.32+.07*mod(j,3.)+.026*sin(a*3.+t*.3);
+        p=vec3(r*cos(a),0.,r*sin(a));
+        p.yz=rot(.18+.073*j+.11*sin(.23*t+j))*p.yz;
+        p.xy=rot((mod(j,2.)<1.?-.42:.37)+.07*j+.10*cos(.18*t+j))*p.xy;
+        tint=mix(j<3.?blue:violet,aqua,.35+.32*sin(j*3.7+a));
+        float occ=mix(.07,1.,max(smoothstep(-.1,.24,p.z),smoothstep(.85,1.1,length(p.xy))));
+        alpha=occ*(spark?pow(1.-u,2.)*.87:.24);
+        radius=spark?2.85-1.7*u:1.;
+        if(layer>3.5){
+          flare=1.; radius=34.+4.*sin(1.8*t+j);alpha=occ;
+        }
+      }
+      vec4 eye=modelViewMatrix*vec4(p,1.);
+      gl_Position=projectionMatrix*eye;
+      gl_PointSize=max(1.,radius*resolution*5./(-eye.z));
+    }`;
+  const fragmentShader=`
+    varying vec3 tint;
+    varying float alpha;
+    varying float flare;
+    void main(){
+      vec2 d=gl_PointCoord*2.-1.;
+      float x=dot(d,d);
+      if(x>1.)discard;
+      if(flare>.5){
+        float g=.24*exp(-x*4.5)+.75*exp(-x*36.);
+        vec3 hot=vec3(.89,1.,1.)*(1.-smoothstep(.008,.026,x));
+        gl_FragColor=vec4(min(tint*g+hot,vec3(1.)),alpha);
+      }else{
+        gl_FragColor=vec4(tint,alpha*(1.-smoothstep(.035,1.,x)));
+      }
+    }`;
+  function render(){
+    const w=host.clientWidth;
+    if(!renderer||!w)return;
+    const next=Math.round(w*Math.min(devicePixelRatio,2));
+    if(width!==next){
+      width=next;
+      renderer.setSize(width,Math.round(width*.8),false);
+      uniforms.resolution.value=Math.max(.76,width/465);
+    }
+    renderer.render(scene,camera);
+  }
+  function tick(now){
+    if(disposed||!visible||document.hidden||failed)return;
+    if(reduce.matches){sync();return}
+    if(!last||now-last>=30){
+      if(last)uniforms.clock.value+=Math.min(now-last,90)/1000;
+      last=now;
+      scene.rotation.y+=(mx*.25-scene.rotation.y)*.055;
+      scene.rotation.x+=(my*.18-scene.rotation.x)*.055;
+      render();
+    }
+    frame=requestAnimationFrame(tick);
+  }
+  function lost(){failed=true;sync()}
+  async function start(){
+    loading=true;
+    try{
+      const THREE=await import('./three.module.js');
+      if(disposed||reduce.matches)return;
+      const canvas=document.createElement('canvas');
+      const context=canvas.getContext('webgl2',{alpha:true,antialias:false,powerPreference:'low-power'});
+      if(!context)throw Error('webgl2');
+      renderer=new THREE.WebGLRenderer({canvas,context,alpha:true,antialias:false});
+      canvas.addEventListener('webglcontextlost',lost);
+      scene=new THREE.Scene();
+      camera=new THREE.PerspectiveCamera(31.5,1.25,.1,20);
+      camera.position.z=5.15;
+      const positions=[], seeds=[];
+      let state=97;
+      const rand=()=>((state=Math.imul(1664525,state)+1013904223>>>0)/4294967296);
+      function add(x,y,k){positions.push(x,y,k);seeds.push(rand(),rand(),rand())}
+      const fine=host.clientWidth>300;
+      const rows=fine?120:86, cols=fine?238:165;
+      if(role)roleSurface(role,add);
+      else for(let i=0;i<rows;i++)for(let j=0;j<cols;j++)add((j+(i%2)*.5)/cols,(i+.5)/rows,0);
+      for(let i=0;i<500;i++)add(rand(),0,1);
+      for(let k=0;k<6;k++){
+        for(let j=0;j<955;j++)add(j/955,k,2);
+        for(let j=0;j<136;j++)add(j/136,k,3);
+        add(0,k,4);
+      }
+      geometry=new THREE.BufferGeometry();
+      geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+      geometry.setAttribute('seed',new THREE.Float32BufferAttribute(seeds,3));
+      material=new THREE.ShaderMaterial({uniforms,vertexShader,fragmentShader,transparent:true,
+        depthTest:false,depthWrite:false,blending:THREE.AdditiveBlending});
+      const field=new THREE.Points(geometry,material);
+      field.frustumCulled=false;
+      scene.add(field);
+      render();
+    }catch{failed=true}
+    finally{loading=false;if(!disposed)sync()}
+  }
+  function sync(){
+    cancelAnimationFrame(frame);last=0;
+    const still=failed||reduce.matches||!renderer;
+    const content=still?poster:renderer.domElement;
+    if(host.firstChild!==content)host.replaceChildren(content);
+    if(failed||reduce.matches||document.hidden||disposed||!visible)return;
+    if(!renderer){if(!loading)start();return}
+    render();
+    frame=requestAnimationFrame(tick);
+  }
+  const resize=new ResizeObserver(()=>{if(!disposed&&!failed&&!reduce.matches)render()});
+  const observer=new IntersectionObserver(([e])=>{visible=e.isIntersecting;if(!disposed)sync()});
+  function aim(e){
+    if(e.pointerType!=='mouse')return;
+    const box=host.getBoundingClientRect();
+    mx=2*(e.clientX-box.left)/box.width-1;my=2*(e.clientY-box.top)/box.height-1;
+  }
+  function reset(){mx=my=0}
+  host.addEventListener('pointermove',aim);host.addEventListener('pointerleave',reset);
+  resize.observe(host);observer.observe(host);
+  document.addEventListener('visibilitychange',sync);
+  reduce.addEventListener('change',sync);sync();
+  return ()=>{
+    disposed=true;cancelAnimationFrame(frame);
+    resize.disconnect();observer.disconnect();
+    host.removeEventListener('pointermove',aim);host.removeEventListener('pointerleave',reset);
+    document.removeEventListener('visibilitychange',sync);reduce.removeEventListener('change',sync);
+    renderer?.domElement.removeEventListener('webglcontextlost',lost);
+    geometry?.dispose();material?.dispose();renderer?.dispose();renderer?.forceContextLoss();
   };
 };

@@ -196,9 +196,14 @@ def test_full(monkeypatch):
     }
     i = post(c, "submit", body)["id"]
     assert post(c, "submit", body)["id"] == i
-    parent_result = post(c, "read", dict(id=i))["result"]
-    assert parent_result["types"] == ["2E"]
-    assert "qa" not in parent_result
+    parent_result = post(c, "read", dict(id=i))
+    assert set(parent_result) == {"id", "at", "name", "answers", "files", "roles"}
+    summary = post(c, "history")
+    assert summary["latest"] == parent_result["roles"]
+    assert summary["rows"][0]["roles"] == ["驯兽师"]
+    assert set(summary["latest"][0]) == {"name", "theme", "scene", "story", "practice"}
+    assert "types" not in post(c, "history")["rows"][0]
+    assert all("parts" not in f for f in parent_result["files"])
     post(c, "qna", {"teacher": True}, 401)
     post(c2, "enter", login)
     assert not post(c2, "history")["rows"]
@@ -240,9 +245,7 @@ def test_full(monkeypatch):
     assert "steps" not in parent_result
     assert len(teacher_result["steps"]["checks"]) == 6
     assert list(teacher_result["steps"]["support"]) == ["2E"]
-    assert {
-        k: v for k, v in teacher_result.items() if k not in ("qa", "steps")
-    } == parent_result
+    assert teacher_result["types"] == ["2E"] and teacher_result["evidence"]
     assert post(teacher, "qna") == advice.QA
     b = teacher.post(app.API + "read", json=dict(search, id=i, file=key))
     assert b.content == bundle
@@ -351,7 +354,7 @@ def test_advice_questions_and_safety(monkeypatch):
         )
         monkeypatch.setattr(advice, "chat", lambda *args, res=res: res)
         advice.recommend(a, r, [], [])
-        assert r["qa"][0] == 14
+        assert {advice.QA[i]["for"][0] for i in r["qa"]} == set(r["types"])
         assert r["plan"] == res["plan"] and r["comparison"] == ["听后处理 1 分"]
         for k in ("plan", "observe"):
             r = classify(a)
@@ -369,7 +372,13 @@ def test_qna_public_boundary():
     for name in ("qna_sources.json", "QNA.md", "build_qna.py"):
         assert c.get(app.BASE + "assets/" + name).status_code == 404
     assert c.get(app.BASE + "tools/qna_sources.json").status_code == 404
-    for path in ("assets/qna.json", "static/qna.json", "qna.json", "assets/logo.svg", "QNA.md"):
+    for path in (
+        "assets/qna.json",
+        "static/qna.json",
+        "qna.json",
+        "assets/logo.svg",
+        "QNA.md",
+    ):
         assert c.get(app.BASE + path).status_code == 404
     post(c, "qna", code=401)
     assert not (app.ROOT / "static/qna.json").exists()
@@ -380,7 +389,9 @@ def test_entry_brand_and_motion():
     for route in ("", "teacher/"):
         markup = c.get(app.BASE + route).text
         assert "学习问题分型评测" in markup
-        assert not any(text in markup for text in ("铁三角", "<footer", "logo.svg", "教学参考"))
+        assert not any(
+            text in markup for text in ("铁三角", "<footer", "logo.svg", "教学参考")
+        )
     assert c.get(app.BASE + "assets/motion.js").status_code == 200
     assert c.get(app.BASE + "assets/map.svg").status_code == 200
     post(c, "enter", {"phone": "19900000009", "nickname": " "}, code=422)
@@ -406,8 +417,10 @@ def test_teacher_login_help(monkeypatch):
         (403, "unknown_denial", 503, "暂时不可用"),
     ]
     for http_code, error, public_code, message in cases:
+
         def denied(*args, **kwargs):
             return httpx.Response(http_code, json={"error": error})
+
         monkeypatch.setattr(app.httpx, "post", denied)
         result = post(c, "teacher", payload, public_code)
         assert message in result["detail"]
@@ -436,15 +449,20 @@ def test_verified_local_teacher_and_revocation(monkeypatch):
     monkeypatch.setattr(app.httpx, "post", verify)
     assert post(c, "teacher", login, 403)["detail"] == app.LOCAL_BROWSER_HELP
     c.cookies.set("pie_web_browser", "approved-browser")
-    assert post(c, "teacher", login) == {"name": "lux"}
+    login_reply = post(c, "teacher", login)
+    assert login_reply["name"] == "lux" and login_reply["roleNames"]["2E"] == "驯兽师"
     assert app.teacher_subject("lux", local) == "local:pie:" + local["pie_teacher_id"]
     assert post(c, "qna") == advice.QA
     search = dict(teacher=True, phone="19900009998")
     assert not post(c, "history", search)["rows"]
     for change in [
-        dict(active=False), dict(blocked=True), dict(local_approved=False),
-        dict(epoch=1), dict(pie_teacher_id=str(uuid.uuid4())),
-        dict(identity_source="other"), dict(name="another"),
+        dict(active=False),
+        dict(blocked=True),
+        dict(local_approved=False),
+        dict(epoch=1),
+        dict(pie_teacher_id=str(uuid.uuid4())),
+        dict(identity_source="other"),
+        dict(name="another"),
     ]:
         response["teacher"] = {**local, **change}
         post(c, "qna", code=403)
@@ -458,8 +476,13 @@ def test_verified_local_teacher_and_revocation(monkeypatch):
 
 def test_local_name_or_malformed_proof_insufficient():
     local = dict(
-        identity_source="pie_local", pie_teacher_id=str(uuid.uuid4()),
-        name="lux", epoch=0, active=True, blocked=False, local_approved=True,
+        identity_source="pie_local",
+        pie_teacher_id=str(uuid.uuid4()),
+        name="lux",
+        epoch=0,
+        active=True,
+        blocked=False,
+        local_approved=True,
     )
     for field in local:
         incomplete = local.copy()
@@ -467,11 +490,16 @@ def test_local_name_or_malformed_proof_insufficient():
         with pytest.raises(app.HTTPException):
             app.teacher_subject("lux", incomplete)
     for delta in [
-        dict(epoch=-1), dict(epoch=True), dict(epoch="0"),
-        dict(pie_teacher_id=4), dict(pie_teacher_id="lux"),
+        dict(epoch=-1),
+        dict(epoch=True),
+        dict(epoch="0"),
+        dict(pie_teacher_id=4),
+        dict(pie_teacher_id="lux"),
         dict(pie_teacher_id=str(uuid.UUID(int=0))),
         dict(pie_teacher_id="AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"),
-        dict(local_approved=1), dict(is_employed=True), dict(stuhub_teacher_id=100),
+        dict(local_approved=1),
+        dict(is_employed=True),
+        dict(stuhub_teacher_id=100),
         dict(stuhub_teacher_id=100, is_employed=True, identity_source="other"),
     ]:
         with pytest.raises(app.HTTPException):
@@ -508,6 +536,7 @@ def demo_pack(tmp_path, monkeypatch):
             dict(
                 phone=str(10000000001 + i),
                 nickname=f"测试{i}-abcdefghijkl",
+                teacherOriginal=dict(registered="2016-01-19", original="2016-02-09"),
                 group=label,
                 record=dict(
                     id=f"record-{i}",
@@ -563,8 +592,20 @@ def test_demonstration_logins_and_material_isolation(demo_pack):
         assert c.cookies.get("lp_parent") is None
         assert len(post(c, "history", dict(demo=True))["rows"]) == 1
         unlocked = post(c, "read", d)
-        assert "attachments" not in unlocked and "qa" not in unlocked["result"]
+        assert set(unlocked) == {
+            "id",
+            "at",
+            "name",
+            "answers",
+            "files",
+            "origin",
+            "demo",
+            "roles",
+        }
+        assert "types" not in post(c, "history", dict(demo=True))["rows"][0]
+        assert not any("parts" in f for f in unlocked["files"])
         assert len(unlocked["answers"]["scores"]) == 25
+        assert post(c, "history", dict(demo=True))["latest"] == unlocked["roles"]
         for j, f in enumerate(unlocked["files"]):
             response = c.post(app.API + "read", json=dict(d, file=f["id"]))
             assert response.status_code == 200 and response.content == bytes([i, j])
@@ -609,6 +650,10 @@ def test_demo_teacher_verification_and_projection(demo_pack, monkeypatch):
     for i, r in enumerate(directory):
         q = dict(teacher=True, phone=r["phone"])
         assert post(t, "history", q)["rows"][0]["id"] == r["id"]
+        assert (
+            post(t, "read", dict(q, id=r["id"]))["teacherOriginal"]
+            == rows[i]["teacherOriginal"]
+        )
         assert (
             post(t, "read", dict(q, id=r["id"]))["answers"]
             == rows[i]["record"]["answers"]
@@ -733,9 +778,16 @@ def test_unconfirmed_report_never_reaches_evidence_or_model(monkeypatch):
     }
     entry = post(c, "submit", body)
     record = post(c, "read", {"id": entry["id"]})
-    assert record["verifiedReports"] == []
-    assert record["result"]["types"] == ["ADHD"]
-    assert any("未确认" in message for message in record["result"]["flags"])
+    assert "result" not in record and "verifiedReports" not in record
+    with app.db() as con:
+        saved = app.unseal(
+            con.execute(
+                "SELECT payload FROM records WHERE id=?", (entry["id"],)
+            ).fetchone()[0]
+        )
+    assert saved["verifiedReports"] == []
+    assert saved["result"]["types"] == ["ADHD"]
+    assert any("未确认" in message for message in saved["result"]["flags"])
     assert len(calls) == 2 and calls[0]["指数差"] == []
     assert all("韦氏" not in data for data in calls)
     post(c, "remove", {"id": entry["id"]})

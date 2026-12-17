@@ -23,7 +23,7 @@ def test_map_covers_each_option_in_place():
         if row.startswith("| ") and row.split("|")[1].strip().isdigit()
     ]
     assert len(rows) == len(ITEMS) == 25
-    assert sum(len(row["choices"]) for row in ITEMS.values()) == 45
+    assert sum(len(row["choices"]) for row in ITEMS.values()) == 46
     for i, (row, (k, spec)) in enumerate(zip(rows, ITEMS.items(), strict=True), 1):
         assert row[1].strip() == str(i)
         assert row[2].strip() == NAMES[k]

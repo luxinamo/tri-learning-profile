@@ -55,19 +55,24 @@ def differences(s):
     return out
 
 
-def joint(s, diff):
+def effective(s):
+    """Two non-problem responses share a baseline. Unknown stays out of every gap."""
+    return {k: None if n is None else max(0, n - 2) for k, n in s.items()}
+
+
+def joint(s, diff, *, four=False):
     """Five co-occurrences used by both versions. Missing scores never become zero."""
 
     def high(k, n=7):
-        return s[k] is not None and s[k] >= n
+        return s[k] is not None and s[k] >= (1 if four else n)
 
     def low(k, n):
-        return s[k] is not None and s[k] <= n
+        return s[k] is not None and s[k] <= (0 if four else n)
 
     written = high("write") or high("read")
     return dict(
         uneven=(
-            diff.get(EXEC, -11) >= 2
+            diff.get(EXEC, -11) >= (1 if four else 2)
             and written
             and sum(high(k) for k in ("write", "read", "focus", "forget")) >= 2
         ),

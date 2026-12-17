@@ -1,421 +1,3594 @@
 [
   {
-    "question": "明明能把题讲对，为什么写到一半就忘了？",
+    "question": "拼机器人能坐很久，为什么一写数学作业，几分钟就坐不住了？",
     "sources": [
       {
-        "id": "LUX131",
+        "id": "LUX113",
         "speaker": "卢叔（Lux）",
-        "sha256": "f0ad939d45205081624594f55b5c5bbf2ae3ef1eaee0ef04bba9631693525ec1"
+        "grade": "original",
+        "sha256": "09a6522101429768be2908bbcc417d1f9c68a21245be25607e8f1cb5f3d00161"
       },
       {
-        "id": "Q049-H1",
-        "speaker": "韩老师",
-        "sha256": "311b26fb3fba0836154ea53bc548be44c8a5969003fd04125ab57c9f408b8406"
-      }
-    ]
-  },
-  {
-    "question": "孩子会做很难的计算题，遇到长题就读不懂，该从哪儿补？",
-    "sources": [
-      {
-        "id": "LUX244",
+        "id": "LUX289",
         "speaker": "卢叔（Lux）",
-        "sha256": "b9d39f5ff63a37ffcf69b806384f7d0fd1e61d7d879057a60791d46a1b0e5d9b"
+        "grade": "original",
+        "sha256": "d90fa68f43c2b2e93824d893a089f7414664f2eb02a92bb8c5ffc14b2d799e52"
       },
       {
-        "id": "LUX253",
+        "id": "LUX089",
         "speaker": "卢叔（Lux）",
-        "sha256": "8fbe1ebfb40654741adab49798f757cb8f0317d6bf9af1ee3c08f076fb93349a"
-      }
-    ]
-  },
-  {
-    "question": "孩子会列式，一算就错，我要让他多做几页口算吗？",
-    "sources": [
-      {
-        "id": "LUX098",
-        "speaker": "卢叔（Lux）",
-        "sha256": "f3155b12e3f7e507cfa5f889e262e188baa3b48412d55c5685e90114421fda08"
+        "grade": "original",
+        "sha256": "a1573b42b9b5888fd7fe8a0a2f6bac14de5e43aa689d659926ba1645c8a3f0bf"
       },
       {
-        "id": "LUX276",
+        "id": "LUX026",
         "speaker": "卢叔（Lux）",
-        "sha256": "33e31c12c2024223ef2e279e8247237d59c4c1ef53bc7235b3039b05a9272e5d"
+        "grade": "original",
+        "sha256": "49ef85380f0d5aeb1e61ab1b2186580923951a014c4c4906d49261230acf530c"
       }
     ]
   },
   {
-    "question": "昨天还会背平行线的定义，今天换张图怎么就认不出来了？",
+    "question": "坐到书桌前总迟迟不动笔，我该怎么帮他开始？",
     "sources": [
       {
-        "id": "Q067-H4",
-        "speaker": "韩老师",
-        "sha256": "9671cfb280d90f88076f30b180170079e7f90b4b8ba2f623d3b1b08a2ebcede4"
-      }
-    ]
-  },
-  {
-    "question": "老师说孩子理解慢，我怎么知道他慢在哪儿？",
-    "sources": [
-      {
-        "id": "LUX194",
+        "id": "LUX164",
         "speaker": "卢叔（Lux）",
-        "sha256": "3bc05c3cdf75c67d918c773c98054699719cc299db3f5aa6de878544965f7218"
+        "grade": "original",
+        "sha256": "5cc799b7992e98294efb141d6db5246c93a7cac0d82aec1a6712cf07cb51a1f6"
       },
       {
-        "id": "Q067-H1",
-        "speaker": "韩老师",
-        "sha256": "501cc78b4f09ed4694d72905eafdbb2a0aac7606d9ffb6f5391dda8bc38846ec"
-      }
-    ]
-  },
-  {
-    "question": "书包放下半天都没打开，除了催作业，我还能说什么？",
-    "sources": [
+        "id": "LUX053",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "0a4adfae9bc8705cae1901b849c547a883437a338133aee3ebc8e3d22b44982c"
+      },
       {
-        "id": "Q046-H1",
-        "speaker": "韩老师",
-        "sha256": "74bb807e8fb237ee77e970ed543ba4eb6951b056abcc5da559c062c7d46ac832"
+        "id": "LUX307",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "3f8cb99b420b8b5650e4460f80d3147df10d3c441fbdddb2d792679d7f24cfd2"
       },
       {
         "id": "LUX229",
         "speaker": "卢叔（Lux）",
+        "grade": "original",
         "sha256": "d468e95d67f904a1d3a64b3319af08287ade5d2b49201fff0f9ab4eb6c92562c"
       }
     ]
   },
   {
-    "question": "拼机器人、写程序能坐很久，为什么做数学作业就坐不住？",
+    "question": "讲的时候每步都懂，自己做却漏条件，圈关键词也没用，怎么办？",
     "sources": [
       {
-        "id": "LUX289",
+        "id": "LUX116",
         "speaker": "卢叔（Lux）",
-        "sha256": "d90fa68f43c2b2e93824d893a089f7414664f2eb02a92bb8c5ffc14b2d799e52"
+        "grade": "original",
+        "sha256": "e18cc677d0ce8fa254886399fed7a68758a5ecbd62f8bdc2b378a648fe7a1af4"
+      },
+      {
+        "id": "Q064-L2",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "4602170b10687ddbb7ac6175fdc00ac912c3c2cdb36a8c5f12f69b1de6e9d10d"
+      },
+      {
+        "id": "LUX061",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "6bb9efa28ee6c67bb344833fb9a26524ab450c8559dd49302e6d2c07db341589"
+      },
+      {
+        "id": "Q088-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "da9994e150cf141d9adff2742f22b14ab303729f7505c6abcbe76ecfa9008780"
       }
     ]
   },
   {
-    "question": "一改安排孩子就急。什么时候跟他商量改规矩？",
+    "question": "一写作业就抠橡皮、到处看，我得坐旁边一直盯着吗？",
     "sources": [
       {
-        "id": "Q041-H1",
+        "id": "LUX359",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "c920fe72be6f49d16c7d782d46879f335600b076ea866f0d8a4db0908154e69a"
+      },
+      {
+        "id": "Q086-H1",
         "speaker": "韩老师",
-        "sha256": "c642e5003735dc8eafc703f9342d336c928284e2b116da7f87151d3ed6280c78"
+        "grade": "green",
+        "sha256": "8dfe23a9af0a47648ee4575952db00c3644ad78c328cb9af6d092efe48fb8cfd"
+      },
+      {
+        "id": "LUX163",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "d6233f332dd5c79fa0d05396a2a3e8ed9c047f5fcb194eb5de385a40116bf889"
+      },
+      {
+        "id": "LUX326",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "85287e9f043766015e739f707a5e86e531b9587098fc27b854e2dfc6a3af4753"
+      },
+      {
+        "id": "LUX228",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "7a5ee54d841b0ab1d6d7b66caffc92dec3e01100f250865eae7284059bca476c"
+      }
+    ]
+  },
+  {
+    "question": "书包放下半天都不打开，连“快去写作业”都叫不动，第一步该怎么说？",
+    "sources": [
+      {
+        "id": "Q046-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "74bb807e8fb237ee77e970ed543ba4eb6951b056abcc5da559c062c7d46ac832"
+      },
+      {
+        "id": "LUX047",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "26907e7899cad98d117aba47a43c7216c1956617d2a0cd1e94ad9e61b7ad4678"
+      }
+    ]
+  },
+  {
+    "question": "叫吃饭不来、叫写作业也不来，好像什么事都拖着不肯动，要一起全改吗？",
+    "sources": [
+      {
+        "id": "Q061-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "d34773a5d21386be488c829a70a0c4ad60d5b64a4f496105c23a55eed9166c4b"
+      },
+      {
+        "id": "Q061-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "eec58182992806dd0af9aa2a14da6c942930ccf0e77c4b8b21029b0b198c44ae"
+      }
+    ]
+  },
+  {
+    "question": "以前只要他写得快、早写完，我就顺手多加两道题，现在反而彻底不肯动笔了，为什么？",
+    "sources": [
+      {
+        "id": "Q075-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "705c3bc71d5a44d9b8bd735e91a0f779caa5797e4af21dbf9fed2f708b6f248c"
+      },
+      {
+        "id": "Q033-H4",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "bd1ed143c8349071fc11fdae2bede3faa5bdc0558e06a07f2bf3c19d212a5f73"
+      }
+    ]
+  },
+  {
+    "question": "用番茄钟陪写作业管用吗？中途他一走神，我要马上叫停把题讲了吗？",
+    "sources": [
+      {
+        "id": "Q104-H3",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "0bfa3a9982dff97402b0570d3e28842a25f22c5c2770fdf6983a8c30aa59cbc9"
+      },
+      {
+        "id": "Q033-H4",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "bd1ed143c8349071fc11fdae2bede3faa5bdc0558e06a07f2bf3c19d212a5f73"
+      }
+    ]
+  },
+  {
+    "question": "如果一次作业有 15 道题，拆成小份做的时候，中间休息要休多久才合适？",
+    "sources": [
+      {
+        "id": "LUX009",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "c113c694aa59d9964384eea767b7567d53fb9bd3072738916989babdab1dac29"
+      },
+      {
+        "id": "LUX171",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "78ba90b0535148118091ea3118d96fab86a96058a890f24a2ae8b16397c09c1a"
+      }
+    ]
+  },
+  {
+    "question": "两页 A4 纸的长卷子拆成几份分段做，中间能让他出去玩十分钟吗？",
+    "sources": [
+      {
+        "id": "LUX080",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "b5f414c56a21ce9ea269d23c870d57a1061b0095596cc35238f336513b694e78"
+      },
+      {
+        "id": "LUX286",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "27892471baaf17a1e079c6d98dfd0403b3ad86603c50fe53a692ae80e88df804"
+      }
+    ]
+  },
+  {
+    "question": "平时在家可以把卷子裁开分段做，可以后上考场考一两个小时的大考怎么办？",
+    "sources": [
+      {
+        "id": "LUX060",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "128a0435966635b03a37e745aac746ed209aa2ae27eaca9584cd041beeb7ff96"
+      },
+      {
+        "id": "LUX211",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "fcc98039bc4c90b9a60a1388064a78c899e9b3e8f6d3f673a5fc8e6292ba7521"
+      }
+    ]
+  },
+  {
+    "question": "每天的固定计算练习，他一次性实在撑不下来，可以拆成早晚两次吗？",
+    "sources": [
+      {
+        "id": "LUX004",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "0c42b9df82e72f6061413aa54978339f883aa3e4b55f1b012fa25ea4911e2be4"
+      },
+      {
+        "id": "LUX212",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "689a3c00308e3cd5820ce59ba01a6574af7692f6a6b11c64b754ceb99041c4e0"
+      }
+    ]
+  },
+  {
+    "question": "一节三四十分钟的课他老坐不住，听一半就走神，怎么安排才不白听？",
+    "sources": [
+      {
+        "id": "LUX005",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "d9790792f7ca91b8d2d2a9a734ca10ff39b7bd51f3f42c1c1cc77d4febfc2b19"
+      },
+      {
+        "id": "LUX199",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "95a39275dc90513cae8011a9a3f45dc4573e1ec88306b45bba877b2d3f911e41"
+      }
+    ]
+  },
+  {
+    "question": "孩子每天什么时候状态好说不准，固定钟点上网课总撞上犯困走神怎么办？",
+    "sources": [
+      {
+        "id": "LUX219",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "2ace31c8e5f34aa56faf54a434b5edc055bb1cede0503f0699e0519c50c8964b"
+      }
+    ]
+  },
+  {
+    "question": "每天作业既有计算又有应用题，先写哪样、中间要不要停一下换脑子？",
+    "sources": [
+      {
+        "id": "LUX345",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "042fdc4d39e05f9eb9f4d99eb90d82271067ff4bb5f8d755b156ab18789db904"
+      }
+    ]
+  },
+  {
+    "question": "每次给他提要求、讲道理，我话还没说完他就跑神了，是我说话方式不对吗？",
+    "sources": [
+      {
+        "id": "Q080-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "02b92017951a93b4698b3346e452cf2a29f47db6281f6e352fb6f5775e6a0968"
+      }
+    ]
+  },
+  {
+    "question": "每天 7 点吃完饭催着写作业，次次都拖到 8 点才坐下，时间表到底该定几点？",
+    "sources": [
+      {
+        "id": "LUX012",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "a017e203f4d8ad948560f9726814ea62c05ac29d80e0eb17d2995bb852f4fde1"
+      },
+      {
+        "id": "LUX295",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "c3cc4703b5de1cfe5a43d84e1e9b35cac296dcbc9088a1ea9c3e5061b6b0bd03"
+      },
+      {
+        "id": "LUX340",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "7325d82aeaf97d88770c642f88614a0945001ff5364c1167ce467a5e41113e16"
+      }
+    ]
+  },
+  {
+    "question": "孩子是催了一会儿才坐下开始写的，不算自己主动，这时候还要夸他吗？",
+    "sources": [
+      {
+        "id": "LUX083",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "18546ecdd6adf4160793ad8f3761c36e9cd539635ed2991d503b1096e53c4b31"
+      },
+      {
+        "id": "LUX339",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "3d5d1baebadcd23bcddf322fa68f55f0c91910335c90631a17566a3f711151dc"
+      }
+    ]
+  },
+  {
+    "question": "我每天说“今天把这项练习完成”，他还是拖着不做，问题出在说法还是题量？",
+    "sources": [
+      {
+        "id": "LUX261",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "e70d9e3779b8b86fc027740a714a7d64c36a20b7c473564fd50990016d560c6c"
+      },
+      {
+        "id": "LUX088",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "ad8bc8f634e25ba140181f2e96d9696937f47c7e9454a20fbfe5bdc153788849"
+      }
+    ]
+  },
+  {
+    "question": "约定到点停笔，可作业真没写完，剩下的明天要交怎么办？要不要替他跟老师说？",
+    "sources": [
+      {
+        "id": "LUX285",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "bb966bef3dac86779017bf1a375ab348bd07e6e58d25955e0d5d130d6016ac8f"
+      },
+      {
+        "id": "LUX347",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "d728ff44dfba2477c79391b50e1487c0b6b96738de73e2703783ae5e971c63a1"
+      },
+      {
+        "id": "LUX019",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "f51f800dfb87c5106fa7c43dafa4972700c8e452823e06ffee7cc9a35a1a0c75"
+      },
+      {
+        "id": "LUX034",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "3a5dd2b34dd24493236dd35abe3e87419946f4672042abf966240dc2c66c9fe5"
+      }
+    ]
+  },
+  {
+    "question": "拼乐高这类自由玩乐时间也要设起止点吗？到点没拼完怎么办？",
+    "sources": [
+      {
+        "id": "LUX195",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "53e192fa7c584a079dd66526f9bdfa713845096f682f82998eb87d08a2df54e8"
+      },
+      {
+        "id": "LUX341",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "c40253da46b7f5d4755ef1b992c19c0b803ea0be8baa71430ad374dbd3cbfb16"
+      }
+    ]
+  },
+  {
+    "question": "他状态好时 40 分钟能写完一张卷子，平时给他定多久最合适？",
+    "sources": [
+      {
+        "id": "LUX349",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "5641424edc4705793572172d43ffb46bf6a05cf156559004076b8a0d1c80f87c"
+      }
+    ]
+  },
+  {
+    "question": "100 道题对了 97 道，最后 3 道老是重复出错，我要盯他死磕到底吗？",
+    "sources": [
+      {
+        "id": "Q105-H3",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "d16d0a670bf618a75d47e02160ea4eb615fcfe0c0081f3726b5f183994b8a335"
+      }
+    ]
+  },
+  {
+    "question": "把他关进独立书房写作业，他反而老开着门听外面动静、更分心，怎么办？",
+    "sources": [
+      {
+        "id": "LUX054",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "22fc5f52b35ca87ca826b629d73cef55e63730f83ea500611297e757831922cf"
+      },
+      {
+        "id": "LUX325",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "c4ea8ec980c058a2433438f181586c226b2e48d25b6ccf21f161fdb0ebaea567"
+      }
+    ]
+  },
+  {
+    "question": "上网课必须用平板，我担心他顺手点去玩游戏、看别的分心怎么办？",
+    "sources": [
+      {
+        "id": "LUX100",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "57a84ea742093f76d4606785a73399de3254191d740367bdf6bfa82b5a3d93a3"
+      }
+    ]
+  },
+  {
+    "question": "平时偶尔想让孩子玩会儿电子游戏放松，选什么样的不容易沉迷停不下来？",
+    "sources": [
+      {
+        "id": "LUX144",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "da901fa424e7c4e9c471b1ef52f8459742912a1e46c0601ff46bfeebee763cfd"
+      }
+    ]
+  },
+  {
+    "question": "看短视频和动画片总能盯很久，怎么一写作业就不动脑？看屏规矩怎么定？",
+    "sources": [
+      {
+        "id": "Q047-H4",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "487f70396ccc7626a59264eb21a91e73044caf6e5a8b8a3e9c3391af719180e6"
+      },
+      {
+        "id": "Q048-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "8d7487a55eead4b6676bccab45530dd4bf2ea3b319f96de67691eab655fa30aa"
+      }
+    ]
+  },
+  {
+    "question": "在学校大班里老被同学带跑，可一对一上课反而能听进去，怎么回事？",
+    "sources": [
+      {
+        "id": "Q059-H3",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "6340362710d73800e52803eee80c743f31a76b184ed173a559efc1af0cbf2c8f"
+      }
+    ]
+  },
+  {
+    "question": "在家除了看写作业，怎么从孩子平时画画的细节里辅助分辨注意力特点？",
+    "sources": [
+      {
+        "id": "LUX358",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "f7174789a48fa8fa5bb45cede969263685b9abcec2905a838c5f1bf4a08424a0"
+      }
+    ]
+  },
+  {
+    "question": "平时零散题能做，我在旁边盯着写得挺快，一发正式卷子或走开就大面积空白怎么办？",
+    "sources": [
+      {
+        "id": "Q004-L1",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "4b13f175e0eb22718062e914c0746f8b169548be39839904330c2bc223e9503f"
+      },
+      {
+        "id": "Q105-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "a7c2172e3b554648a36ab05ba9b63be1f6d94cc37716dd5c1e36eeb2cca45ba7"
+      }
+    ]
+  },
+  {
+    "question": "上课稍微走神五分钟，再听就像听天书彻底掉队了，提前预习有用吗？",
+    "sources": [
+      {
+        "id": "LUX263",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "94f6ce1c4107622cceae442d0b042ccf4ed435ce1330b194c6f634bf70f803cb"
+      },
+      {
+        "id": "LUX355",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "5aaaf31eed5c0ee9ebe7c2e059bcd3b655f71adceeff97ddaef4a99a433f2d2f"
+      }
+    ]
+  },
+  {
+    "question": "怎么二年级下学期以后成绩突然往下掉，稍微给点压力他就整个崩了？",
+    "sources": [
+      {
+        "id": "Q020-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "8cb61ff69cf974b44a0468ad4efbd3157f78e0accecf169baf83ef0e402fb4d2"
+      }
+    ]
+  },
+  {
+    "question": "一叫他写作业就顶嘴、摔笔、发火，是不是故意跟我唱反调？",
+    "sources": [
+      {
+        "id": "Q020-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "0a480e266259ca9bbb8c7161bc30a5b27882112722da4f29f251eaf16bc0be13"
+      }
+    ]
+  },
+  {
+    "question": "天天陪写作业把亲子关系搞得很僵，家里怎么分工才不会站到孩子对立面？",
+    "sources": [
+      {
+        "id": "LUX169",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "a59a6722b9f626873d111c2e81ec43e90ce1aa379d9f0be1dc2fad38c91187d7"
+      },
+      {
+        "id": "LUX221",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "7fe5ae98a5fed54fb9e4e715371865429b63dd1246b80101e0605b13fb795322"
+      }
+    ]
+  },
+  {
+    "question": "我天天叮嘱他“今天要认真点、不要马虎”，怎么说一百遍也没用？",
+    "sources": [
+      {
+        "id": "LUX332",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "8cf39f56be9ac6a28a99de239c1541764c8721171980580850ca269da6cb5179"
+      },
+      {
+        "id": "LUX153",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "ee8cee4ea75c2ea1af99dd58ebbe7711c85bcfecba6d27aeff415820f83d571c"
+      }
+    ]
+  },
+  {
+    "question": "按新规矩试了三四天好像没见效，是不是方法不对？一次该改几个习惯？",
+    "sources": [
+      {
+        "id": "Q095-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "c6293c04852b3e88c96ce730fd00e611c66ca66f0b7ac84f5a9c96ccc96ff5ba"
+      },
+      {
+        "id": "Q095-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "50da0e3b1c0e989926c09d9e936d710986f337d9d37b71674784a3656a350b08"
+      },
+      {
+        "id": "Q039-H3",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "0b4ba2684a69e1958464fd26f4b59267a1d2a48de7fd782094e82f745399dfaa"
+      }
+    ]
+  },
+  {
+    "question": "在学校老被反馈坐不住、拖拉，孩子越来越没自信，家里该怎么看他？",
+    "sources": [
+      {
+        "id": "Q039-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "7bdc5e24c0c7b11bf893abac7cd98126523f6d7fa9b94a49d342f141487515d1"
+      }
+    ]
+  },
+  {
+    "question": "上课老管不住嘴想插话、打断老师，在家怎么帮他练忍住？",
+    "sources": [
+      {
+        "id": "LUX305",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "248eabb8076f94be72a0ce0002b073ce3a12fccff5b708071a89905dde5ea2dc"
+      }
+    ]
+  },
+  {
+    "question": "用积分奖励表时，他老拿不到或者我一扣分他就生气撕表，积分该怎么用？",
+    "sources": [
+      {
+        "id": "LUX311",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "1e1ed45fd793212c7ec3e63c56096c7b51cfbb8130534538d42121c7d317519f"
+      },
+      {
+        "id": "LUX303",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "14f6784b6b3e5863e2512fbcff75dfaff920eb1e6a2047b6272e0476727e0a57"
+      },
+      {
+        "id": "LUX304",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "10b22467e714f9a7056cf7531267171ceb50f88733182c28573262f093588ffb"
+      }
+    ]
+  },
+  {
+    "question": "不光作业乱，书桌、房间也一团糟，天天刷牙还要催十遍，怎么教才听？",
+    "sources": [
+      {
+        "id": "Q053-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "a1e4fb40882ebd9f07bf884b68692504edddab50ee85bdf6ad37736cba7848fd"
+      },
+      {
+        "id": "Q078-H3",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "c5de5e3f68a3555b6dd6ab954a898339a23061992497633ada7e2dbfb9444f12"
+      },
+      {
+        "id": "Q022-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "d44d3c76f07146841c756794f87673f3dd2b7c13c0510671b40784a916f505c4"
+      }
+    ]
+  },
+  {
+    "question": "总让低龄孩子上课自己发现“我走神了赶紧拉回来”，他能做到吗？",
+    "sources": [
+      {
+        "id": "Q050-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "46e74eadfd876936f1a4ad0210a74ecd706b342c3b8cf9567a3e247fefa3910e"
+      },
+      {
+        "id": "Q059-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "788519b42374a3965c2a96533fb089a7a92d1b0f91c7d2dc90e6f93b02815e21"
+      }
+    ]
+  },
+  {
+    "question": "写作业时前面一步做错或写丑了，他就一直惦记着后面全乱套，怎么引导？",
+    "sources": [
+      {
+        "id": "LUX041",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "6a623ac8a1e8772580d1da5c29d8964e0886ebd58710b3ea714150bad84df902"
+      }
+    ]
+  },
+  {
+    "question": "他写作业主动问我“这题看不懂”，我该反问“你自己怎么想的”锻炼他吗？",
+    "sources": [
+      {
+        "id": "LUX011",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "be3d8f6499162cc7fd56ce1ff05514161438fdfb447e69505fe499f16b74f6b5"
+      },
+      {
+        "id": "LUX172",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "64c5f53bffecc93d6884f640091bc81664ba2dc384932501e1fe9830a3a8f842"
+      },
+      {
+        "id": "LUX192",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "68e79f532ffcbf07bb57431d415da97c1f1da166a7c36c7deeac0255a069f164"
+      }
+    ]
+  },
+  {
+    "question": "平时觉得他特别执拗，比如等电梯突然想吃口东西，不给就哭一路，怎么理解？",
+    "sources": [
+      {
+        "id": "Q063-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "71ebf502d8b3c98ce108c04f49e768bf9e7626215538bab85a3283183143ea2c"
+      }
+    ]
+  },
+  {
+    "question": "在家里爸爸妈妈和老人管教标准不一样，孩子说不想学就有人护着，怎么处理？",
+    "sources": [
+      {
+        "id": "Q105-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "b18de3a661017b71d50075d38319a849d9be9dfaa57124e52a0cd1d4218903c3"
+      },
+      {
+        "id": "Q070-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "10e4ecd25b2a892348794bd79313ed331ccdd291d92f5e778bbcece6732804c1"
+      },
+      {
+        "id": "Q011-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "97f18b2f9221a3cd93bc24252120dc9b58b54aa9849fd99d88bce3a2bf621d95"
+      }
+    ]
+  },
+  {
+    "question": "五到七岁特别爱顶嘴、写作业前总要辩论二十分钟，而且在学校根本坐不住怎么办？",
+    "sources": [
+      {
+        "id": "C432",
+        "speaker": "二访站整理库",
+        "grade": "cross",
+        "sha256": "619d8457c62dfbef5efbd732155568be88733993526b9a9937c5fbae9c96fc9f"
+      }
+    ]
+  },
+  {
+    "question": "他嘴上把班规和家规背得滚瓜烂熟，转身还是坐不住、满地溜达，怎么回事？",
+    "sources": [
+      {
+        "id": "Q077-H1",
+        "speaker": "韩老师",
+        "grade": "yellow",
+        "sha256": "159096fd37bdee524f06d02ee2097408cdab562514fa733323644f627e88f3b5"
+      }
+    ]
+  },
+  {
+    "question": "到了三年级嫌我唠叨，自己关在房间里写作业，结果磨蹭到十点还不让进门怎么办？",
+    "sources": [
+      {
+        "id": "Q003-H3",
+        "speaker": "韩老师",
+        "grade": "yellow",
+        "sha256": "279fbbb1d2bee35ffa5caf6db5c4517fae653cb503c0d9e8b0aaa7ba19201fef"
+      }
+    ]
+  },
+  {
+    "question": "孩子老把 53 和 35、56 和 65 弄串，可 57 和 75 完全没事，是视觉镜像问题吗？",
+    "sources": [
+      {
+        "id": "Q056-H2",
+        "speaker": "韩老师",
+        "grade": "yellow",
+        "sha256": "09ec3da5c56d3913b7bff2a4937a37f7e81977c832d607d11a1996baf0d6a849"
+      }
+    ]
+  },
+  {
+    "question": "做应用题根本不读完，看见两个数字就自己随便加减，圈关键词也没用怎么办？",
+    "sources": [
+      {
+        "id": "Q069-H2",
+        "speaker": "韩老师",
+        "grade": "yellow",
+        "sha256": "da0b05c26b71e4b00e31943999cd5c29f6175e19c1e11d0991f9a0367fab7244"
+      }
+    ]
+  },
+  {
+    "question": "孩子平时好像对什么玩具都没长久兴趣、一碰点困难就缩回去，怎么带他迈出第一步？",
+    "sources": [
+      {
+        "id": "Q047-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "0530fbd17c4ae95f59f364c6a67e42288f83591b1cb76d43b4c47658373b1199"
+      }
+    ]
+  },
+  {
+    "question": "平时像拆快递遇到一点卡点就放弃，玩桌游输一局就不干，怎么在日常帮他练抗挫？",
+    "sources": [
+      {
+        "id": "LUX048",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "d768d0c2ca1738aeed505e5cb2aba91a7ecb5167d299d3ac9b266e0a59183e16"
+      },
+      {
+        "id": "LUX050",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "8ea55929568ad1fd21e97a39e114645a1c803de59b69f36b43d85b6efa9cff26"
+      }
+    ]
+  },
+  {
+    "question": "我一看到他不会一道题，就忍不住想到“以后没出息、没饭吃”，自己焦虑得不行怎么办？",
+    "sources": [
+      {
+        "id": "Q074-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "9e52e9ae5311ff2e7170f6370169182e5fee6378b7e5d2eefb5f85011209df2d"
+      },
+      {
+        "id": "LUX122",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "829e43b560a8c5f2c3f7ca56b81366c172a1e9f46f879a3c2b7daa29ab2b81cf"
+      }
+    ]
+  },
+  {
+    "question": "爸爸平时工作太忙，没法天天在桌前盯作业，还能怎么参与帮到孩子？",
+    "sources": [
+      {
+        "id": "LUX287",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "a2afef129ff3484d41d072d70fb07031c19f7cfedc496b5fde9f0c75a4ea625e"
+      }
+    ]
+  },
+  {
+    "question": "临时换个顺序就发脾气，家里的规矩该怎么改？",
+    "sources": [
+      {
+        "id": "LUX129",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "674654c83f73a2130c6ec6947307c33edb82e79227fa88e2bcea76e632629502"
+      },
+      {
+        "id": "Q018-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "fd8f9369a352edc31f438174bc2073dcf2dab304da17180b712094ef612603e0"
       },
       {
         "id": "LUX227",
         "speaker": "卢叔（Lux）",
+        "grade": "original",
         "sha256": "6067f40e428c649a8f621073929db77193f1ee3e6fb8b50a4ab22a2709e9a708"
+      },
+      {
+        "id": "Q062-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "67f48840be18028a2f435a22ffcd93020b6d3a3bdbc3b0cf9c1a90de0bc2ec09"
       }
     ]
   },
   {
-    "question": "孩子总讲自己喜欢的事，别人插不上话。我该观察什么？",
+    "question": "他一直讲自己喜欢的话题，别人插不上话，怎么教他轮流聊？",
     "sources": [
       {
-        "id": "LUX239",
+        "id": "Q057-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "34cdde0a501fa8fb1a6aeafde04c3b0bb1bbb958379c13ebff287de1687fdf9b"
+      },
+      {
+        "id": "LUX003",
         "speaker": "卢叔（Lux）",
-        "sha256": "2dd5badb8d9114210f78a05e19d4a5c75f81f6dbf6b30bb3ac6825a607362834"
+        "grade": "original",
+        "sha256": "70d2a338848f1f283c35b46bfafbbe40cf04d6cbcd11053614cfdac6da438d54"
+      },
+      {
+        "id": "LUX250",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "3388e12011840550a9b93812e8903cafc559e3dd8d9e55bd325740e242b92e87"
+      },
+      {
+        "id": "LUX045",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "ad4b653f70c33e664492d633efc8f6f1adf8133b1b4dd52959c4f746607d06a8"
       },
       {
         "id": "Q028-H1",
         "speaker": "韩老师",
+        "grade": "green",
         "sha256": "a756c1be29edee74ad8018964bb7dab1e83580e37d09870752fd019382aa6ca1"
       }
     ]
   },
   {
-    "question": "孩子画了很久，除了夸好看，我还能跟他聊什么？",
+    "question": "我说“认真点”他就急，夸“真棒”也没反应，换成什么话好？",
     "sources": [
       {
-        "id": "LUX358",
+        "id": "LUX351",
         "speaker": "卢叔（Lux）",
-        "sha256": "4d61acf1d6ee4f100c6849a8fddd6086da3b69f98abd0f41193571cec08d1454"
+        "grade": "original",
+        "sha256": "893473782d26e7cfa1472d8acf957a62e3ccebb98f696c0c037b58a1b20700bd"
       },
       {
-        "id": "LUX278",
+        "id": "LUX128",
         "speaker": "卢叔（Lux）",
-        "sha256": "06b5357257c4556b72f36015e497fc3f4f2cc370794573062ca240361c8a62ca"
-      }
-    ]
-  },
-  {
-    "question": "单个字都认识，连成一道题就读不懂。我还要帮他读吗？",
-    "sources": [
-      {
-        "id": "LUX174",
-        "speaker": "卢叔（Lux）",
-        "sha256": "cf73001bb5ba839916f7f8732c8d56c958ab757e508aeb87256743802da12d58"
+        "grade": "original",
+        "sha256": "afcb19274380494b1af480cbffd104d5132a10a66604b150a9dbea472c07f202"
       },
       {
-        "id": "Q045-H1",
-        "speaker": "韩老师",
-        "sha256": "e3c1e0266b2b91d2caeaa3a2788409fe0d4ff6b42bec1f59af6aae9bd2c29719"
-      }
-    ]
-  },
-  {
-    "question": "竖式越写越歪，数字也总看错。先练字还是先练对齐？",
-    "sources": [
-      {
-        "id": "LUX198",
+        "id": "LUX243",
         "speaker": "卢叔（Lux）",
-        "sha256": "e5aa076c4b3dd144743b16b8e4de5306ee2b47cd3ea662dbeb2d348cedcc82d7"
-      },
-      {
-        "id": "LUX150",
-        "speaker": "卢叔（Lux）",
-        "sha256": "87cc61de8631958ec2ab5361a41fb51db615bcdc96b2066fd59abf6a9837df68"
-      }
-    ]
-  },
-  {
-    "question": "校内数学学得轻松，刚开始学奥数就要做《高斯导引》吗？",
-    "sources": [
-      {
-        "id": "Q096-L1",
-        "speaker": "Lux（卢叔）",
-        "sha256": "94674b8e680894a0f989a434dd53eacd2d1c24165cf9b42108360223459efecb"
-      }
-    ]
-  },
-  {
-    "question": "简单的推理题一眼就看出答案了，接下来可以挑战什么？",
-    "sources": [
-      {
-        "id": "LUX038",
-        "speaker": "卢叔（Lux）",
-        "sha256": "68bac0f999cee03a4544e9be2ad8bcb19d5620dd6cf684fa9b886367430b971c"
-      },
-      {
-        "id": "Q035-H2",
-        "speaker": "韩老师",
-        "sha256": "1a8481c77adfcc18769c35ab2790fcaf64de949263ed74d534f1a1fbafad471a"
-      }
-    ]
-  },
-  {
-    "question": "七道题孩子都会讲，可最后两道总来不及写，怎么练？",
-    "sources": [
-      {
-        "id": "Q044-H2",
-        "speaker": "韩老师",
-        "sha256": "365a3aa9928f4a97462c3a9947a472baf5b3f68951529b113378095e85fc93ec"
-      },
-      {
-        "id": "Q049-H1",
-        "speaker": "韩老师",
-        "sha256": "355282c7f43c80795ec08b1d0d39d9c239df633c2cf8a304a0da2fb6716e15fe"
-      }
-    ]
-  },
-  {
-    "question": "孩子来回翻题找条件，又觉得画图显得笨，怎么办？",
-    "sources": [
-      {
-        "id": "LUX016",
-        "speaker": "卢叔（Lux）",
-        "sha256": "720dc24dfed976130bcbca11f3b096f7bc684ccb598436c11c5dfcc10f4e714b"
-      },
-      {
-        "id": "LUX346",
-        "speaker": "卢叔（Lux）",
-        "sha256": "ca0356359c62408f20a825050234a8ea7dd6872b678b8782d41e7ac51f4d8483"
-      }
-    ]
-  },
-  {
-    "question": "孩子自己读不下题，听完也列不出算式。线段图先学到哪一步？",
-    "sources": [
-      {
-        "id": "LUX197",
-        "speaker": "卢叔（Lux）",
-        "sha256": "e62a807fbf3c0db00386b2829bfd1520f5c8bfb93866e5f88c37a1ff8e01fcd2"
-      },
-      {
-        "id": "LUX077",
-        "speaker": "卢叔（Lux）",
-        "sha256": "89e754e7a65bbd532c21b6251e39d678d97a1b92c1a8d1f4e586901c716fb53e"
-      }
-    ]
-  },
-  {
-    "question": "孩子只肯用自己那套解法，一教新方法就急，怎么办？",
-    "sources": [
-      {
-        "id": "Q073-H1",
-        "speaker": "韩老师",
-        "sha256": "230585434ce599c3a0a676e8a588f6670d530772fef5e0f5fc2ade153875a97c"
-      },
-      {
-        "id": "Q083-H2",
-        "speaker": "韩老师",
-        "sha256": "46d63a9303ebfb06fa82b0879f14b2797c918ce7ed61d02bee632345980203b9"
+        "grade": "original",
+        "sha256": "033ceacc444ccfae42b5b42ca15b72cc199b816885f90060e7dc30f59815a3de"
       },
       {
         "id": "Q027-H1",
         "speaker": "韩老师",
-        "sha256": "2fff8194226e2bcd48f0afa7ca00c5be1824bd21def7994219a9a32180f40148"
-      }
-    ]
-  },
-  {
-    "question": "孩子做手工能钻研半天，学数学符号却很吃力，怎么分配时间？",
-    "sources": [
-      {
-        "id": "Q017-H2",
-        "speaker": "韩老师",
-        "sha256": "04ef368b1f3a01a2d00d7fadefc403abf3b316266f9cbbfde00e3eca9ba56f20"
-      }
-    ]
-  },
-  {
-    "question": "一读题就走神，要不要让孩子每次都圈关键词？",
-    "sources": [
-      {
-        "id": "LUX118",
-        "speaker": "卢叔（Lux）",
-        "sha256": "ad0fd8071625586d17381f4162adefdfe929d210f3d777b1d02ce6582e55af5c"
+        "grade": "green",
+        "sha256": "98a8ed8a55f3538b792df875398f2b90036dfbe8c4043146bb85827a8fb94e3c"
       },
       {
-        "id": "Q104-H2",
+        "id": "Q093-H3",
         "speaker": "韩老师",
-        "sha256": "1f17c380478192e640be136d12a47aff81bc4ec37b35e31f961b8974505b75f5"
+        "grade": "green",
+        "sha256": "65bfe2b0b68c78d2bc63744e1a38f340d1533deb9b72ec4a9de7f9cb4a41c054"
       }
     ]
   },
   {
-    "question": "作业没写完也要交吗？怎么让老师知道题量或难度不合适？",
+    "question": "同一段故事听了好多遍，还要继续听，我该换掉吗？",
     "sources": [
       {
-        "id": "LUX251",
+        "id": "LUX152",
         "speaker": "卢叔（Lux）",
-        "sha256": "dc9fd3366ac9c264f20fa8cf797aa450eb4d1234e2d8458e3eabaf685ee8806b"
-      }
-    ]
-  },
-  {
-    "question": "只有写作业才拖，和穿衣、出门也拖，提醒的办法一样吗？",
-    "sources": [
+        "grade": "original",
+        "sha256": "19f96290d04857ea07cfd342ac4422411bf88e50c00841e19da6a300679c4abd"
+      },
       {
-        "id": "Q086-H1",
+        "id": "Q029-H1",
         "speaker": "韩老师",
-        "sha256": "8dfe23a9af0a47648ee4575952db00c3644ad78c328cb9af6d092efe48fb8cfd"
-      }
-    ]
-  },
-  {
-    "question": "刚坐下就问还要写多久。中途一走神，我要马上停下来讲吗？",
-    "sources": [
+        "grade": "green",
+        "sha256": "44159bec50feaf5a9f23d9c876072f56198c1376d4012a4aa77c7e873dd09a3e"
+      },
       {
-        "id": "Q104-H3",
-        "speaker": "韩老师",
-        "sha256": "0bfa3a9982dff97402b0570d3e28842a25f22c5c2770fdf6983a8c30aa59cbc9"
-      }
-    ]
-  },
-  {
-    "question": "字一多就停笔，是走神了，还是写累了？",
-    "sources": [
-      {
-        "id": "LUX181",
+        "id": "LUX239",
         "speaker": "卢叔（Lux）",
-        "sha256": "e57240445bc69d681a71e22d5ff113aa7e7b798e44bce9df80c3e2b2666d18f4"
+        "grade": "original",
+        "sha256": "ee704d77b727e9ea452183d4542757018c9669a2742d18714382dad7a5c25be1"
+      },
+      {
+        "id": "LUX273",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "6116370afe6367b98e30c475660bb531047b290841197313ccd61194367d0f6a"
       }
     ]
   },
   {
-    "question": "做数独时，孩子刚说出哪个数能填，怎么转眼又忘了？",
+    "question": "每天几点写作业、先写哪一科，是按当天状态商量，还是定死一张时间表更好？",
     "sources": [
+      {
+        "id": "LUX007",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "cf270b5035ca3578fd840ba78e9ebe967b7b8bee97c1868386893c4b9088d4d9"
+      },
+      {
+        "id": "LUX059",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "156587382c115c2cbf2fc6bd2387da3669b12e81baaf1256af462894d5d8a38f"
+      },
+      {
+        "id": "LUX183",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "ffd6a65be097e9e8b28f042a18c05bdbc7318d815a8b9dacd2a3d1fe95b2bffa"
+      }
+    ]
+  },
+  {
+    "question": "他在定好的规矩里还要跟我讨论“先做这科还是先做那科”，这是在破规矩吗？",
+    "sources": [
+      {
+        "id": "LUX027",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "4a2ffc039b90b10ad7b4e6ffc12a097449b8fc23ab9bee7e29f798414399f4c0"
+      }
+    ]
+  },
+  {
+    "question": "陪写作业时，家里的硬要求该定在“做对多少题”，还是定在“固定步骤”上？",
+    "sources": [
+      {
+        "id": "LUX002",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "d6919342522361eeacfa39819905c9770c7e5311061023a4207b522bc1017a5c"
+      }
+    ]
+  },
+  {
+    "question": "他只肯碰自己喜欢的科目，不喜欢的学科是不是非要哄到他喜欢才肯开始？",
+    "sources": [
+      {
+        "id": "LUX070",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "7d62f2c3e4c9f975760d6389354c20a060a1d4d71021da0e4e7c36d349d5ce2d"
+      }
+    ]
+  },
+  {
+    "question": "做一项稍微复杂点的学习任务他就嫌乱、容易卡崩，步骤拆成几步最合适？",
+    "sources": [
+      {
+        "id": "Q093-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "a9eff89ff921e27d503b812224196a7733969970f09a9960c3b21e997ce6e717"
+      }
+    ]
+  },
+  {
+    "question": "训练他遇到规则冲突时不崩溃，一两个月能见效吗？能把他改成特别灵活吗？",
+    "sources": [
+      {
+        "id": "Q093-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "32119f051269668570a4b3949fcb09ec2dc3006251478c6919964fa29015e751"
+      }
+    ]
+  },
+  {
+    "question": "同样一道题，换个老师、换个房间或者换种讲法，他就突然不会了，怎么回事？",
+    "sources": [
+      {
+        "id": "Q017-H3",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "09d7ca24614ac8a60d427b13cf964b7b20d619c0749de9b270c0eff33f2c9380"
+      }
+    ]
+  },
+  {
+    "question": "孩子早就养成了自己的一套笔顺或读题顺序，一上来就要帮他全改过来吗？",
+    "sources": [
+      {
+        "id": "Q100-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "a76645b602308fa323feb6e5f44d57a498c6a8ed87c19233eea8b49343cf1d7b"
+      }
+    ]
+  },
+  {
+    "question": "用手机查完资料就不肯放下，怎么给电子设备立规矩才不会天天吵？",
+    "sources": [
+      {
+        "id": "LUX067",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "b880ef7dd102bde8336bc4d4cdad0b5460b31cf01fe40e2dc63ff339b290f57a"
+      }
+    ]
+  },
+  {
+    "question": "考试时监考老师走过来催“快一点”，或者遇到尴尬场面，他直接僵住怎么办？",
+    "sources": [
+      {
+        "id": "LUX066",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "b0fcc9500c3298e50a84c0f6b03f80b9e115e161676e2bfeda8e9c9cac60c656"
+      },
+      {
+        "id": "LUX218",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "37ec01962a554df8afe1904e586cf739f196df40b8b2383e1ffd22612d1db9ac"
+      }
+    ]
+  },
+  {
+    "question": "教他见面打招呼，可别人没理他他就特别难受，以后再也不肯开口怎么办？",
+    "sources": [
+      {
+        "id": "LUX075",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "4340aa2e3c891d16ba9273b5456a5134c2dd48e494da703ca6d4a4a0831859aa"
+      }
+    ]
+  },
+  {
+    "question": "总叮嘱他“别随便加别人电话”，可他还是把握不好分寸，怎么教社交边界？",
+    "sources": [
+      {
+        "id": "LUX242",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "93107d452833b42c23e61de8665c180ec4a4882dfc59acd59015b6d00d8c835e"
+      }
+    ]
+  },
+  {
+    "question": "教他踩到别人脚就说“对不起”，我需要反复讲为什么这样才有礼貌吗？",
+    "sources": [
+      {
+        "id": "LUX248",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "972430be5704ab6cd2fb27b3a5c27bb5634901c4fe62e9dce89331735372ed70"
+      }
+    ]
+  },
+  {
+    "question": "在家用情景卡片陪他练社交，可他有时候嫌幼稚或者坐不住，怎么带？",
+    "sources": [
+      {
+        "id": "Q028-H3",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "5af6ad2b9b43de6f7d7ed1ccbe5b1fb997549ca097a1ce73b9c295e717702a86"
+      },
+      {
+        "id": "Q082-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "0efc820092dba886defd0de9a82a19848d0c057f0ea97c1a1661a177db941c8f"
+      },
+      {
+        "id": "Q063-H3",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "0580982bb73fd76b94c6fced3bd33281917990c04a29de9ae569d826ea14f61d"
+      }
+    ]
+  },
+  {
+    "question": "在学校跟同学起了冲突，甚至受了委屈，回家问他怎么回事他总说不清楚怎么办？",
+    "sources": [
+      {
+        "id": "Q002-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "4dce376dacb3938b73e96c12df0ac5847e0766cc336bf24afb7e95932d92e336"
+      }
+    ]
+  },
+  {
+    "question": "知道不能空夸“你真棒”，可具体到平时写作业，夸奖的话到底该怎么说出口？",
+    "sources": [
+      {
+        "id": "LUX127",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "b5285da906f5b5682c9ced6d434c1d7c355f98986a94b57f3d765bee533f311f"
+      },
+      {
+        "id": "LUX323",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "ec55bfbf3ff7d8042499d6b1b94541eca33ca67a2fd05324c8464a1e6bb44adf"
+      }
+    ]
+  },
+  {
+    "question": "一道题做错了就怕得像见了老虎，还总因为听不懂自责，怎么跟他说？",
+    "sources": [
+      {
+        "id": "LUX084",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "6dbd7228e66ec4a3a076a3459b2b402fba2a0ad5f2cef192ce284c4f44ebe226"
+      },
+      {
+        "id": "LUX262",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "67fdfbb314ca006eb82ac29e09ef14bca53b7b33f4315f589143769086da3f8d"
+      }
+    ]
+  },
+  {
+    "question": "长假里他自己排好计划提前写完了，我顺嘴问要不要多学点，他一口拒绝，是不上进吗？",
+    "sources": [
+      {
+        "id": "Q083-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "181bef9991574c5c5d2a6933002c56e57cb926d6538a52f02b73966d2ab77bdb"
+      }
+    ]
+  },
+  {
+    "question": "老师说他在学校挺服从、成绩也不错，怎么一回家就天天跟家长拧着干、闹情绪？",
+    "sources": [
+      {
+        "id": "Q089-L2",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "f6daef0b2a03e178c9bb26b1bebb97d55c343fff36a1b1eb0b382ea4aaa1cae5"
+      }
+    ]
+  },
+  {
+    "question": "孩子开学后一直不愿意去上学，是不是家里老人平时带得太宠了？",
+    "sources": [
+      {
+        "id": "Q087-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "9966c9c819e9448a381d503b9ac53d3d0f3212275465d6600da9637836f91a05"
+      }
+    ]
+  },
+  {
+    "question": "他平时受挫看着没大哭大闹，可对别人情绪和拐弯的话特别迟钝，怎么在日常补？",
+    "sources": [
+      {
+        "id": "Q062-H3",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "cd9e0c0782702ea3652996c6602a1650dab3b79d0104678a4ed3ce100196cf5e"
+      }
+    ]
+  },
+  {
+    "question": "心里有焦虑和委屈就是说不出来，着急时还会冒出一些小动作，在家怎么帮他？",
+    "sources": [
+      {
+        "id": "Q033-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "5837fdcebd6119868debf418a971a836dbbb694aa04897fed1a81065df6aba61"
+      }
+    ]
+  },
+  {
+    "question": "孩子特别喜欢画画，除了夸他画得好，怎么借画画和爱好帮他把情绪说出来？",
+    "sources": [
+      {
+        "id": "LUX278",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "57e198403665dc4001cf47549fed8c6d9df12c3490c7f7f845a630e1e6ecf30c"
+      },
+      {
+        "id": "LUX279",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "ed8784bcaed52a3e10c86ebd17983c8ce402bf1be440df2446fdbfe65a988380"
+      }
+    ]
+  },
+  {
+    "question": "带他去露营、上台竞选等陌生环境时，他整个人畏缩紧张，现场怎么安抚？",
+    "sources": [
+      {
+        "id": "LUX133",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "f0ce891dcd920e4d5100f6b35615c9e94c96f5a90be26916ddfa9711f8767fa7"
+      },
+      {
+        "id": "LUX217",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "3171a749007c7e7a29f574b7f938ace2a3870e800599478aeba992a3152eb2cf"
+      }
+    ]
+  },
+  {
+    "question": "他按规则做计算还行，可一碰“小红比小绿多 3 个”这类绕弯应用题就特别难受，怎么办？",
+    "sources": [
+      {
+        "id": "Q041-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "99450f69055e53120fb4ee2912b773a712753c7b959b164e5e16847cc88b747a"
+      },
+      {
+        "id": "Q064-L3",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "6b4dbf549cecd0b4e9f5e2c546d219196726ba9e1b2143307aed6ed867656002"
+      }
+    ]
+  },
+  {
+    "question": "孩子在日常和校内处处碰壁、应用题实在卡死，继续学数学对他还有什么意义？",
+    "sources": [
+      {
+        "id": "Q012-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "03c6517294121ea0b92f1efcb84cbfd49153955bf4aa1555ecf538c6440f1446"
+      },
+      {
+        "id": "Q012-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "897e5bf0a75457fa2dcdbccb9ee188e631d8bc3df9c152d892880eabf0b417af"
+      }
+    ]
+  },
+  {
+    "question": "我担心孩子太依恋某一位老师，想平时多换几个老师练练适应，可以吗？",
+    "sources": [
+      {
+        "id": "Q036-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "f1479bb51032936168606f752b2749544ea3109341cee85ef98bbe70cc1fe553"
+      }
+    ]
+  },
+  {
+    "question": "孩子对学习已经很有情绪抵触，一听要“测试摸底”就抗拒，一定要先测吗？",
+    "sources": [
+      {
+        "id": "Q075-L2",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "51b9e02f3a48e07600e158138a7fcb87f85be9ff9dd3c746556af3e478ffbab5"
+      }
+    ]
+  },
+  {
+    "question": "孩子到了十到十二岁，一碰新东西就缩、怕做不好不敢试，家长这两年最该守住什么？",
+    "sources": [
+      {
+        "id": "LUX361",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "86539d0ad72f6958deb7a9946497ce7aecff1a7fd0cce9a4123b4f83a4cd01e2"
+      }
+    ]
+  },
+  {
+    "question": "反复受挫后孩子觉得“做不做都一样”，还老怕别人嘲笑，怎么把他拉回来？",
+    "sources": [
+      {
+        "id": "LUX312",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "c06d35762b5f1fadeb9b3689abcb9a612b5c2d5a1093e08e58eef28df90095ee"
+      },
+      {
+        "id": "LUX140",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "fa8a896e5a527da74f7c5b2e209b3ae7c781cd722b5338f93b1ca63c8b3c5763"
+      }
+    ]
+  },
+  {
+    "question": "写作业非要大人坐在旁边才肯动笔，怎么分清是怕做错没信心，还是单纯想有人陪？",
+    "sources": [
+      {
+        "id": "LUX216",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "9338093189b7c5cff1b3151a3fd2831e9cb1b5f8ce17496957fdf64325cf6e77"
+      }
+    ]
+  },
+  {
+    "question": "明明能把题讲对，为什么一落笔就忘了后面几步？",
+    "sources": [
+      {
+        "id": "LUX131",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "f0ad939d45205081624594f55b5c5bbf2ae3ef1eaee0ef04bba9631693525ec1"
+      },
+      {
+        "id": "Q049-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "8668b0f2883cffb0857308230f526650b972485ef51ffa8f60d47d5b323c3596"
+      },
       {
         "id": "Q049-H2",
         "speaker": "韩老师",
-        "sha256": "19b0ccdf1794990e4c0f6c0759926b1abeb917258bfbcfbe63e19e36f8bd6676"
-      }
-    ]
-  },
-  {
-    "question": "孩子想加入别人的游戏，又怕被拒绝。在家怎么陪他练？",
-    "sources": [
-      {
-        "id": "LUX045",
-        "speaker": "卢叔（Lux）",
-        "sha256": "ad4b653f70c33e664492d633efc8f6f1adf8133b1b4dd52959c4f746607d06a8"
-      }
-    ]
-  },
-  {
-    "question": "限时计算做得很快，碰到巧算怎么还是只会列竖式？",
-    "sources": [
-      {
-        "id": "LUX134",
-        "speaker": "卢叔（Lux）",
-        "sha256": "ea46774b25e75afd5554e6f7bf46eb2ce55cc9a9f031da61349648da7287314d"
+        "grade": "green",
+        "sha256": "58309aba0b8e4cd82336e43611ace9729d81b746bbc2326223429118da80505b"
       },
       {
-        "id": "LUX207",
+        "id": "LUX064",
         "speaker": "卢叔（Lux）",
-        "sha256": "d1d5962a474274019f3895ab52d524c78ac779c6abeaf032f19a8ef5617c6502"
+        "grade": "original",
+        "sha256": "07a1f1f58dd285eaedb0c6ff00eb7f327048deb7c8d32f2db2379dd58b44086a"
       }
     ]
   },
   {
-    "question": "题意没弄懂，计算又很吃力，要放在一道题里一起练吗？",
+    "question": "难题想得出来，小题却扣了一堆分，孩子总跟自己生气，怎么劝？",
     "sources": [
       {
-        "id": "LUX294",
+        "id": "Q044-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "c88a65addccff5ff6e3d19b7eedca8aa560a3bbc464e24284e6ed52c8fc52980"
+      },
+      {
+        "id": "Q018-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "23b58af41b6f5dcadf3fbe709fa4dbf6769c488ec04a03748247428ef0899b8f"
+      },
+      {
+        "id": "LUX231",
         "speaker": "卢叔（Lux）",
-        "sha256": "02a42c44331f09250476a2d3096fd40ceaeba9b688d8a3a27a5f1f0feaa3e4ee"
+        "grade": "original",
+        "sha256": "685464f3db04787bdfdff3ffefc842adcd139fd8744c162d9787b9b6827a7fea"
+      },
+      {
+        "id": "LUX032",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "e91579b24d5eacf9e123c67ce22b3646f22421778e1e1757ca20b8b5273da39c"
       }
     ]
   },
   {
-    "question": "“男生比女生多三分之一”，到底多了谁的三分之一？",
+    "question": "纯计算和推算题做得很快，长应用题却读不懂，数学要整体降难度吗？",
     "sources": [
+      {
+        "id": "LUX023",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "86bdfa9ed07dcf9d9a6690265087ec9343d8a8394d0628ee71ba2ca90d9c3644"
+      },
+      {
+        "id": "LUX244",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "b9d39f5ff63a37ffcf69b806384f7d0fd1e61d7d879057a60791d46a1b0e5d9b"
+      },
+      {
+        "id": "LUX253",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "e2ca509dacdea40029fbf34a2b91711db3beb6d02f6e03d78506fb2956ea4b07"
+      }
+    ]
+  },
+  {
+    "question": "每天时间有限，先补弱项还是继续做擅长的难题？",
+    "sources": [
+      {
+        "id": "Q049-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "8668b0f2883cffb0857308230f526650b972485ef51ffa8f60d47d5b323c3596"
+      },
+      {
+        "id": "Q017-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "76280b09a3f21cc5ea32caffc00ab2ce22dfb0c1851563c4aa8bc9b2b201fcbd"
+      },
+      {
+        "id": "LUX297",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "b80ba0f2542ba5a1e2b4a72a8d97ada8da36199c9507c2e8440c321ee8fdf048"
+      },
+      {
+        "id": "LUX160",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "14de1800ea3f2349ed48f8b9756517d7e7fb68585068472bbee651f0122517a4"
+      }
+    ]
+  },
+  {
+    "question": "怎么在家分辨孩子是语言表达本身有问题，还是只卡在落笔写不出来？",
+    "sources": [
+      {
+        "id": "LUX329",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "1dc0d7913b25f002440aaf95c914cdbaf0e138fb339134fb45a01e49142d3a5b"
+      }
+    ]
+  },
+  {
+    "question": "孩子做题一上来很懵，可再读一遍又突然明白了，平时缺的到底是什么？",
+    "sources": [
+      {
+        "id": "Q034-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "5feeb5a0bb72ef7c64554f78f7856f866a33e56c5289f356750122e1c0f74e39"
+      }
+    ]
+  },
+  {
+    "question": "脑子里记不住中间步骤、算着算着就忘，背加法表和乘法表有什么不同练法？",
+    "sources": [
+      {
+        "id": "LUX146",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "52bc32bda4f4beb0a54132c799632f43784b2045537ca481dd3ff3d051fa1aad"
+      },
+      {
+        "id": "LUX069",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "3c170f2c783db682ec28e51361b8d8735e357f48acc3ad41fbc88ae2a1384bce"
+      }
+    ]
+  },
+  {
+    "question": "孩子会列式，可步骤一多就算错，为什么教巧算比硬练记忆力管用？",
+    "sources": [
+      {
+        "id": "LUX276",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "e818b611342ae62edaf7aaff8b69c78b9341a9060d65e58281a5d58f1b6bf730"
+      },
+      {
+        "id": "LUX190",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "8dd6165039793c7941337065afe6c81ffea5e041ba7969bf35fe8cc6ed336480"
+      }
+    ]
+  },
+  {
+    "question": "学校要求把应用题列成一个大综合算式，他一列就乱，可以分步来吗？",
+    "sources": [
+      {
+        "id": "LUX206",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "68b4529e73bc027cc8207eed9475fe430c582ab44f0a3f596d0d941fb442a85a"
+      },
+      {
+        "id": "LUX064",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "07a1f1f58dd285eaedb0c6ff00eb7f327048deb7c8d32f2db2379dd58b44086a"
+      }
+    ]
+  },
+  {
+    "question": "孩子真实能力明显高于卷面分数，选新课或练习时，起手该选简单还是难一点？",
+    "sources": [
+      {
+        "id": "LUX013",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "1c0c125e6160fb8b2dcb08be29a768d922945359430eef6e387734210cb60ddb"
+      },
+      {
+        "id": "LUX186",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "ad7589ca19e9ccb30af1c524df22f28b4baa0af7718af011be4331b7e2679dac"
+      }
+    ]
+  },
+  {
+    "question": "孩子已经十来岁了，基础确实有缺口，可一给简单题他就觉得被看不起，怎么开口？",
+    "sources": [
+      {
+        "id": "LUX354",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "87ef357a6aeb05197eb6a41872e5dd4ecd9986aebcbf441fe6ec44ec2e4ff3e7"
+      },
+      {
+        "id": "LUX103",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "4bae60aefbfc33c7032341b8df68fe082780022dfe7d09fe4b33c16199ec16d5"
+      }
+    ]
+  },
+  {
+    "question": "以前还挺配合，怎么过了九岁以后，给任何新任务都迟迟不动，总先怀疑自己？",
+    "sources": [
+      {
+        "id": "LUX036",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "c3a525584b8796beb7fa907c8dc16b328a310a610a856dd3fa5a4083e33a3928"
+      }
+    ]
+  },
+  {
+    "question": "孩子卡在简单题上难受，我安慰他“别人都会就你不会也没关系”，怎么他反而更火？",
+    "sources": [
+      {
+        "id": "LUX119",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "7c1f585548a04b95e5c7c51e239a19b6cdab3e5c0df79af65313f7b57cfb8b1e"
+      }
+    ]
+  },
+  {
+    "question": "一遇到不会做的题就骂自己笨、脾气特别急，怎么帮他卸下这种自责？",
+    "sources": [
+      {
+        "id": "LUX214",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "526a4a0732d58e0f624ddc40b54adfa197409c76889eac64bcbaa8647f8a9972"
+      },
+      {
+        "id": "Q081-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "a0d7e025a2d759efba64698c955789e8f9ad63a21207778f63649031d9b4a0eb"
+      }
+    ]
+  },
+  {
+    "question": "家里不想只盯着考试分数，平时还能用哪些具体标准来评价他？",
+    "sources": [
+      {
+        "id": "LUX270",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "29f1b1b7b2bde7bf7f348373367154ddf9efc0967ee2d51a71855afccc279e4b"
+      },
+      {
+        "id": "LUX043",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "31f685e4443e81b03a06a3d55a9d149bfb6549e681791a261b84683849a25c68"
+      }
+    ]
+  },
+  {
+    "question": "彻底不会的题他倒挺平静，怎么恰恰在“觉得自己会”的题上最容易当场崩溃？",
+    "sources": [
+      {
+        "id": "LUX310",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "1bce1b8138e5bc39773d64d400503cfe9c9e71f185d0c9dfc7e019f0cf46cd09"
+      }
+    ]
+  },
+  {
+    "question": "他写字总反复擦改、描来描去，作业拖得很慢还常抄错数字，怎么劝都不听？",
+    "sources": [
+      {
+        "id": "Q032-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "0256c861da1f5ea8eea0b6f5c55d3817a0cf699f9312f94bd56ef608f614a7b4"
+      }
+    ]
+  },
+  {
+    "question": "平时作业做得不错，可一到学校考试就空一大片甚至考得很低，是心里没谱吗？",
+    "sources": [
+      {
+        "id": "Q009-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "2565f73bd495a0099404d81bf1bc3a07d51d786ec5781368ab7a125d98b46663"
+      },
+      {
+        "id": "LUX306",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "9313876a00189065854e0844d67be61619d62fac07def0e309d0adb497d8a4b2"
+      }
+    ]
+  },
+  {
+    "question": "孩子每次能全神贯注的时间就十五分钟左右，怎么在这段时间里多写出几道题？",
+    "sources": [
+      {
+        "id": "Q049-H3",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "4a9cc86cf56ef6ac52273794deaec82ea401c486748d5fe609c016294023937c"
+      },
+      {
+        "id": "LUX223",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "a329509ad37afc9b05be35e63142d2d5e7c6b4124b5ef66d490ac26271767024"
+      }
+    ]
+  },
+  {
+    "question": "同龄人一二年级就会的抽象题他还卡着，可手工和听讲又挺机灵，这是怎么回事？",
+    "sources": [
+      {
+        "id": "Q037-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "31866df960d8988d4b550d09dc399a84f74ac996a5d4482ec6d6af335c78dba3"
+      },
+      {
+        "id": "Q017-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "fec82ab17d87bb9821c62d1a223ee98825efac01a7deeff995e12ff1222d6087"
+      }
+    ]
+  },
+  {
+    "question": "碰到“男生比女生多三分之一”，他总搞不清多的是谁的三分之一，怎么讲都乱？",
+    "sources": [
+      {
+        "id": "LUX247",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "1bc288c3bf2f3d19ff65337bd6c8bbe4db233c848072a4d1fa482cdd1996e3e6"
+      },
       {
         "id": "LUX343",
         "speaker": "卢叔（Lux）",
-        "sha256": "50ba84680e364f4cca64c4feabbcff7fe480ba275a5ff6d92e632f4ca85c67ec"
+        "grade": "original",
+        "sha256": "8f5f8a6880c21f856d8fc65bbb61164a7e5e719e2ec24431e3ecea85fec24665"
       },
       {
         "id": "LUX255",
         "speaker": "卢叔（Lux）",
+        "grade": "original",
         "sha256": "e13a611e33a54deb9e2ae0554923191c73961d198164fa6590db06f20bd0ac56"
       }
     ]
   },
   {
-    "question": "孩子只爱做电梯题，换个故事就不听了，要一直顺着他吗？",
+    "question": "孩子在双语或英文环境下学数学，总说看不懂题，该硬啃英文题还是先用中文补？",
     "sources": [
       {
-        "id": "Q027-H1",
+        "id": "Q100-H1",
         "speaker": "韩老师",
-        "sha256": "b88ef1a10db89255e5f04ec6f638e946c24bc11f02669cba61229b80df74b960"
-      },
-      {
-        "id": "Q029-H1",
-        "speaker": "韩老师",
-        "sha256": "44159bec50feaf5a9f23d9c876072f56198c1376d4012a4aa77c7e873dd09a3e"
+        "grade": "green",
+        "sha256": "570c9428afb89a2e24bdc9b29cf7adf5f63a1a145d33abab974e186dd0846ca6"
       }
     ]
   },
   {
-    "question": "做题几分钟就坚持不下去，要一点点把时间拉长吗？",
+    "question": "和差倍这类复杂应用题，他思路挺清楚，可不会解方程也不爱算，能先只列方程吗？",
+    "sources": [
+      {
+        "id": "LUX086",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "3e0e17de40b4b64b8ec543dbcf4cdececeaf536abc6ac53539ac12781ad423f3"
+      },
+      {
+        "id": "LUX202",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "e70deaec167b882c4e3f742dc30f6bcd78a22907c4b39f3621af7802621baea5"
+      }
+    ]
+  },
+  {
+    "question": "家里既想硬跟校内同步，又想抽出时间提认知、接初中，孩子两边来回切很累怎么办？",
+    "sources": [
+      {
+        "id": "Q039-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "a186e8e5078db53e667a960e3cae2fe2daf1354a3e155dcb9cb6afa0e043706d"
+      },
+      {
+        "id": "LUX120",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "76cb3881cc2dba4028b9c00ae4f3a5ccac21f8c066490c9d3fdd21cdb79ea228"
+      }
+    ]
+  },
+  {
+    "question": "理解能力强但工作记忆和输出偏弱的孩子，除了多刷题，整体上该怎么规划学习？",
+    "sources": [
+      {
+        "id": "C431",
+        "speaker": "二访站整理库",
+        "grade": "cross",
+        "sha256": "5f809585c88638eac38567280044cae1a18192c9fba802ea578d76ac9399dc80"
+      }
+    ]
+  },
+  {
+    "question": "孩子平时懒得写校内简单作业，碰到更难的推理题却主动说“别告诉我答案”，为什么？",
+    "sources": [
+      {
+        "id": "C387",
+        "speaker": "二访站整理库",
+        "grade": "cross",
+        "sha256": "905335e59d2bf4cad611afe42d56aefedb8f0159bcc2433d823d2bfc652318b4"
+      }
+    ]
+  },
+  {
+    "question": "过了九到十岁，以前靠表扬、贴小红花和讲道理还能推动，现在怎么全不管用了？",
+    "sources": [
+      {
+        "id": "C429",
+        "speaker": "二访站整理库",
+        "grade": "cross",
+        "sha256": "4a0660600a9e315c9eb373485eb54a9909a286e3fbc8d2f407ba746c6471e699"
+      }
+    ]
+  },
+  {
+    "question": "当下能记住，过两天就忘，工作记忆本身偏弱，还能靠什么办法弥补？",
+    "sources": [
+      {
+        "id": "Q003-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "2634533ab876a6db84746fdc28ce7bee8c26a0e97cb07ce2c5c08e72f8a89ce6"
+      },
+      {
+        "id": "Q041-H3",
+        "speaker": "韩老师",
+        "grade": "yellow",
+        "sha256": "fbab6d9640c734b60ba8d9ffe1eaaca0435b203f3c54e58e1b73bba57ecd5d42"
+      }
+    ]
+  },
+  {
+    "question": "陪他做难题时，孩子费劲想了半天但最后算错了，我一指错他就不想动了怎么办？",
+    "sources": [
+      {
+        "id": "LUX082",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "3307a3a680dd380b7fc1a69f13daf781b59dc0c18c550286e9785950e22e7bf7"
+      }
+    ]
+  },
+  {
+    "question": "试卷错得五花八门，小数乘除也老不会点小数点，怎么快速查清到底卡在哪儿？",
+    "sources": [
+      {
+        "id": "LUX098",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "f3155b12e3f7e507cfa5f889e262e188baa3b48412d55c5685e90114421fda08"
+      },
+      {
+        "id": "LUX374",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "419ab067722cb240086278f79268479c88c666651889429ba9bdeae8049b2b00"
+      }
+    ]
+  },
+  {
+    "question": "孩子学解方程老卡住，是年纪太小听不懂，还是前面的底层概念没通？",
+    "sources": [
+      {
+        "id": "LUX293",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "ac51c8a44d3264c1708b98869f69e0d7b727ef04e3d115eb50fd4c14aa527d9c"
+      }
+    ]
+  },
+  {
+    "question": "定义背得很熟，换张图又不会了，怎么知道他懂没懂？",
+    "sources": [
+      {
+        "id": "Q098-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "257c942e198bd2ef5e91ca835c43f0ad2f755873de9be1daaf3f42e004fd2127"
+      },
+      {
+        "id": "Q067-H4",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "0b6397fdc1fdf083de6c8ebe2f037040d56ac4b7156cd5fb58b25a181f914f08"
+      },
+      {
+        "id": "LUX121",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "805a5908b01a4d56bde0619824ae6f0d8fe6e4622a35c8f2c5058c66e9d859c3"
+      },
+      {
+        "id": "LUX336",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "99f61b44dba0f86048d38c1602827e306600e067fd471e7b5fc7cb6561e4fb6d"
+      }
+    ]
+  },
+  {
+    "question": "数苹果会数，换成纸上的 3＋2 就不会，怎么接起来？",
+    "sources": [
+      {
+        "id": "Q067-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "0fed597c3a5ac57263ae165405e3f1256dbb6158a333d1e8c772ab58a4348f45"
+      },
+      {
+        "id": "LUX149",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "12bf9a36b421916bf84578d673d62ec5b561e13e7af9ecbce0bb21b7e96d2b7e"
+      },
+      {
+        "id": "LUX283",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "05fced5593000e2097cea9352f9759a2d933c49415f13a6f9e35f0bae6b8e24e"
+      },
+      {
+        "id": "LUX037",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "878a5d818cea58db8c193702711df0ed019ad063fec0dc7f9093c20be41aa06c"
+      }
+    ]
+  },
+  {
+    "question": "加减法还要掰手指，一碰到大数应用题就发懵，要先戒掉掰手指吗？",
+    "sources": [
+      {
+        "id": "LUX025",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "151bf7dcebc4ded40a6617299bdc95c861c8b654fbafb3d22d9fbcc82385f48a"
+      },
+      {
+        "id": "Q007-L2",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "dcfafab70e01ad6f1c0e69e704ea761be18e606fb409e064e8db3f1b9bfb1f4a"
+      },
+      {
+        "id": "Q102-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "d8ec9b06a4f7bac04c3a93e5a19b7619251372ae00ffd3f0427cb688c03938e8"
+      },
+      {
+        "id": "LUX294",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "02a42c44331f09250476a2d3096fd40ceaeba9b688d8a3a27a5f1f0feaa3e4ee"
+      }
+    ]
+  },
+  {
+    "question": "跟班里的进度差得越来越多，还要每天晚上追着补本年级的内容吗？",
+    "sources": [
+      {
+        "id": "Q097-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "cab7578eb4714851b35c1ec7820a49989bcaa27bf79eb752018654efa2455a65"
+      },
+      {
+        "id": "LUX320",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "31081c32683162b3dcbc990f9df589d5d30741f0eb96b2c210cb38a085180629"
+      },
+      {
+        "id": "LUX259",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "8078d437c848329b370b6ab6ab0ca335ef2b21a3242b2e944570379e1136e224"
+      },
+      {
+        "id": "LUX256",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "61b8e7856e9c8a07ec9de272094daa7569cf0b9056b992f29eda86c5db0d8bde"
+      }
+    ]
+  },
+  {
+    "question": "老师说孩子学得慢，在家怎么分辨他是“读进去慢”，还是“在脑子里想得慢”？",
+    "sources": [
+      {
+        "id": "LUX194",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "3bc05c3cdf75c67d918c773c98054699719cc299db3f5aa6de878544965f7218"
+      }
+    ]
+  },
+  {
+    "question": "孩子做题连五分钟都坚持不了，我要不要一点点把时间往长里逼？",
     "sources": [
       {
         "id": "LUX165",
         "speaker": "卢叔（Lux）",
+        "grade": "original",
         "sha256": "6ad1d367f5d5f2066076646583e7c9ab72c2833e0dfa76494ba7f20e5799fbe4"
       }
     ]
   },
   {
-    "question": "怎么把孩子的爱好变成一门本领？",
+    "question": "上课动不动就走神抠橡皮，他到底是在故意开小差，还是真听不懂？",
     "sources": [
+      {
+        "id": "LUX118",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "ad0fd8071625586d17381f4162adefdfe929d210f3d777b1d02ce6582e55af5c"
+      }
+    ]
+  },
+  {
+    "question": "书本上认钟表的题他会做，可一放到“周六去银行办事”的真实时间安排里就懵了，为什么？",
+    "sources": [
+      {
+        "id": "Q062-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "41c6b3186ccf80af16a1a72b9321708e5f02479963d488344442cd2101686bde"
+      }
+    ]
+  },
+  {
+    "question": "毫米、厘米、分米、米、千米老混成一团，背了换算表还是乱，怎么在生活里教？",
+    "sources": [
+      {
+        "id": "LUX316",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "d5519c0938d2774fcf0a0f8f899e3d52b0f19fbd82ed5230742d1e5325085ecf"
+      },
+      {
+        "id": "Q012-V4",
+        "speaker": "大 V",
+        "grade": "green",
+        "sha256": "129d29f13139146beae51f6dbf3e12a297d459f86c9fb3a9632188ab6a56cebc"
+      }
+    ]
+  },
+  {
+    "question": "分数概念在纸上讲多少遍都不明白，在家怎么用日常小事让他看懂？",
+    "sources": [
+      {
+        "id": "LUX091",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "83e0e842d0a3f7849713d525a4393acb7d6530bd9e19f91ea8814a59c302434d"
+      }
+    ]
+  },
+  {
+    "question": "九九乘法表背得滚瓜烂熟，可一做应用题还是不知道什么时候该用乘法，怎么回事？",
+    "sources": [
+      {
+        "id": "LUX356",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "76fc768490b74f7f5007699e70ef05e89331b16bf729886237433b16168f5059"
+      },
+      {
+        "id": "LUX142",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "0a970789e62650a3d908beed9ebe89804c968525f7da7c44743e00d0654e7de2"
+      },
+      {
+        "id": "LUX322",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "af504c271012d551d3863214a8635e751835fb5ac0733dfe56ecb75996a9e4ce"
+      }
+    ]
+  },
+  {
+    "question": "两件上衣四条裤子有几种穿法，看着像生活常识他却不会，是不是差得太远了？",
+    "sources": [
+      {
+        "id": "LUX052",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "7b0f18bb3684e283cc964e6de603212a8fcfdfe719497cadea1649c5e1071939"
+      }
+    ]
+  },
+  {
+    "question": "教他列方程总是找不到等号两边谁等于谁，连“相等”都讲不明白怎么办？",
+    "sources": [
+      {
+        "id": "LUX143",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "fe7712e477fa2103113a55d4e9798cfd11f82840c3b0ecf24f39c11a3d28a838"
+      }
+    ]
+  },
+  {
+    "question": "带余除法总是出错，商和余数分不清，要先从哪儿退回去补？",
+    "sources": [
+      {
+        "id": "LUX107",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "f04ad42d753395b83f06e124f3cbb9b6167ede0e840f247dbc1721a243d76762"
+      },
+      {
+        "id": "LUX168",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "601124e40e922b765a8af5090b15bec6ded21e818000261cd374caecddfa1e8a"
+      }
+    ]
+  },
+  {
+    "question": "背 7+8=15 总是掰着算还忘，有没有适合形象记忆强的孩子的办法？",
+    "sources": [
+      {
+        "id": "LUX008",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "5abf9dae216d33ab67adebdf5fca0af8c463a20589f4c02cf048cdb9503c2817"
+      },
+      {
+        "id": "Q063-H4",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "56866119f96ea110b508331b1f380ffa4e512cafbeb0de257f752043624e0b16"
+      },
+      {
+        "id": "Q063-L5",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "10e683044bff12e94388e9eb0016c8e0165e942df1e96e48ef167fc2f0f9776b"
+      }
+    ]
+  },
+  {
+    "question": "要背加法表、乘法表，孩子一看整张表就发怵，一考更是哭，该怎么背？",
+    "sources": [
+      {
+        "id": "LUX200",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "9c9a16f81ed621f4f3c9fbcabe83f098cd83e59cba505afcc80b2dec0fee0861"
+      },
+      {
+        "id": "LUX230",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "76b8cf65b4e9146b01a7d47d6a41a3586bac2fa151d19680dbea2c222dc088ee"
+      }
+    ]
+  },
+  {
+    "question": "背英语单词或生字时，每天十个全是新词，背完就哭、回头全忘，怎么排量？",
+    "sources": [
+      {
+        "id": "LUX235",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "f7e6bf82181e94400fd9ba68e2312db5b2477537efed257769f31bdb4588c5ad"
+      }
+    ]
+  },
+  {
+    "question": "学龄前或低龄阶段只懂简单因果，让他做选择或规划步骤就乱，在家怎么练？",
+    "sources": [
+      {
+        "id": "LUX049",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "22eef8c396e17d75c1915e2f2ae16eb5cf0b14feedf5cbaa4e0ce07f2770de51"
+      },
+      {
+        "id": "LUX145",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "c495c160374fec03f8a2e411cf48e0a291058cc5a274b033002a114186adcbac"
+      }
+    ]
+  },
+  {
+    "question": "平时除了做题，怎么在生活里带着他多观察、慢慢练出比较和分类的感觉？",
+    "sources": [
+      {
+        "id": "LUX044",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "78ba1cb13097d60ee1bdd7a893f7fc4b6302e9bf4b074376a1f3e6da6e5f14cf"
+      }
+    ]
+  },
+  {
+    "question": "一到四五年级几何变多成绩就掉，光靠脑子空想角、高、平行线想不出来怎么办？",
+    "sources": [
+      {
+        "id": "LUX141",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "b82567950ea18c086aa0345070fad8b8cff5c5cbe8bb930d6f01c92742c9b856"
+      },
+      {
+        "id": "Q054-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "eca5da97c634a3a71a4cc6cdac4f9465c6903b3ca4a2f19fe8b352c8553349b6"
+      },
+      {
+        "id": "LUX328",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "3012e49ce9ad27e3e509800de8eb96a7585487b7fbf0ffacbf161b00a4a03ab4"
+      }
+    ]
+  },
+  {
+    "question": "学几何前，要先把“钝角”“垂直”“平行四边形”这些定义全都背熟吗？",
+    "sources": [
+      {
+        "id": "LUX277",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "e53928a7ee532b44ae210d89d08102f2c98d546ab3ef6efe5620c413bcb2390e"
+      },
+      {
+        "id": "LUX136",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "75c305edf0dbb3de261e0ea16d41e9324175f3714b5ac67cfda46db4940b119b"
+      }
+    ]
+  },
+  {
+    "question": "他学每道题都非要看图片、摆实物或者看动画视频才能懂，这算坏习惯吗？",
+    "sources": [
+      {
+        "id": "Q008-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "90a60413ab499d18fcbff0d647d46bf710d1bcfc0c0eaa81f84b8fb94033997b"
+      },
+      {
+        "id": "Q064-L1",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "e7674a59ef25da572554cffcc35f646d3838a93223d616701b754073912efea2"
+      }
+    ]
+  },
+  {
+    "question": "“谁比谁多、谁比谁少”反复讲定义他还是糊涂，到底该怎么教？",
+    "sources": [
+      {
+        "id": "LUX078",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "09a86b3d739fe4090e649b730a66b4771e55acb4c024e19c439a9c9d76be981f"
+      },
+      {
+        "id": "LUX334",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "acfb2fed8f2ccd7eea8513a950387290a811c7f6a40a0f298763d88fef698c87"
+      }
+    ]
+  },
+  {
+    "question": "“3 号到 7 号一共几天、之后几天、中间几天”永远差一天，怎么讲都糊涂？",
+    "sources": [
+      {
+        "id": "LUX281",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "9de2d0ff675ecb939eb1e840682c0459221f3829a462feac6b1a146fb2a02995"
+      },
+      {
+        "id": "LUX085",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "1797656485d2936eb01bb793dc30173ac74395deddff7e15bfae920f3bc2978d"
+      }
+    ]
+  },
+  {
+    "question": "当天学完“谁比谁多”套公式会做，一到考试混在一起就全不会，怎么办？",
+    "sources": [
+      {
+        "id": "Q067-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "33b4402a856ffceab5d0a4d7725af74e9c0eefe05dca586c65a080c92f9be2c6"
+      },
+      {
+        "id": "Q067-H3",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "f6c39394918a2c35bf3d80ca69a6899f38ad3d4a530d5c2b587f55c5bf289f8b"
+      }
+    ]
+  },
+  {
+    "question": "读语文“春天开了五颜六色的花，心情很好”这类句子没感觉，也不懂抽象词怎么办？",
+    "sources": [
+      {
+        "id": "Q070-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "4d6164c958e270592cb857332a406c84039dcf5ba7d873d57eaecc3663b270b3"
+      }
+    ]
+  },
+  {
+    "question": "老师在台上讲一大段，他也不捣乱，可问起来完全不知道重点在哪，怎么带？",
+    "sources": [
+      {
+        "id": "Q051-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "9b0ecae12c016d7bd801669705c5a23a710af4f3c2e664db062e12fbdce3421b"
+      }
+    ]
+  },
+  {
+    "question": "孩子喜欢手工、修东西、做实验，一碰纯抽象概念就头疼，怎么把爱好用起来？",
+    "sources": [
+      {
+        "id": "Q055-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "4d2f5d14e9faabb641f220872903c8fc84d22fc19f14dd6f0dfe216458a4d639"
+      }
+    ]
+  },
+  {
+    "question": "孩子一看加法竖式就排斥，临近开学想补计算，怎么安排才不容易一上来就烦？",
+    "sources": [
+      {
+        "id": "LUX366",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "28c158d66ac0085ead1cfa0f5cc9796479aee303d7f87aef52509f17f8f1d4f0"
+      },
+      {
+        "id": "LUX175",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "fa82d55e10288c7ca0fd69c18cae2f96ac06feb3cdf1088b6836f422fdf01507"
+      }
+    ]
+  },
+  {
+    "question": "三四年级多位数乘除法竖式步骤太长，怎么练都出错，要一直死磕到全对吗？",
+    "sources": [
+      {
+        "id": "LUX224",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "bcb02dcb609d922ac2287225d9fb640a8dfb65b182b42b3f5c40b9677bb8116a"
+      }
+    ]
+  },
+  {
+    "question": "基础落得太多、卷面错得五花八门，该一道一道讲错题，还是挑一块从头补？",
+    "sources": [
+      {
+        "id": "Q002-L3",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "ff2c89e45acb19e4573a94a6c3871b1e7fa7e3b1d77f430dc9dd4be8a0c204c3"
+      },
+      {
+        "id": "Q038-L3",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "bc0606599e4182cd80a1a9f19a57abf1d1a9689fa71fe2a9232760a306d95570"
+      }
+    ]
+  },
+  {
+    "question": "不跟校内统一进度走，怎么定起步点，又怎么知道孩子到底有没有进步？",
+    "sources": [
+      {
+        "id": "LUX014",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "b44f669c8cc6b965c24ee6d6fe42f760572d48db609e0a28d4ab4f908d672702"
+      },
+      {
+        "id": "Q042-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "49b6debc6d072c7ac2e950b6eb99ff5c7e802232d67ce57d9bb5a80cb84f5fe6"
+      },
+      {
+        "id": "Q094-V2",
+        "speaker": "大 V",
+        "grade": "green",
+        "sha256": "cba782f9046d680e3a578e5522007dba25e32830efed7cbee84df175a24dd47d"
+      }
+    ]
+  },
+  {
+    "question": "应用题又读不懂、概念又模糊、计算还出错，全混在一块时辅导先抓哪一头？",
+    "sources": [
+      {
+        "id": "LUX280",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "d81bab5fa34a62ba571b78ceb56c10e353731f28b73f698db897d3434737d946"
+      },
+      {
+        "id": "LUX380",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "29ef883ef7745d9fd7f07aed6a338b95fa0410af5d6ba1cb6a01639b1b555442"
+      },
+      {
+        "id": "LUX177",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "6af8f6acb0fbe12a47c460ddbadce8bbae3291efe8608eecf503b526dbb0de21"
+      }
+    ]
+  },
+  {
+    "question": "怎么给他加油打气都没用，哪怕把目标降到中下，他依然觉得自己不行怎么办？",
+    "sources": [
+      {
+        "id": "Q034-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "213692ef92212e2cd53f836187022894a8a744c8bbe42ead25e82db373958256"
+      },
+      {
+        "id": "Q102-H3",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "2a02aec10c5742a52b1427eacab6ebc4f9def7bea853de81911c0b50aac5fe26"
+      }
+    ]
+  },
+  {
+    "question": "学会了加法却不会连加，学了先乘后加又不会先加后乘，是不愿意动脑吗？",
+    "sources": [
+      {
+        "id": "C430",
+        "speaker": "二访站整理库",
+        "grade": "cross",
+        "sha256": "92b54d5185066f97f0c0e9bff18f718106d794206263ea368f9f451d564256b4"
+      }
+    ]
+  },
+  {
+    "question": "一二年级背加法表会不会变机械？能把加法表和乘法表一起混着背吗？",
+    "sources": [
+      {
+        "id": "C398",
+        "speaker": "二访站整理库",
+        "grade": "cross",
+        "sha256": "27865243e2a551150c3aed9e0faea61c5555022903e86140a2b440060a6e05e2"
+      }
+    ]
+  },
+  {
+    "question": "九九乘法表二年级就背熟了，怎么三四年级学带余除法和试商还是又慢又错？",
+    "sources": [
+      {
+        "id": "C401",
+        "speaker": "二访站整理库",
+        "grade": "cross",
+        "sha256": "5b31acb223c0a5ddf6f8368a8e3b7ae6dbc53606efe1a48b157df559f5597c27"
+      }
+    ]
+  },
+  {
+    "question": "书面卷子看着还行，可口头抽问 5+9 答不上、乘法表打乱也读不出，怎么回事？",
+    "sources": [
+      {
+        "id": "Q018-V4",
+        "speaker": "大 V",
+        "grade": "green",
+        "sha256": "d3d42918d2727d07d506dd08ff00500e101fef9c8372621c2b6d6850f5dd10cc"
+      }
+    ]
+  },
+  {
+    "question": "低年级做“从左到右第 5 个”“4 和 10 之间有几个数”老错，是概念不懂还是题型陌生？",
+    "sources": [
+      {
+        "id": "Q052-V2",
+        "speaker": "大 V",
+        "grade": "green",
+        "sha256": "a78d2f618ca1eba9cc9f7e800f95d6e6d85b84196c5a8bac0fff42414b855ff7"
+      },
+      {
+        "id": "Q021-V2",
+        "speaker": "大 V",
+        "grade": "green",
+        "sha256": "cf92da1ba647101100386e287afe1e52239d326fc009a5d838f7d138c0cc783a"
+      }
+    ]
+  },
+  {
+    "question": "一年级数学还能勉强跟着，怎么一到二三年级突然掉队？暑假该提前碰点什么？",
+    "sources": [
+      {
+        "id": "LUX056",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "10392bff1832ac9d6183901c87d475da26e3e551638746b3bd68a4058bb9731a"
+      },
+      {
+        "id": "LUX138",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "a1b8bc610b4152fc92b50caeda2e5f21a35e02f3ca8a31e3a2cb4894ab94c31c"
+      }
+    ]
+  },
+  {
+    "question": "校内课本每个学期像弹簧一样在同一个知识点上反复绕圈，孩子老学乱怎么办？",
+    "sources": [
+      {
+        "id": "Q028-H4",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "12c662e74f961f40b6a1fbd2158c1c1cc3afe31245b9b0371a6bf0b696086180"
+      }
+    ]
+  },
+  {
+    "question": "分数、倍数、因数和小数全都学得乱糟糟的，补课该先抓哪一块？",
+    "sources": [
+      {
+        "id": "LUX010",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "a352f7a71b1090f71672d52867fdd526a0aa797ed5f2562b6bc667e96b1dc8c6"
+      }
+    ]
+  },
+  {
+    "question": "字都认识，读长题却总漏字，我替他念题会养成依赖吗？",
+    "sources": [
+      {
+        "id": "LUX174",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "cf73001bb5ba839916f7f8732c8d56c958ab757e508aeb87256743802da12d58"
+      },
+      {
+        "id": "LUX016",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "720dc24dfed976130bcbca11f3b096f7bc684ccb598436c11c5dfcc10f4e714b"
+      },
+      {
+        "id": "LUX020",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "26ed2f5e2118066c6bf2a5dfd70a9cfe79dba960521a2a9c4b53f1860b2ba437"
+      },
+      {
+        "id": "Q045-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "e3c1e0266b2b91d2caeaa3a2788409fe0d4ff6b42bec1f59af6aae9bd2c29719"
+      }
+    ]
+  },
+  {
+    "question": "生字昨天抄了十遍，今天又默不出来，怎么练？",
+    "sources": [
+      {
+        "id": "LUX055",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "96c236d555aa3ce83d3d2cd1d8171da2353f953e4a1f9ecba3f5a68ceb8a7914"
+      },
+      {
+        "id": "LUX268",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "9186e2fb34884133ac22ed9e0801c7d0ad6321e1354201b5222a4ba5044cff8a"
+      },
+      {
+        "id": "LUX357",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "26fbc95d3d4720b19279ad2d3808943e388089a9d4ad724f243a44988b2f58f3"
+      },
+      {
+        "id": "LUX302",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "a062a750aa7b561440beebb54feabdfc7b05e888d8c1b17222a13631ca66dd98"
+      },
+      {
+        "id": "LUX265",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "e01cf901ace93c534529a85d314fab605709ad71a5d06d344f9c61b0ffb2f024"
+      }
+    ]
+  },
+  {
+    "question": "写几个字就手酸，竖式还总对不齐，要不要先多练字帖？",
+    "sources": [
+      {
+        "id": "Q044-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "be817a7f4d229dced68a1c245b05bbc0754a47ea64bea3bb29b46128902138e3"
+      },
+      {
+        "id": "Q050-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "fff17cb8d7fedc8ab1a1fa3b5eee70a488e7c0391a192b7efd97c12268a41214"
+      },
+      {
+        "id": "LUX198",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "e5aa076c4b3dd144743b16b8e4de5306ee2b47cd3ea662dbeb2d348cedcc82d7"
+      },
+      {
+        "id": "LUX150",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "87cc61de8631958ec2ab5361a41fb51db615bcdc96b2066fd59abf6a9837df68"
+      },
+      {
+        "id": "LUX093",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "a64cdbdde19cafc2eb844ce81dcb387d32d272bf90bd8caed496cddf647b4c5b"
+      }
+    ]
+  },
+  {
+    "question": "抄到半页就停笔，怎么知道练字的量合不合适？",
+    "sources": [
+      {
+        "id": "LUX181",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "e57240445bc69d681a71e22d5ff113aa7e7b798e44bce9df80c3e2b2666d18f4"
+      },
+      {
+        "id": "LUX348",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "43bc2a184dbda1a182175f38d49e3ab57359c9b106c151bb9ce8cfb75b4f33b0"
+      },
+      {
+        "id": "LUX291",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "5491c505acbd536a6d57c4e5e4b9f797f8db637f800b11b360f32310385d52b3"
+      },
+      {
+        "id": "LUX350",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "c8b9ae788af3305423b4b571c6e7ccc108e7b78ae806292fec79c29af705cd3a"
+      },
+      {
+        "id": "LUX095",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "b467753e29cad6a07fda4470b1408f311903785d639d7aba0cb181ee2e072751"
+      },
+      {
+        "id": "LUX298",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "165a723a28e09124667308846d72c1ed3310ae6c45d1d6fc8d3bdd0ed04f2dda"
+      }
+    ]
+  },
+  {
+    "question": "孩子一提写作业抄字就特别反感，有什么低压力的办法能让他没那么讨厌写字？",
+    "sources": [
+      {
+        "id": "LUX201",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "f43db3aa65ec1565c1b780ae0631fb616b4f6c35379b15e49c50da24ec3c4a2d"
+      }
+    ]
+  },
+  {
+    "question": "每次在家练字，练多久比较合适？该要求写完一整页，还是盯别的标准？",
+    "sources": [
+      {
+        "id": "LUX352",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "3808205e0d9ef9bab0153aa78da130394a99a681ac5586582220750c257d5f70"
+      }
+    ]
+  },
+  {
+    "question": "孩子写字看着挺认真，怎么还是松松散散不好看？结字法具体怎么教？",
+    "sources": [
+      {
+        "id": "LUX267",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "4c0b712d0a495f2e1f317d07fccebc9a7501b42e4e0417875db827d4a3a30c53"
+      },
+      {
+        "id": "LUX296",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "b2097cca2310db7171057f8af4d3e57bcf7bcacec5e989e52491f5b910ffee79"
+      },
+      {
+        "id": "LUX353",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "624b7eae350da5a81ecbd75d12c71ed0bfd1137057c9241a27cc47839bcfb91f"
+      }
+    ]
+  },
+  {
+    "question": "我老让孩子“把字写整齐”，他总是做不到，练字时该怎么提要求和夸奖？",
+    "sources": [
+      {
+        "id": "LUX300",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "300be6d0427c097a5f7061fb3d30cfce65439364e0a2cf79e63cd2f00ad255a5"
+      }
+    ]
+  },
+  {
+    "question": "字写歪了或者结构写错了，罚他再抄一遍能帮他记住吗？",
+    "sources": [
+      {
+        "id": "LUX301",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "e8db9140ce8e77b301cba9037651c92d4ebce0b1f0f51e2ca4a5bc883993135a"
+      }
+    ]
+  },
+  {
+    "question": "平时说要抓“数学书写规范”，具体要管哪些细节才有助于减少算错？",
+    "sources": [
+      {
+        "id": "LUX188",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "302a9ecee3f011dc8e1a08c708f29ed306325ad5a8f9933f562f2b44434d8741"
+      },
+      {
+        "id": "LUX185",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "7a3f372bd72e882609c3e669b68e35ee3d913c442677dd75b9fa9e7e527f571a"
+      }
+    ]
+  },
+  {
+    "question": "生字记了又忘，除了看图讲故事，平时怎么跟着课本节奏复习更省力？",
+    "sources": [
+      {
+        "id": "LUX269",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "7c5d6b38d7e2b0977c33b7e439557cd27eaa42c47846712456ee9733e76a3153"
+      },
+      {
+        "id": "LUX167",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "4680d934387e0b369bd0241176b6766e7b6b9ee6761a43ea75370aa794ecc1d2"
+      }
+    ]
+  },
+  {
+    "question": "一遇到 400 字的长作文就根本下不了笔，写两句就卡死，怎么带他写？",
+    "sources": [
+      {
+        "id": "LUX179",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "727fee26fa64ee0f9ea143a0f7c17df48a4f73c66ed3659e5cb03916e9da0675"
+      }
+    ]
+  },
+  {
+    "question": "想带孩子读点长篇课外书，可篇幅长、词汇多，一翻开他就合上怎么办？",
+    "sources": [
+      {
+        "id": "LUX284",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "94dd9e72327773b28d830b3ab6c66d4e55c8b0d70879ce5b78750b713d0a31a8"
+      }
+    ]
+  },
+  {
+    "question": "刚开始练用画图解应用题，孩子老想直接报答案，算错数就急，怎么定目标？",
+    "sources": [
+      {
+        "id": "LUX204",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "3dda450c537b66455ea58af8bfe7f61d0a3bab0b8a66ba281f018d4dde17f0db"
+      },
+      {
+        "id": "LUX076",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "779cdf92a607275f97e01fc7da35239f839333b6479ceec3dce837280c5064a7"
+      },
+      {
+        "id": "LUX176",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "9247c9b7ccfdc842704c95813f53acf1ce64fd17c893d1874bfe41066332065a"
+      }
+    ]
+  },
+  {
+    "question": "一看到应用题就不知道从哪儿下笔画图，小学应用题到底有几种关系要画？",
+    "sources": [
+      {
+        "id": "LUX254",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "f7a4afe0d0ff11ea4ecae3e6783052397feee111a2380d8e3d3d9bce99e5e392"
+      },
+      {
+        "id": "LUX208",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "33df775a6f4463c6997385c61054ba275e9d1c2ae721fde680fcccdc2190e385"
+      },
+      {
+        "id": "LUX209",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "fbb9a723fd1d3a5bdb1d7933fd73ecc83d9101aede36285da78896553aeb966a"
+      }
+    ]
+  },
+  {
+    "question": "高年级复杂应用题用方程来解，可他硬列成一条特别长的方程，自己都看晕怎么办？",
+    "sources": [
+      {
+        "id": "LUX205",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "b19570df2d98b6de0fe13a4011a053e2c24e08b0dee1be603723a874e19aeef2"
+      },
+      {
+        "id": "LUX064",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "07a1f1f58dd285eaedb0c6ff00eb7f327048deb7c8d32f2db2379dd58b44086a"
+      }
+    ]
+  },
+  {
+    "question": "老师让审题时做圈画，孩子总是把所有数字圈一遍，可还是做错，到底该圈什么？",
+    "sources": [
+      {
+        "id": "LUX155",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "15e91c7f3546778f8156f322826dc19ad0877c26d4a4d566c84eba86883e6239"
+      }
+    ]
+  },
+  {
+    "question": "孩子平时听道理挺明白，读题却吃力、手上也没劲儿不愿写竖式，怎么让数学少吃亏？",
+    "sources": [
+      {
+        "id": "Q037-H4",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "bbfc06a5d3c9aa83e761c986ca99b917bbdee3c812a38a387cc40c337e9c577a"
+      }
+    ]
+  },
+  {
+    "question": "孩子发现自己列竖式比同学慢很多，心里特别自责，家长该怎么开导他？",
+    "sources": [
+      {
+        "id": "LUX232",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "3f57df8999962be4ca5203da0f4dccd20ac8843195a48e074cc7bc6fb378fb42"
+      }
+    ]
+  },
+  {
+    "question": "辅导应用题时，拿不准该先教方程法还是先教线段图，有没有先后顺序？",
+    "sources": [
+      {
+        "id": "LUX225",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "019aadfb94a97c6251a40c41a6313aea3e2a3bf49c6bc7963674af9ce030c106"
+      }
+    ]
+  },
+  {
+    "question": "孩子语文读写偏弱，数学考四五十分、填空题总错，是不是就是读写引起的？",
+    "sources": [
+      {
+        "id": "LUX196",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "40a45b2c31be69a316e14e6db67c754fe2957e284cc19a81408e6ee3d9992b53"
+      },
+      {
+        "id": "Q065-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "1edd33eed8fda1dad553948c152176353c01bf9055cba0c22f6de3727d4bc53e"
+      }
+    ]
+  },
+  {
+    "question": "做几何题时手笨总画歪，有时候连尺子都扶不住，该逼他练吗？",
+    "sources": [
+      {
+        "id": "LUX210",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "48c69c3d20eba8cdc88fe21f521c661e831eda3f0283dff0fd8e1a5c1d048d4b"
+      },
+      {
+        "id": "LUX137",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "865cde3c5a86efba6dc261dbf016bdbf391df9633e5b880f736fbc08629d160f"
+      }
+    ]
+  },
+  {
+    "question": "带孩子用尺子画几何图，一开始该要求哪些规范才不至于把他逼烦？",
+    "sources": [
+      {
+        "id": "LUX234",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "999c5c942d90a11c8f0b7f4aaaf407a082ab7e647f065bde3999f3f6a0ccb4ce"
+      }
+    ]
+  },
+  {
+    "question": "孩子专注读题的时间短，又不太懂什么叫数学关键词，还要硬让他每题都圈吗？",
+    "sources": [
+      {
+        "id": "Q104-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "1f17c380478192e640be136d12a47aff81bc4ec37b35e31f961b8974505b75f5"
+      }
+    ]
+  },
+  {
+    "question": "一二年级孩子写字慢，还老把左右、数字或等号写成镜像反的，要立刻狠狠纠正吗？",
+    "sources": [
+      {
+        "id": "C410",
+        "speaker": "二访站整理库",
+        "grade": "cross",
+        "sha256": "75b934de30ffd4789794af4ef40fd73d4361215e8bd7598322cb192b36922954"
+      }
+    ]
+  },
+  {
+    "question": "听说“结字法”能帮孩子把字写好，是不是所有写字吃力的孩子都适合练？",
+    "sources": [
+      {
+        "id": "C414",
+        "speaker": "二访站整理库",
+        "grade": "cross",
+        "sha256": "6d10ada354f98b05a231e46b513a8725ee3d140d40c369ba36f4ecbb51f83b95"
+      }
+    ]
+  },
+  {
+    "question": "怎么分辨孩子是真的写字很吃力，还是单纯写得草、懒得好好写？",
+    "sources": [
+      {
+        "id": "Q040-L3",
+        "speaker": "Lux（卢叔）",
+        "grade": "yellow",
+        "sha256": "7b9f718cc5154a7a59a0e4dc6b5eb9de678589296527bad16fd1903e996ade68"
+      }
+    ]
+  },
+  {
+    "question": "背英语单词天天死背单词表，背完就忘、孩子痛苦不堪，有什么更好的办法？",
+    "sources": [
+      {
+        "id": "LUX319",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "9060437a72beaab554dd0835f70f54ea5687b0fd35051d0682dbb4f5d07462b0"
+      }
+    ]
+  },
+  {
+    "question": "校内数学常考九十多分，该马上刷竞赛题，还是提前学初中？",
+    "sources": [
+      {
+        "id": "Q096-L1",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "94674b8e680894a0f989a434dd53eacd2d1c24165cf9b42108360223459efecb"
+      },
+      {
+        "id": "LUX028",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "76cacc0e336b666bf87c7bad4b554a8ce42a0ee5aef4b9abdcc61087e63d0ab7"
+      },
+      {
+        "id": "LUX237",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "b366df51b396eaa05883bafb2db3ff18a91fd00528a4e6acdb18ebbd24f5dda8"
+      },
+      {
+        "id": "LUX178",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "a4a0ee55fa0ef2369ce344e2147d54bc73fe3d299d037493c6026641b304aa03"
+      },
+      {
+        "id": "Q072-L1",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "ed5274f399731645c34d78d363cd864fbf1e7203341933a11c6ed8c922d6cbf9"
+      }
+    ]
+  },
+  {
+    "question": "答案一直算得对，却不愿画图、也不愿巧算，还要管吗？",
+    "sources": [
+      {
+        "id": "LUX021",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "9b69826fc22dc6053af93b9381ee31f825cc1f217689f05fccfa30faa931024f"
+      },
+      {
+        "id": "LUX182",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "5a2ff83a8df7593075fbbdeb02cb5737c1a0f24d5e98a0904cba73b6e46b5bd8"
+      },
+      {
+        "id": "LUX207",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "d1d5962a474274019f3895ab52d524c78ac779c6abeaf032f19a8ef5617c6502"
+      },
+      {
+        "id": "LUX386",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "bca790783428948e69b7aabcd5424b6b89d93266bb1b5923afbefc7a17c53f44"
+      },
+      {
+        "id": "LUX203",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "d2b7b511ad12b4cd81d28f3ed448285f26b775f418284538ab33545a8e8eeaf5"
+      },
+      {
+        "id": "LUX233",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "dd23d77e112ea550536e2efd13c98c82edbba8da739bb09685a3e10f691764ea"
+      }
+    ]
+  },
+  {
+    "question": "规律一眼就看出来，重复刷题嫌无聊，还能怎么拓展？",
+    "sources": [
+      {
+        "id": "LUX290",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "938960c0f58f44c3bd49ca72f3f29a92e439a9a4ae32b6707bacf4c99311ad8b"
+      },
+      {
+        "id": "LUX038",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "4a1278dc9e45f430006c66331c4d43667628b551c113b65be3dbba45fc07e517"
+      },
+      {
+        "id": "LUX039",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "83c1f2b26071974d60e4d515d744a4ceb5e6c7d0a7d5b0d60b2abd57450bd838"
+      },
+      {
+        "id": "Q035-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "ad762b7963f2a1a3e41b02fe9faf01e9438014036e054e20b84738523e741129"
+      },
       {
         "id": "LUX132",
         "speaker": "卢叔（Lux）",
+        "grade": "original",
         "sha256": "dd05eddc2a36a9dce7427f014069f9b71e3dd82bae3a6f3c58e0892ef724f3dd"
+      }
+    ]
+  },
+  {
+    "question": "从小学得很轻松，第一次遇到不会的难题就不肯动手，怎么办？",
+    "sources": [
+      {
+        "id": "Q109-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "97fc2c8c71c568f02702d36d3439d563802ca30a508e4b84728fe9fbc3dbdf3f"
+      },
+      {
+        "id": "LUX173",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "abcbbc882777ddb0f6c0283bd40d21cda6f09e19fa3a08102f47c2cd59ffb3cb"
+      },
+      {
+        "id": "LUX271",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "3598e4a0dc6bad9edbd0df378cdc6af579424c80a7a6e60e0264c70911205053"
+      },
+      {
+        "id": "LUX272",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "31b95532736db72e35f658849570ba9658fd48da03bda312ca784d4128d2891e"
+      },
+      {
+        "id": "Q083-H4",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "55a67b796b4ddc2a137b5a2aa9aa67554bdc6d6169f9dc7856a7cdc913e672a5"
+      }
+    ]
+  },
+  {
+    "question": "孩子习惯自己探究思考，一听死记口诀和套路就嫌烦，还能带他学奥数和竞赛吗？",
+    "sources": [
+      {
+        "id": "Q023-H2",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "e6d1f423414995d72fb1023cb566425ed9ebdd8db8b5693c378e354f37705873"
+      }
+    ]
+  },
+  {
+    "question": "四年级才刚起步接触奥数，还有必要盯着参赛拿奖、冲重点中学吗？",
+    "sources": [
+      {
+        "id": "Q020-H3",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "13597ca7bd21d86d58698598138506896527f6f6c04fe4be39b8e19cdd7776c9"
+      }
+    ]
+  },
+  {
+    "question": "学校经常留 100 道计算要求 20 分钟做完，平时在家要不要也掐表练速度？",
+    "sources": [
+      {
+        "id": "LUX134",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "ea46774b25e75afd5554e6f7bf46eb2ce55cc9a9f031da61349648da7287314d"
+      },
+      {
+        "id": "LUX073",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "8c96cfcdf8ed36b34380c70005c67d5aef089369a5c48124dcdc8d50772d691b"
+      },
+      {
+        "id": "LUX264",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "cc97f35c2d4bccec8c85175ce9ab702063c40a64027f98aedc121251f342965e"
+      }
+    ]
+  },
+  {
+    "question": "低年级连加连减也要教巧算吗？会不会给孩子讲得太复杂？",
+    "sources": [
+      {
+        "id": "LUX058",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "6818a33b165421600bcd92ec3986a1dd3ff143d1ddb5945522b09cd951cc7335"
+      },
+      {
+        "id": "Q050-L3",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "77ece859bf9356645ae653a1f2bf02a4213686eed6640d3c9760579d0a04d0f8"
+      },
+      {
+        "id": "LUX094",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "994bdd19f2cee89fc19a1dee77631a93a0f69da6a0be296df525ad0bc9f47760"
+      }
+    ]
+  },
+  {
+    "question": "巧算听起来花样好多，孩子课上听懂了，怎么一到考试还是想不起来用？",
+    "sources": [
+      {
+        "id": "LUX213",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "5a68b17361b4b06e703beea748853a613fec38f32992ecadac2565c14e649cf4"
+      }
+    ]
+  },
+  {
+    "question": "孩子算加法、乘法巧算很快，一碰到连减变号或除法打包就犯怵不愿用，怎么办？",
+    "sources": [
+      {
+        "id": "Q056-H1",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "8c8dccf49bb7641358c27d407cfd4ed4727e760a7821fe9cd6186d181043f684"
+      }
+    ]
+  },
+  {
+    "question": "低年级乘法表背得特别熟，怎么一到高年级学分数通分反而算得很慢？",
+    "sources": [
+      {
+        "id": "LUX246",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "303891a4a8705d2bae62630b186784aafdf79147fa79b61b9aab2f5b37ae9324"
+      },
+      {
+        "id": "LUX099",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "7784c6e367ddac31d5a8459271337fc0e9057bc3cca3649e51c1005699ee6e5d"
+      },
+      {
+        "id": "LUX362",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "7897e6210e80703f9930dbc4885b7c95674fb66afb873bfc5f690fef6431383d"
+      }
+    ]
+  },
+  {
+    "question": "三年级以后计算基础本来就过关，还要花很多时间抠多位数竖式吗？",
+    "sources": [
+      {
+        "id": "LUX379",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "f078b422e23ee9c972cab2a2801fab37b4985208c0b2aa2bdeabce2ee3f0601c"
+      },
+      {
+        "id": "LUX105",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "4402550073dfc688002add542b08e2377eb7f7c3048ac6354203a4c8f7e67452"
+      },
+      {
+        "id": "LUX394",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "7ff5de9d0328f9920a27518909d30c73539c738b6e97dd65afec4c13c0e3f9be"
+      }
+    ]
+  },
+  {
+    "question": "孩子已经完全熟练的计算或章节，还要不要为了稳妥按顺序从头再学一遍？",
+    "sources": [
+      {
+        "id": "LUX101",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "31f137579e411c8875f8866bdb90e65bbbfe8dfbe627109539bf3541f24bcc0a"
+      },
+      {
+        "id": "LUX130",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "8d2989acc9ad31466e69de0ecde1ae5203e1044e397b42bd92c17076f2df947c"
+      },
+      {
+        "id": "LUX135",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "809a5fac5060f99825c7150cbc0283c1e0faef73b36603c956debf6b80f02df4"
+      }
+    ]
+  },
+  {
+    "question": "高年级想冲刺衔接初中，分数和方程该先抓哪一个？从中间查漏是不是更快？",
+    "sources": [
+      {
+        "id": "Q065-L3",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "f216e5fbefdec97904ee0ce8c9e88c9ec6fed8b9d2982a19b1e99742e0b9aa7a"
+      },
+      {
+        "id": "Q040-L2",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "43d21675da67d6ca80618f43bb35041ebb250fddc722cb14de11c2c2d84c8aed"
+      }
+    ]
+  },
+  {
+    "question": "小学几何一直考满分，为什么很多孩子上初中几何反而掉队？怎么提前准备？",
+    "sources": [
+      {
+        "id": "LUX318",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "91743707d05ebdca1ab2c8460a77f7cddd1a4124208b1ea6259153b8b1d1a96e"
+      },
+      {
+        "id": "LUX238",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "0d214e6269195d4d6a0c7f64cf90fea14a5a1f24b7a926bff638f8860ddac187"
+      }
+    ]
+  },
+  {
+    "question": "六年级校内已经吃不饱，提前衔接初一应该抓哪几块，别白花精力？",
+    "sources": [
+      {
+        "id": "LUX373",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "b1308b4a309370395ec6f1805abdaf2b7ad715c6226171e62957beabda5ce6b0"
+      },
+      {
+        "id": "LUX096",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "82e913e49452a6c48d9b4eab08b1a93e7a041365336ae3f28200db8cdcb15fb4"
+      },
+      {
+        "id": "Q091-L1",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "6e3dbdb9df5e3eb9f5499db9b2420b90ecfd6245c98b78e23689d05c0cbda5f4"
+      }
+    ]
+  },
+  {
+    "question": "六年级应用题里的利润率和立体几何，需要刷得很深、很熟吗？",
+    "sources": [
+      {
+        "id": "Q091-L3",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "1b6efa732382a9899df8e67f8aa14c89bade886033548f680d629f156cc59778"
+      }
+    ]
+  },
+  {
+    "question": "跳级直接学高阶课程，中间突然听不懂卡住了，是不是说明孩子其实没那么聪明？",
+    "sources": [
+      {
+        "id": "LUX245",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "75e0d069f28dfffa78964c930816ce05640028bc267d812155999054d5e9b21a"
+      },
+      {
+        "id": "LUX065",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "9209430b27ad35021f1139fb68ff2d8397b3754dad9384b07a3377b3be111931"
+      },
+      {
+        "id": "LUX252",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "a31b7d10433260663319c78bc607e3d41ff9bc66cb89116409f9c12c71c9978c"
+      }
+    ]
+  },
+  {
+    "question": "孩子围棋、象棋下得很好，逻辑很强，是不是数学思维就不用专门练了？",
+    "sources": [
+      {
+        "id": "Q083-H3",
+        "speaker": "韩老师",
+        "grade": "green",
+        "sha256": "f36c0684121458057c470eb3aafbc2b101848331ff98c0fd8cec21b45f7647bb"
+      }
+    ]
+  },
+  {
+    "question": "孩子越大越爱追问“学这么多数学到底干嘛使”，怎么帮他找到长期方向？",
+    "sources": [
+      {
+        "id": "LUX240",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "a0a1dcb14b390e6348e7e9d060423f2efb720bd24d3f05f1f12c4c9e1be1ac78"
+      },
+      {
+        "id": "LUX385",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "6ebcc4b2089798a985f00d71cb8d998524028a69981e75d779a00f9e523bc2a0"
+      },
+      {
+        "id": "LUX022",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "8a211bf59d8a9772cee883e422e32084cd54e8d4af6c1876550efbc8d1b914a7"
+      }
+    ]
+  },
+  {
+    "question": "如果不打算走竞赛路线，小学阶段学一点浅奥还有什么用？",
+    "sources": [
+      {
+        "id": "LUX275",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "1ef205a7e1bab1c594c597f9531c0e4368e486d773d52ae57aa71c99e8e18ef6"
+      },
+      {
+        "id": "LUX288",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "d718c7e08cdcb855884b5b6a7059841bd9958a86f9151a7684ad9423129d7163"
+      }
+    ]
+  },
+  {
+    "question": "又要开分数这类新主课，又要背加法、乘法、因数表，得等表全背完再开新课吗？",
+    "sources": [
+      {
+        "id": "LUX376",
+        "speaker": "卢叔（Lux）",
+        "grade": "original",
+        "sha256": "3fb17619aa47f6cdbaa92f23a6a182439d3a6fe006e0df160ae85a9f9df0f645"
+      }
+    ]
+  },
+  {
+    "question": "外面机构也在教奥数，靠“背一堆细分公式”和“学少而通用的算法推导”有什么区别？",
+    "sources": [
+      {
+        "id": "C428",
+        "speaker": "二访站整理库",
+        "grade": "cross",
+        "sha256": "bb68206b6d1823d9161a943d0a3803d137f6b11444503812d914b586808e065b"
+      }
+    ]
+  },
+  {
+    "question": "三四年级是把数学做成优势学科的关键期吗？具体该怎么发力？",
+    "sources": [
+      {
+        "id": "C365",
+        "speaker": "二访站整理库",
+        "grade": "cross",
+        "sha256": "a4364aae891bfd02cbf62433886a41b72058f57980457082c8a42b9685e10fe9"
+      }
+    ]
+  },
+  {
+    "question": "同样想“贴合校内”，孩子上课听不懂，和只是某个板块卡壳，补法一样吗？",
+    "sources": [
+      {
+        "id": "C433",
+        "speaker": "二访站整理库",
+        "grade": "cross",
+        "sha256": "082d77e9ff7c3bfcbb856f521bacc9d84fe005cd12b2e9ad6f9738401fa7de55"
+      }
+    ]
+  },
+  {
+    "question": "五六年级乘法口诀明明挺熟，可分数约分老约不干净、通分也慢，卡在哪儿？",
+    "sources": [
+      {
+        "id": "C402",
+        "speaker": "二访站整理库",
+        "grade": "cross",
+        "sha256": "14620ff713d3e91139fe09d97da668cbb8d73a6cf1c6fbd2f81799efbb4b4321"
+      }
+    ]
+  },
+  {
+    "question": "六年级想提前衔接初一概念，可孩子嫌纯刷代数题枯燥，有没有更有意思的入口？",
+    "sources": [
+      {
+        "id": "Q038-L2",
+        "speaker": "Lux（卢叔）",
+        "grade": "green",
+        "sha256": "45f37042230a570470586b00d2f733cd68b257918fe3a8a188bbd969a8265ac7"
       }
     ]
   }

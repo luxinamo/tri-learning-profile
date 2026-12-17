@@ -53,14 +53,14 @@ th,td{padding:9px 6px}aside{font-size:14px}.table{max-height:67vh}}
 @media print{main{padding:0}body,.table{overflow:visible;background:white}.table{max-height:none;border:0}nav{display:none}tr[hidden]{display:table-row}table{min-width:0;font-size:10px}thead th,.sub th,.sub th span{font-size:10px}th,td{padding:5px 2px}th,td,header{print-color-adjust:exact}th,thead th,th:first-child{position:static}tr{break-inside:avoid}header{padding:14px}header p{font-size:11px}header b{font-size:22px}h1{font-size:20px}@page{size:landscape;margin:12mm}}
 </style>
 <main>
-<header><div><h1>哪些回答支撑了最终分型？</h1><p>@@N 人回放 · 25 道评分题 · 45 个子选项</p></div>
+<header><div><h1>哪些回答支撑了最终分型？</h1><p>@@N 人回放 · 25 道评分题 · 46 个子选项</p></div>
 <div><b>@@ALL 人</b><p>有他评分型证据</p></div>
 <div><b>@@NEW 人</b><p>补录项支撑最终分型</p></div></header>
 <section><h2>逐项贡献人数</h2>
 <aside>同一学生同一项只计一次。右侧六列按方向分别计数，双类可同时出现。评分与勾选分开统计。<br>
 未入选的方向、仅解释子型的项目计 0。移除后失去原方向的人数列在「失去」中，完整口径见表后。窄屏可左右滑动。</aside></section>
 <nav aria-label="筛选"><button data-kind="all" aria-pressed="true">全部</button><button data-kind="score" aria-pressed="false">评分题</button><button data-kind="sub" aria-pressed="false">子选项</button>
-<span id="number" aria-live="polite">70 项</span>
+<span id="number" aria-live="polite">71 项</span>
 <select id="sort" aria-label="排序"><option value="0">问卷顺序</option><option value="3">贡献人数从高到低</option><option value="6">失去人数从高到低</option><option value="1">有记录人数从高到低</option></select>
 <input type="search" aria-label="搜索题目或选项" placeholder="搜索题目或选项"></nav>
 <div class="table" tabindex="0" role="region" aria-label="他评贡献统计">

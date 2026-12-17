@@ -151,7 +151,7 @@ def test_counts_omit_dropped_candidates_and_count_choices_separately():
     new[0]["answers"]["detail"] = {"read": ["漏读", "猜读"]}
     snapshot = deepcopy(new)
     fields = measure(new, old)["fields"]
-    assert len(fields) == 70 and new == snapshot
+    assert len(fields) == 71 and new == snapshot
     f = {(r["item"], r["choice"]): r for r in fields}
     assert f["read", None]["originalSource"] == 1
     assert f["read", "猜读"]["proxySource"] == 1
@@ -190,10 +190,10 @@ def test_report_retains_zero_rows_and_only_counts_final_evidence(tmp_path):
     render(counts, tmp_path / "table")
     html = (tmp_path / "table.html").read_text()
     assert "@@" not in html and "never-export-keys" not in html and a["med"] not in html
-    assert html.count('<tr class="sub">') == 45
+    assert html.count('<tr class="sub">') == 46
     with (tmp_path / "table.csv").open(encoding="utf-8-sig") as stream:
         rows = list(csv.DictReader(stream))
-    assert len(rows) == 70 and sum(int(r["贡献"]) for r in rows) == 2
+    assert len(rows) == 71 and sum(int(r["贡献"]) for r in rows) == 2
     assert all(r["贡献"] == "0" for r in rows if r["子选项"])
     assert counts["coverage"]["contributed"] == 1
     assert counts["coverage"]["proxy"] == 0

@@ -1,6 +1,6 @@
 """Find evidence in the agreed order. Never consult a previous group or a target."""
 
-from patterns import EXEC, MEMORY, ORDER, differences, joint, select
+from patterns import effective, EXEC, MEMORY, ORDER, differences, joint, select
 from rules import FLAGS, NAMES, A, B, E, G, R, S, grade, need, quiz_level
 from strategy import LEGACY, complete, manual_pair, model_types, report_fields
 
@@ -36,8 +36,11 @@ class Evidence:
             self.notes.append(
                 "最高和最低项未能配对到同一版韦氏的两项主指数。请核对名称和分数。"
             )
-        self.diff = differences(self.s)
-        self.patterns = joint(self.s, self.diff)
+        self.four = form.get("scale") == "four-v1"
+        self.unit = " 档" if self.four else " 分"
+        self.values = effective(self.s) if self.four else self.s
+        self.diff = differences(self.values)
+        self.patterns = joint(self.values, self.diff, four=self.four)
         spans = [[min(x.values()), max(x.values())] for x in self.blocks]
         self.audit = dict(
             ability=self.source,
@@ -62,10 +65,10 @@ class Evidence:
             self.soft = model["v"]
 
     def high(self, k, n=7):
-        return self.s[k] is not None and self.s[k] >= n
+        return self.s[k] is not None and self.s[k] >= (3 if self.four else n)
 
     def low(self, k, n=3):
-        return self.s[k] is not None and self.s[k] <= n
+        return self.s[k] is not None and self.s[k] <= (2 if self.four else n)
 
     def has(self, k, value):
         return value in self.choices.get(k, [])
@@ -80,6 +83,13 @@ class Evidence:
         )
 
     def describe(self, *keys):
+        if self.four:
+            labels = ("没有", "偶尔", "经常", "严重")
+            return "、".join(
+                f"{NAMES[k]}选了“{labels[self.s[k] - 1]}”"
+                for k in keys
+                if self.s[k] is not None
+            )
         return "、".join(
             f"{NAMES[k]} {self.s[k]} 分" for k in keys if self.s[k] is not None
         )
@@ -106,7 +116,9 @@ class Evidence:
             self.cite(
                 A, "分心与遗忘共同高于听说", ("focus", "forget", "express", "listen")
             )
-            facts += f"，分心和遗忘均比表达、听后处理至少高 {self.diff[MEMORY]} 分"
+            facts += (
+                f"，分心和遗忘均比表达、听后处理至少高 {self.diff[MEMORY]}{self.unit}"
+            )
         if self.high("start") and self.high("startLife"):
             self.cite(A, "跨情境启动", ("start", "startLife"))
             facts += "，学习与生活都较难开始"
@@ -212,21 +224,21 @@ class Evidence:
                 if quiz_half
                 else "数学成绩低于 70 分"
             )
-            reason = f"应用题困难 {self.s['word']} 分，{level}。"
+            reason = f"{self.describe('word')}，{level}。"
         elif e:
             assets = [k for k, n in zip(("math", "chinese"), self.grades) if n == 3]
             keys = ["logic"] if hi("logic", 8) else []
             if uneven:
                 output = ("write", "read", "focus", "forget")
                 core = ("calc", "express", "listen")
-                upper = sorted(self.s[k] for k in output)[-2]
-                lower = sorted(self.s[k] for k in core)[1]
+                upper = sorted(self.values[k] for k in output)[-2]
+                lower = sorted(self.values[k] for k in core)[1]
                 keys.extend(
                     k
                     for k in output
-                    if self.s[k] >= upper or k in ("read", "write") and hi(k)
+                    if self.values[k] >= upper or k in ("read", "write") and hi(k)
                 )
-                keys.extend(k for k in core if self.s[k] <= lower)
+                keys.extend(k for k in core if self.values[k] <= lower)
             else:
                 keys.extend(["calc", "write", "express", "listen", "forget"])
             self.cite(
@@ -241,7 +253,7 @@ class Evidence:
                 else "有逻辑兴趣或家长指出的强项"
             )
             reason = asset + (
-                f"，两项执行困难比两项理解困难至少高 {self.diff[EXEC]} 分。"
+                f"，两项执行困难比两项理解困难至少高 {self.diff[EXEC]}{self.unit}。"
                 if uneven
                 else "，同时多项学习任务吃力。"
             )
@@ -490,12 +502,15 @@ class Evidence:
             else "未同时满足两科高分、各项困难轻且没有其他方向的条件。"
         )
 
+    version = "2026.12.17.2"
+    resolve = staticmethod(select)
+
     def decide(self):
         # The order is executable. No candidate can terminate the following searches.
         tests = [self.attention(), *self.ability(), self.spectrum(), self.literacy()]
         tests.append(self.gift([v for v, _ in tests]))
         bits = [int(x) for x, _ in tests]
-        tags = select(bits)
+        tags = self.resolve(bits)
         self.audit["signals"] = bits
         self.audit["support"] = {k: self.support[k] for k in tags}
         if "signals" in self.audit.get("model", {}):
@@ -522,7 +537,7 @@ class Evidence:
             self.notes.append("勾选了物品遗失，不能直接推断学过的内容记不住。")
         if sum(v is None for v in self.s.values()) >= 8:
             self.notes.append("多项表现尚不清楚，可以补充一次具体任务的表现。")
-        if (self.high("focus") or self.high("focusLife")) and tags != [A]:
+        if (self.high("focus") or self.high("focusLife")) and A not in tags:
             self.notes.append("注意维持困难仍需支持，教学分组未把它另列一项。")
         ordered = sorted(
             [k for k in self.weak if self.high(k, 5)], key=lambda k: -self.s[k]
@@ -542,6 +557,6 @@ class Evidence:
             report=sorted(self.flags),
             art=self.art,
             grades=self.grades,
-            version="2026.12.17.2",
+            version=self.version,
             steps=self.audit,
         )

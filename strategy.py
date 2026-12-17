@@ -2,7 +2,7 @@
 
 import re
 
-from patterns import differences, select
+from patterns import differences, effective, select
 from rules import FLAGS, ITEMS, NAMES, W4, W5, grade, quiz_level
 
 PROMPT = """逐项独立核对六个候选，允许同时命中。符合一条完整规则填1，否则0。缺条件不推断。只回JSON
@@ -34,6 +34,79 @@ WORDS = ("注意", "2E", "边缘", "谱系", "读写", "天赋")
 
 def render_prompt(template, item):
     """Use only input field presence, never scores or expected labels, to pick instructions."""
+
+    if item.get("四档"):
+        # Give the model observations, never a target or an adjudicated label.
+        fields = "计算 概念 应用题 读题 书写 听后处理 表达 遗忘 情绪 抵触 校规 坚持原样 学习启动 生活启动 学习分心 生活分心 学习收尾 生活收尾 话题转换 兴趣专注 反复做 逻辑兴趣 对话回应 协商玩法 不参与游戏".split()
+        yes = [k for k in fields if item.get(k) in (3, 4)]
+        no = [k for k in fields if item.get(k) in (1, 2)]
+        text = [
+            "逐条独立核对六项，可同时成立。只回JSON，满足填1，缺条件填0。",
+            '{"注意":0,"2E":0,"边缘":0,"谱系":0,"读写":0,"天赋":0,"delta":@DELTA@}',
+            "看下面两组，没列的未知。无不等于未知。分心指学习或生活分心。",
+            "有(3、4)=" + ("、".join(yes) or "空"),
+            "无(1、2)=" + ("、".join(no) or "空"),
+            "注意：分心在有组或已核注意诊断=1才成立，明确排除优先。",
+        ]
+        ix = item.get("韦氏", [])
+        if len(ix) == 1:
+            gap = item["指数差"][0]
+            mean = item["完整指数均值"][0]
+            text.append(
+                f"仅按同份指数。差{gap} {'≥' if gap >= 20 else '<'}20。2E只看差≥20。"
+            )
+            if mean is None:
+                text.append("指数缺项，边缘填0。")
+            else:
+                text.append(
+                    f"均值{mean}，最高{max(ix[0].values())}。边缘须均值<90且最高<100。天赋另查均值>130且差<20，两项缺一不可。"
+                )
+        elif ix:
+            text.append("多份报告冲突，能力两项与天赋填0。")
+        else:
+            if "应用题" in item and ("数学档" in item or "数学小测" in item):
+                text.append(
+                    "2E路径①应用题在无组，并且数学档0或1或小测一半。应用题在有组时这条失败。"
+                )
+            if "逻辑兴趣" in item:
+                text.append(
+                    "2E路径②逻辑兴趣和应用题均在有组就成立。或逻辑兴趣、表达、听后处理全在有组。"
+                )
+            if "执行第二高减理解中位数" in item.get("项间差", {}):
+                text.append(
+                    "2E路径③任一科3档或逻辑兴趣有，同时执行差≥1、读写分心遗忘至少两项有且含读题或书写。"
+                )
+            if "语文档" in item and "计算" in item:
+                text.append(
+                    "边缘需计算概念应用题表达听后遗忘全有且非仅遗失，读或写有，逻辑兴趣无，语文0或1且数学0或1或小测一半。"
+                )
+        if "确诊 ASD／谱系" in item:
+            text.append("谱系已有报告。")
+        if "作品复杂和细节" in item:
+            text.append("谱系也看同件作品两项均≥8且独立且至少30分钟。")
+        if any(k in item for k in ("书写", "兴趣专注", "勾选坚持原样")):
+            text.append(
+                "谱系路径①注意=1，同时满足任一：书写在无组且无书写障碍报告、兴趣专注在有组、勾选反复检查或重做难停。注意=0时此路失败。"
+            )
+        if "不参与游戏" in item:
+            text.append(
+                "谱系路径②不参与游戏有，另有坚持原样、校规、话题转换或反复投入（兴趣专注加反复做）之一。"
+            )
+        if "话题转换" in item:
+            text.append(
+                "谱系路径③话题转换有，互动弱（回应或协商无或勾转题后仍讲）、坚持原样伴纠正别人或校规或反复做、反复投入，三组取二。"
+            )
+        if any(k in item for k in ("确诊书写障碍", "读题", "书写")):
+            text.append(
+                "读写：书写障碍报告，或读题和书写全在有组，或读题有且勾≥2种，或书写有且兼字迹难辨和影响做题。"
+            )
+        if "数学档" in item and "语文档" in item:
+            text.append(
+                "天赋另一路需两科均3档，19项困难明确无，回应协商均有，前五项0。"
+            )
+        return "\n".join(text + ["指数差原样保留@DELTA@，不混用项间差。"]).replace(
+            "@DELTA@", str(item["指数差"])
+        )
 
     def active(key):
         return key[1:] not in item if key.startswith("!") else key in item
@@ -159,7 +232,13 @@ def packet(answers, reports=(), works=(), legacy=None):
         ]
         out["韦氏"] = blocks
         out["总分减90乘项数"] = [sum(ix.values()) - 90 * len(ix) for ix in blocks]
-    diff = differences(s)
+    if answers.get("scale") == "four-v1":
+        out["四档"] = 1
+        if answers.get("attention") == "明确诊断":
+            out["已核注意诊断"] = 1
+        diff = differences(effective(s))
+    else:
+        diff = differences(s)
     if diff:
         out["项间差"] = diff
     if answers.get("attention") == "明确排除":
