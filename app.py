@@ -226,9 +226,14 @@ def session(req, resp, role, sub, info):
     resp.headers["X-Profile-Context"] = digest("context:" + tok)
 
 
+BROWSER_HELP = "请在这个浏览器里用本人账号登录铁三角学生库，再回到这里重试。"
+TEACHER_HELP = "未能确认教师身份。请核对姓名或改用登记邮箱。仍无法登录，请联系管理员核对账号。"
+VERIFY_DOWN = "教师登录服务暂时不可用，请稍后重试。"
+
+
 def verify_teacher(req, login):
     browser = req.cookies.get("pie_web_browser", "")
-    check(browser, 403, "请在已登记的教师浏览器中打开，再用本人姓名或邮箱登录。")
+    check(browser, 403, BROWSER_HELP)
     try:
         token = credential("PROFILE_TEACHER_VERIFY_TOKEN_FILE", "teacher-verify-token")
         resp = httpx.post(
@@ -238,16 +243,20 @@ def verify_teacher(req, login):
             timeout=7,
             trust_env=False,
         )
-        if resp.status_code == 409:
-            raise HTTPException(
-                409,
-                "此邮箱对应多个账号，请联系管理员。"
-                if "@" in login
-                else "教师姓名有重名，请改用教师邮箱。",
-            )
-        if resp.status_code in (401, 403, 404):
-            raise HTTPException(403, "未能验证教师或浏览器权限。")
-        resp.raise_for_status()
+        if resp.status_code in (403, 409):
+            code = resp.json().get("error")
+            if resp.status_code == 403:
+                if code == "browser_unregistered":
+                    raise HTTPException(403, BROWSER_HELP)
+                if code == "teacher_forbidden":
+                    raise HTTPException(403, TEACHER_HELP)
+            elif code == "teacher_email_ambiguous":
+                raise HTTPException(409, "这个邮箱对应多个账号，请联系管理员核对邮箱。")
+            elif code == "teacher_login_ambiguous":
+                raise HTTPException(409, "有同名教师，请改用本人登记的邮箱登录。")
+        # Only the adapter can send this 401/404. Neither is a teacher denial.
+        if resp.status_code != 200:
+            raise HTTPException(503, VERIFY_DOWN)
         t = resp.json()["teacher"]
         ident = t["stuhub_teacher_id"]
         check(
@@ -259,7 +268,7 @@ def verify_teacher(req, login):
             and str(t["epoch"]).strip()
             and t["epoch"] is not None,
             403,
-            "教师权限已失效。",
+            TEACHER_HELP,
         )
         return str(ident), dict(
             login=login, name=t["name"], epoch=str(t["epoch"]), browser=digest(browser)
@@ -267,7 +276,7 @@ def verify_teacher(req, login):
     except HTTPException:
         raise
     except Exception:
-        raise HTTPException(503, "教师身份服务暂不可用，请稍后重试。")
+        raise HTTPException(503, VERIFY_DOWN)
 
 
 def who(req, role="parent"):

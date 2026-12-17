@@ -24,7 +24,9 @@ async function api(url,data={},blob=false){
   const r=await fetch('api/'+url,{method:'POST',headers:{'X-Profile':'1',...(contextToken?{'X-Profile-Context':contextToken}:{}),...(fd?{}:{'Content-Type':'application/json'})},body:fd?data:JSON.stringify(data)});
   if(!r.ok){
     const err=await r.json().catch(()=>({}));
-    if(r.status===401&&!['enter','teacher'].includes(url)){user='';contextToken='';current=null;started=false;answers=null;files=[];phone='';historyRows=[];examples=null;login()}
+    if(!['enter','teacher'].includes(url)&&(r.status===401||(staff&&[403,409,503].includes(r.status)))){
+      user='';contextToken='';current=null;started=false;answers=null;files=[];phone='';historyRows=[];examples=null;returnPage=null;login()
+    }
     throw Error(err.detail|| (r.status===413?'文件过大，请缩小后重试。':'请求未完成，请稍后重试。'));
   }
   if(['teacher','enter'].includes(url))contextToken=r.headers.get('X-Profile-Context')||'';
@@ -38,13 +40,17 @@ function login(){
     <img class="art" src="assets/map.svg" alt="" /><div class="legend"><i></i>${staff?'教师工作台':'家长评测'}<span>铁三角教育</span></div></div>
     <form id="login" class="entryForm">
     <h2>${staff?'教师登录':restore?'在本机恢复评测':'开始或查看评测'}</h2>
-    <p class="muted">${staff?'请使用本人已登记的教师浏览器。':'再次查看时，请使用评测时的手机号、昵称和浏览器。'}</p>
-    ${staff?' <label>教师姓名或邮箱<input name="login" required maxlength="254" autocomplete="username" placeholder="输入姓名或教师邮箱"></label>':`<label>家长手机号<input type="tel" name="phone" inputmode="numeric" pattern="1[3-9][0-9]{9}" autocomplete="tel-national" maxlength="11" required placeholder="11 位手机号"></label>
+    <p class="muted">${staff?'仅限在职且账号已启用的正式教师查询。':'再次查看时，请使用评测时的手机号、昵称和浏览器。'}</p>
+    ${staff?`<label>教师姓名或邮箱<input name="login" required maxlength="254" autocomplete="username" aria-describedby="loginHelp loginError"></label>
+    <p id="loginError" role="alert" tabindex="-1"></p>`:`<label>家长手机号<input type="tel" name="phone" inputmode="numeric" pattern="1[3-9][0-9]{9}" autocomplete="tel-national" maxlength="11" required placeholder="11 位手机号"></label>
     <label>孩子昵称<input name="nickname" required maxlength="28" placeholder="请勿使用真实姓名" autocomplete="off"></label>
     ${box('consent','我是监护人，同意用以上信息关联评测。')}
     <details class="privacy"><summary>隐私与换设备说明</summary>${privacy()}</details>`}
     <button class="primary full" type="submit">${staff?'进入查询站':'进入评测页'} <span aria-hidden="true">→</span></button>
+    ${staff?`<p class="muted" id="loginHelp"><span>首次使用这个浏览器，请先</span><a href="/dashboard/login" target="_blank" rel="noopener noreferrer">登录铁三角学生库 ↗</a></p>
+    <a class="parentEntry" href="./">我是家长，去评测或查看结果 →</a>`:''}
     </form></section>`);
+  $('#login input[name=login]')?.addEventListener('input',()=>{$('#loginError').textContent=''})
 }
 function privacy(){return `<p>铁三角用手机号和昵称关联本机访问凭据。换设备前，请先在原设备的记录页生成一次性链接。公共设备上请选“退出并移除此设备”。</p><p>答卷、报告与作品用于教学，提交后所有获准的在职教师均可用完整手机号查阅。你可以在记录页删除。未提交的临时附件在 24 小时后清理。请遮住姓名、学校、证件号和人脸。</p><p>智能分析可选，开启后会将不含身份字段的评分、选项、目标和核对后的报告指标交给 DeepSeek。作品图片需另行同意。未经同意不发送原件。需要帮助请联系负责老师。</p>`}
 async function home(){
@@ -61,18 +67,16 @@ function faq(list){
   return list.map(i=>{
     const q=qa[i];
     if(!q)return '';
-    const passages=q.a.split('\n\n').map((text,j)=>{
-      const speaker=q.speakers?.[j],id=q.refs?.[j];
-      const credit=speaker&&id?`<small>《话术库》 · ${esc(speaker)} · ${esc(id)}</small>`:'';
-      return `<div class="excerpt"><p>${esc(text)}</p>${credit}</div>`;
-    }).join('');
-    return `<details class="qa"><summary>${esc(q.q)}</summary><small>${esc(q.for.join(' × ')||'通用')}</small>${passages}</details>`;
+    const answer=q.a.split('\n\n').map(text=>`<p>${esc(text)}</p>`).join('');
+    return `<details class="qa"><summary>${esc(q.q)}</summary><div class="answer">${answer}</div></details>`;
   }).join('');
 }
 function library(filter='全部'){
   const types=['全部',...groups,'交叉问题'];
-  draw(`<section class="paper">${button('← 返回','back')}<h1>家长问答</h1><p class="muted">问题按家长遇到的情境整理。回答摘自铁三角《话术库》，每段都标明讲述人和编号。</p>
-   <div class="filters">${types.map(t=>button(t,'filter',t===filter?'primary':'outline',t)).join('')}</div>
+  const titles=['全部','能力差异','基础理解','专注习惯','日常交往','阅读书写','拓展学习','交叉问题'];
+  const filters=types.map((t,i)=>`<button type="button" class="${t===filter?'primary':'outline'}" data-action="filter" data-value="${esc(t)}" aria-pressed="${t===filter}">${titles[i]}</button>`).join('');
+  draw(`<section class="paper">${button('← 返回','back')}<h1>家长问答</h1>
+   <div class="filters topics" role="group" aria-label="按问题筛选">${filters}</div>
    ${faq(qa.flatMap((q,i)=>filter==='全部'||(filter==='交叉问题'?q.for.length>1:q.for.includes(filter))?[i]:[]))}</section>`)
 }
 function newForm(){
@@ -249,8 +253,16 @@ async function run(fn){
  const active=main.firstElementChild;
  if(active)active.inert=true;
  nav.inert=true;
- try{await fn()}catch(e){message(e.message==='Failed to fetch'?'连接中断，请检查网络后重试。':e.message,true)}
- finally{busy=false;if(active)active.inert=false;nav.inert=false}
+ let failure='';
+ try{await fn()}catch(e){
+   const offline=e.message==='Failed to fetch'||(e instanceof TypeError&&staff&&$('#login'));
+   failure=offline?'连接中断，请检查网络后重试。':e.message;
+ }finally{busy=false;if(active)active.inert=false;nav.inert=false}
+ if(failure){
+   const field=staff&&$('#loginError');
+   if(field){field.textContent=failure;field.focus()}
+   else message(failure,true);
+ }
 }
 async function search(){
   const res=await api('history',{phone,teacher:true}); historyRows=res.rows;$('#rows').innerHTML=rows()
@@ -272,7 +284,7 @@ document.addEventListener('click',e=>{
   if(k==='faq'){
    if(!$('.filters')||!main.querySelector('.qa')||$('.filters [data-action=demoType]'))returnPage=started?edit:!user?login:current&&$('.report')?()=>readRecord(current.id):home;
    library()
-  }else if(k==='filter')library(v)
+  }else if(k==='filter'){library(v);$('.topics [aria-pressed=true]').focus({preventScroll:true})}
   else if(k==='back')await (returnPage||login)()
   else if(k==='home')await home()
   else if(k==='start')newForm()

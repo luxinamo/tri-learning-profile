@@ -348,3 +348,36 @@ def test_advice_questions_and_safety(monkeypatch):
             )
             advice.recommend(a, r, [], [])
             assert "plan" not in r
+
+
+def test_qna_public_boundary():
+    c = client()
+    for name in ("qna_sources.json", "QNA.md", "build_qna.py"):
+        assert c.get(app.BASE + "assets/" + name).status_code == 404
+    assert c.get(app.BASE + "tools/qna_sources.json").status_code == 404
+    assert all(set(row) == {"q", "a", "for"} for row in c.get(app.BASE + "assets/qna.json").json())
+
+
+def test_teacher_login_help(monkeypatch):
+    c = client()
+    payload = {"login": "test@example.org"}
+    assert post(c, "teacher", payload, 403)["detail"] == app.BROWSER_HELP
+    c.cookies.set("pie_web_browser", "registered")
+    cases = [
+        (403, "browser_unregistered", 403, "铁三角学生库"),
+        (403, "teacher_forbidden", 403, "核对姓名"),
+        (409, "teacher_login_ambiguous", 409, "同名"),
+        (409, "teacher_email_ambiguous", 409, "多个账号"),
+        (401, "invalid_token", 503, "暂时不可用"),
+        (404, "not_found", 503, "暂时不可用"),
+        (503, "teacher_access_unavailable", 503, "暂时不可用"),
+        (403, "unknown_denial", 503, "暂时不可用"),
+    ]
+    for http_code, error, public_code, message in cases:
+        def denied(*args, **kwargs):
+            return httpx.Response(http_code, json={"error": error})
+        monkeypatch.setattr(app.httpx, "post", denied)
+        result = post(c, "teacher", payload, public_code)
+        assert message in result["detail"]
+        assert error not in result["detail"]
+        assert not c.cookies.get("lp_teacher")
