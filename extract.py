@@ -82,6 +82,7 @@ def sample(im, art):
     if art:
         return base64.b64encode(out.getvalue()).decode()
     text = _tesseract(out.getvalue(), "chi_sim+eng")
+    text = _check_diagnostic_lines(im, text)
     page = _with_grid(im, text)
     # Keep the independent table checks. For plain score rows the lossy page
     # preview locates the scale only: even a legible 90 can become 70 here.
@@ -91,7 +92,7 @@ def sample(im, art):
         page != text
         or not allowed
         or re.search(
-            r"合成分数|置信区间|百分等级|百分位|COMPOSITESCORE|CONFIDENCEINTERVAL|PERCENTILE",
+            r"合成分数|置信区间|百分等级|百分位|原始分|量表分|COMPOSITESCORE|CONFIDENCEINTERVAL|PERCENTILE|RAWSCORE|SCALEDSCORE",
             heading,
         )
         or not select(text)["indices"]
@@ -303,11 +304,225 @@ def _grid(im):
         )
 
 
+def _perspective_grid(im):
+    """Recover a tilted WISC-IV conversion table from the printed rules."""
+    w, h = im.size
+    if w < 280 or not 0.65 <= h / w <= 2.5:
+        return
+    small = im.resize((650, round(650 * h / w)), Image.Resampling.BILINEAR).convert("L")
+    ink = ImageChops.subtract(
+        small.filter(ImageFilter.BoxBlur(9)), small, offset=128
+    ).point(lambda k: 255 if k >= 146 else 0)
+    top = round(ink.height * 0.4)
+    best = 0
+    # Bound the expensive perspective search even on dense or noisy grids.
+    candidates = 0
+    geometry = None
+    for left, right, low, high in ((30, 290, 10, 21), (60, 560, 23, 39)):
+        middle = (left + right) / 2
+        strip = ink.crop((left, top, right, ink.height))
+        for step in range(-10, 11):
+            slope = step / 100
+            straight = strip.transform(
+                strip.size,
+                Image.Transform.AFFINE,
+                (1, 0, 0, slope, 1, -slope * strip.width / 2),
+            )
+            ys = straight.resize((1, strip.height), Image.Resampling.BOX).tobytes()
+            peaks = [
+                i
+                for i in range(18, len(ys) - 2)
+                if ys[i] > 82 and ys[i] >= ys[i - 1] and ys[i] > ys[i + 1]
+            ]
+            if not 6 <= len(peaks) <= 90:
+                continue
+            for i, y in enumerate(peaks):
+                for end in peaks[i + 1 :]:
+                    gap = (end - y) / 5
+                    if gap < low:
+                        continue
+                    if gap > high:
+                        break
+                    # The header is one and a half rows high, followed by
+                    # exactly four indices and a fifth (FSIQ) line.
+                    points = [round(y + k * gap) for k in (-1.52, 0, 1, 2, 3, 4, 5)]
+                    if points[0] < 2:
+                        continue
+                    band = [max(ys[k - 2 : k + 3]) for k in points]
+                    if min(band) < 82 or sum(band) < 840 or sum(band) + 3825 <= best:
+                        continue
+                    candidates += 1
+                    if candidates > 180:
+                        return
+                    area = ink.transform(
+                        (650 if low > 20 else 435, end - y),
+                        Image.Transform.AFFINE,
+                        (1, 0, 0, slope, 1, top + y - slope * middle),
+                    )
+                    # A phone camera often tilts the vertical and horizontal
+                    # rules independently. Align both before cutting cells.
+                    columns = []
+                    for slant in range(-14, 15, 2):
+                        a = slant / 100
+                        view = area.transform(
+                            area.size,
+                            Image.Transform.AFFINE,
+                            (1, a, -a * area.height / 2, 0, 1, 0),
+                        )
+                        columns.append(
+                            view.resize((area.width, 1), Image.Resampling.BOX).tobytes()
+                        )
+                    vertical = list(map(max, zip(*columns)))
+                    edges = [
+                        j
+                        for j in range(1, len(vertical) - 1)
+                        if vertical[j] >= 104
+                        and vertical[j] == max(vertical[max(0, j - 3) : j + 4])
+                    ]
+                    if not 5 <= len(edges) <= 48:
+                        continue
+                    # Use the right border and four internal rules. The far
+                    # left edge of the label column can be outside a photograph.
+                    for second in edges:
+                        if second > 245:
+                            break
+                        for last in reversed(edges):
+                            span = (last - second) / 0.8
+                            if not 14.9 < span / gap < 20:
+                                continue
+                            start = last - span
+                            if not -35 <= start <= 145:
+                                continue
+                            pos = [
+                                round(start + k * span)
+                                for k in (0, 0.2, 0.35, 0.68, 0.83, 1)
+                            ]
+                            strength = [
+                                max(vertical[j - 4 : j + 5]) if j >= 4 else 0
+                                for j in pos
+                            ]
+                            if min(strength[1:]) < 124:
+                                continue
+                            score = (
+                                sum(band)
+                                + 2.5 * sum(strength)
+                                - 150 * abs(17.15 - span / gap)
+                            )
+                            if score <= best:
+                                continue
+                            shifts = [
+                                max(
+                                    range(15),
+                                    key=lambda v: max(columns[v][j - 4 : j + 5]),
+                                )
+                                for j in pos[1:]
+                            ]
+                            lean = (2 * sorted(shifts)[2] - 14) / 100
+                            best = score
+                            geometry = start, span, y + top, gap, slope, middle, lean
+    if geometry:
+        left, span, y, gap, slope, middle, lean = geometry
+        scale = w / 650
+        transform = (
+            span * scale / 1110,
+            lean * gap * scale / 65,
+            (left - lean * gap * 2.5) * scale,
+            slope * span * scale / 1110,
+            gap * scale / 65,
+            (y + slope * (left - middle)) * scale,
+        )
+        return im.convert("L").transform(
+            (1110, 325),
+            Image.Transform.AFFINE,
+            transform,
+            Image.Resampling.BICUBIC,
+            fillcolor=255,
+        )
+
+
+def _cell_panels(table, height):
+    labels = Image.new("L", (460, 400), 255)
+    digits = Image.new("L", (260, 1200), 255)
+    for row in range(5):
+        for col, (a, b) in enumerate(
+            [
+                (0.018, 0.184),
+                (0.358, 0.569),
+                (0.578, 0.665),
+                (0.696, 0.813),
+                (0.842, 0.988),
+            ]
+        ):
+            cell = table.crop(
+                (
+                    int(a * table.width),
+                    row * 65 + 9,
+                    int(b * table.width),
+                    row * 65 + 57,
+                )
+            )
+            cell = ImageOps.autocontrast(cell, cutoff=(2, 6))
+            box = cell.point(lambda value: 255 if value < 138 else 0).getbbox()
+            if not box:
+                continue
+            cell = cell.crop(box)
+            ratio = cell.width / cell.height
+            h = min(height, round((178, 244, 180, 180, 240)[col] / ratio))
+            if h < 12:
+                continue
+            glyph = cell.resize((round(h * ratio), h), Image.Resampling.LANCZOS)
+            y = 80 * row + (80 - h) // 2
+            if col < 2:
+                labels.paste(glyph, (8 + col * 196, y))
+            else:
+                digits.paste(glyph, ((260 - glyph.width) // 2, y + 400 * (col - 2)))
+    return labels, digits
+
+
+def _recover_grid(im):
+    table = _perspective_grid(im)
+    if table is None:
+        return {}
+    names, digits = _cell_panels(table, 38)
+    large_names, large_digits = _cell_panels(table, 46)
+    labels = [_ocr_rows(x, "chi_sim", 5) for x in (names, large_names)]
+    valid = []
+    for i, k in enumerate(W4):
+        candidates = [line[i] for line in labels]
+        if any(k in x for x in candidates) and not any(
+            other in x for x in candidates for other in W4 if other != k
+        ):
+            valid.append(i)
+    if len(valid) < 2 or not any("指数" in x for lines in labels for x in lines):
+        return {}
+    runs = [
+        _ocr_rows(digits, "eng", 15),
+        _ocr_rows(large_digits, "eng", 15),
+        _ocr_rows(digits.point(lambda k: 255 if k > 140 else 0), "eng", 15),
+        _ocr_rows(digits, "chi_sim", 15),
+    ]
+    recovered = {}
+    for i in valid:
+        options = {
+            int(x[i])
+            for x in runs
+            if re.fullmatch(r"[0-9]{2,3}", x[i]) and 30 <= int(x[i]) <= 170
+        }
+        if len(options) != 1:
+            continue
+        n = options.pop()
+        if sum(x[i] == str(n) for x in runs) >= 2 and any(
+            _checked(n, x[i + 5], x[i + 10]) for x in runs
+        ):
+            recovered[W4[i]] = n
+    return recovered
+
+
 def _ocr_rows(im, language, n):
     """Keep physical rows even if Tesseract omits an illegible cell."""
     out = io.BytesIO()
     im.save(out, "PNG")
-    options = ["-c", "tessedit_char_whitelist=0123456789.-"] if n > 5 else []
+    options = ["-c", "tessedit_char_whitelist=0123456789.-"] if n > 6 else []
     lines = _tesseract(
         out.getvalue(), language, *options, "-c", "tessedit_create_tsv=1"
     )
@@ -409,7 +624,7 @@ def _tesseract(data, language, *args, layout=6):
 # Different versions have different primary indices. Do not mix them within a file.
 _UNSUPPORTED = re.compile(
     r"WPPSI|WAIS|成人韦氏|幼儿韦氏|学前韦氏|韦氏(?:成人|幼儿|学前)|"
-    r"WISC-?(?:I(?!V)|VI(?![A-Z])|VII|[01236-9])|韦氏[^。\n]{0,12}第[一二三六七八九1236789]版"
+    r"WISC-?(?:I{1,3}(?![A-Z])|VI|IX|X|[01236-9])|韦氏[^。\n]{0,12}第[一二三六七八九1236789]版"
 )
 _CHILD = re.compile(r"韦氏|韦茨|WISC")
 _UNCERTAIN = re.compile(
@@ -418,7 +633,7 @@ _UNCERTAIN = re.compile(
 )
 _ADHD = r"(?:ADHD|注意缺陷[/-]?多动障碍(?:\(ADHD\))?|注意力缺陷多动障碍|多动症)"
 _EXCLUDE = re.compile(
-    r"(?:诊断|评估结论|报告结论|结论|临床诊断|诊断意见|最终诊断)?[：:]?"
+    r"(?:诊断|评估结论|报告结论|结论|临床诊断|诊断意见|最终诊断|明确诊断)?[：:]?"
     rf"(?:(?:明确)?(?:已排除|排除|不符合|非|无){_ADHD}(?:诊断)?|{_ADHD}[：:]?(?:已排除|明确排除))"
 )
 _ASD = re.compile(
@@ -440,16 +655,17 @@ _ENGLISH["PERCEPTUALREASONING"] = W4[1]
 
 
 def _flags(lines):
+    lines = [line for line in lines if line]
     flags = set()
     for i, line in enumerate(lines):
         # Avoid joining unrelated findings, but recognize explicit continuations of a header.
         prior = lines[i - 1] if i else ""
         following = lines[i + 1] if i + 1 < len(lines) else ""
-        if re.fullmatch(r"(?:最终诊断|临床诊断|诊断|确诊|诊断意见):", prior):
+        if re.fullmatch(r"(?:最终诊断|临床诊断|诊断|确诊|诊断意见|明确诊断):", prior):
             line = prior + line
             prior = lines[i - 2] if i >= 2 else ""
         if re.search(
-            r"(?:疑似|可能|家长(?:自述|报告)?|家族史|病史|无法|不能|不|未|待|建议|无需|尚未|拟|初步|需|待查|尚不能|否认|应|有待|拟行)[:，,]?$",
+            r"(?:疑似|可能|家长(?:自述|报告|反映|反应|反馈|主诉|描述|提供|转述)?|初步诊断|家族史|病史|无法|不能|不|未|待|建议|无需|尚未|拟|初步|需|待查|尚不能|否认|应|有待|拟行)[:，,]?$",
             prior,
         ) or re.match(
             r"(?:可能|待查|待排|待确认|待评估|倾向|风险|筛查|[?？]|未确诊|不确定|不能确定|尚未确诊|疑似)",
@@ -458,7 +674,13 @@ def _flags(lines):
             continue
         for fragment in re.split("[。;；]", line):
             if _UNCERTAIN.search(fragment):
-                continue
+                # A separately qualified diagnosis does not retract a preceding
+                # explicit one. Keep joint or unspecified uncertainty unresolved.
+                fragment = re.split(
+                    r",未确诊(?=书写(?:表达)?障碍|孤独症|自闭症|ASD)", fragment
+                )[0]
+                if _UNCERTAIN.search(fragment):
+                    continue
             if _EXCLUDE.fullmatch(fragment):
                 flags.add(FLAGS[0])
                 continue
@@ -466,17 +688,72 @@ def _flags(lines):
                 r"(?:确诊为?|诊断为?|临床诊断|最终诊断|明确诊断|诊断意见):?(.+)",
                 fragment,
             )
-            if not m or re.search(
+            if not m:
+                continue
+            # A trailing exclusion can be separate from another diagnosis.
+            # Preserve a leading negation across the entire list.
+            terms = re.split(r"[,、＋+]", m[1])
+            if len(terms) > 1 and _EXCLUDE.fullmatch(terms[-1]):
+                if not any(re.fullmatch(_ADHD, term) for term in terms[:-1]):
+                    flags.add(FLAGS[0])
+                terms.pop()
+            if re.search(
                 r"否认|排除|未见|不符合|未发现|并非|没有|不能|无|待核|仅供|非|不支持|予以否定|不是",
-                m[1],
+                ",".join(terms),
             ):
                 continue
-            for term in re.split(r"[,、＋+]", m[1]):
+            for term in terms:
+                term = re.sub(r"^(?:确诊为?|明确诊断|诊断为?):?", "", term)
                 if _ASD.fullmatch(term):
                     flags.add(FLAGS[1])
                 elif term in ("书写障碍", "书写表达障碍"):
                     flags.add(FLAGS[2])
     return sorted(flags)
+
+
+def _check_diagnostic_lines(im, text):
+    # Only an isolated diagnostic statement with a damaged term may be
+    # retried. Never repair a character by approximate spelling or drop a
+    # qualifier. Require two identical lines read from the original pixels.
+    raw_lines = text.splitlines()
+    positions = [i for i, line in enumerate(raw_lines) if line.strip()]
+    lines = [_compact(raw_lines[i]) for i in positions]
+    if _UNCERTAIN.search("".join(lines)) or re.search(
+        r"否认|不|非|无|未|排除(?!ADHD)|待|阴性|父母|病史", "".join(lines)
+    ):
+        return text
+    pending = [
+        i
+        for i, line in enumerate(lines)
+        if re.fullmatch(r"(?:确诊|诊断|临床诊断|最终诊断):[一-鿿]{2,8}障碍", line)
+        and not _flags([line])
+    ]
+    if not pending:
+        return text
+    scans = []
+    for scale in (1, 0.8):
+        source = io.BytesIO()
+        view = im.resize(
+            (max(1, round(im.width * scale)), max(1, round(im.height * scale))),
+            Image.Resampling.LANCZOS,
+        )
+        view.save(source, "PNG")
+        read = _tesseract(source.getvalue(), "chi_sim+eng")
+        other = [_compact(x) for x in read.splitlines() if x.strip()]
+        if len(other) != len(lines) or _UNCERTAIN.search("".join(other)):
+            return text
+        scans.append(other)
+    for i in pending:
+        line = scans[0][i]
+        if (
+            line == scans[1][i]
+            and len(line) == len(lines[i])
+            and line.partition(":")[0] == lines[i].partition(":")[0]
+            and _flags([line])
+            and all(_flags([line])[0] in _flags(scan) for scan in scans)
+        ):
+            raw_lines[positions[i]] = line
+    return "\n".join(raw_lines)
 
 
 def _version(heading):
@@ -490,6 +767,8 @@ def _version(heading):
         return set(W4)
     if five:
         return set(W5)
+    if re.search(r"WISC-[A-Z0-9]", heading):
+        return set()
     return set(W4 + W5)
 
 
@@ -497,13 +776,169 @@ def _compact(text):
     # Embedded CJK fonts may encode 韦 as the radical ⻙ (not folded by NFKC).
     normalized = unicodedata.normalize("NFKC", text).replace("⻙", "韦")
     normalized = re.sub("[‐‑‒–—−]", "-", normalized)
+    # Retain the boundary in e.g. "WISC-V is" or a title above "VCI".
+    normalized = re.sub(
+        r"(WISC-?(?:[IVX]+|[0-9]+))(?=\s+[A-Z])",
+        r"\1.",
+        normalized,
+        flags=re.IGNORECASE,
+    )
     return re.sub(r"[\s　]+", "", normalized).upper()
+
+
+def _headed_cells(gray, rows, cols, allowed):
+    """Read wrapped column headers within the printed cell boundaries."""
+
+    def panel(cells):
+        strip = Image.new("L", (320, 80 * len(cells)), 255)
+        for i, (r, c) in enumerate(cells):
+            cell = gray.crop(
+                (cols[c][1] + 3, rows[r][1] + 3, cols[c + 1][0] - 2, rows[r + 1][0] - 2)
+            )
+            cell.thumbnail((315, 78))
+            strip.paste(
+                cell, ((320 - cell.width) // 2, 80 * i + (80 - cell.height) // 2)
+            )
+        return strip
+
+    headings = _ocr_rows(panel([(0, c) for c in range(5)]), "chi_sim", 5)
+    score = [
+        j for j, v in enumerate(headings) if v in ("主指数合成分", "主指数合成分数")
+    ]
+    if not score:
+        return {}
+    pct = [j for j, v in enumerate(headings) if v.endswith(("百分等级", "百分位"))]
+    interval = [j for j, v in enumerate(headings) if v.endswith("置信区间")]
+    if headings[0] not in ("指数名称", "指数", "项目") or any(
+        len(x) != 1 for x in (score, pct, interval)
+    ):
+        return {}
+    body = range(1, len(rows) - 1)
+    n = len(body)
+    names = _ocr_rows(panel([(r, 0) for r in body]), "chi_sim", n)
+    names = [v.removesuffix("指数") for v in names]
+    numbers = panel([(r, c) for c in (score[0], pct[0], interval[0]) for r in body])
+    clear = _ocr_rows(numbers, "eng", 3 * n)
+    binary = _ocr_rows(numbers.point(lambda v: 255 if v > 140 else 0), "eng", 3 * n)
+    result = {}
+    for i, k in enumerate(names):
+        if k not in allowed or names.count(k) != 1 or clear[i] != binary[i]:
+            continue
+        if not re.fullmatch("[0-9]{2,3}", clear[i]):
+            continue
+        v = int(clear[i])
+        if (
+            30 <= v <= 170
+            and _checked(v, clear[i + n], "")
+            and _checked(v, "", clear[i + 2 * n])
+        ):
+            result[k] = v
+    return result
+
+
+def _printed_table(im, text, allowed):
+    """Remove ruling only from a regular five-column composite table."""
+    ink = im.convert("L").point(lambda v: 255 if v < 145 else 0)
+    rows = _bands(
+        [v >= 162 for v in ink.resize((1, im.height), Image.Resampling.BOX).tobytes()]
+    )
+    if len(rows) not in (len(allowed) + 2, len(allowed) + 3, len(allowed) + 4):
+        return
+    top, bottom = rows[0][0], rows[-1][1]
+    cols = _bands(
+        [
+            v >= 195
+            for v in ink.crop((0, top, im.width, bottom))
+            .resize((im.width, 1), Image.Resampling.BOX)
+            .tobytes()
+        ]
+    )
+    if len(cols) != 6:
+        return
+    gaps = [b[0] - a[1] for a, b in itertools.pairwise(rows)]
+    if min(gaps) < 15 or min(b[0] - a[1] for a, b in itertools.pairwise(cols)) < 15:
+        return
+    gray = im.convert("L")
+    # A separator above the table can bound a short blank band. Skip it
+    # only if the entire first cell is visibly blank.
+    if gaps[0] < 0.65 * min(gaps[1:]) and len(rows) in (
+        len(allowed) + 3,
+        len(allowed) + 4,
+    ):
+        blank = ink.crop(
+            (cols[0][1] + 3, rows[0][1] + 3, cols[1][0] - 2, rows[1][0] - 2)
+        )
+        if not blank.getbbox() and max(gaps[1:]) <= min(gaps[1:]) * 1.8:
+            return text, _headed_cells(gray, rows[1:], cols, allowed)
+    if max(gaps) > min(gaps) * 1.8 or len(rows) > len(allowed) + 3:
+        return
+    if re.search("主指数合成分|合成分转换表", _compact(text)):
+        return text, _headed_cells(gray, rows, cols, allowed)
+    for a, b in rows:
+        gray.paste(255, (0, a - 3, im.width, b + 4))
+    for a, b in cols:
+        gray.paste(255, (a - 3, top - 3, b + 4, bottom + 4))
+    # Preserve the title and read the printed grid only. Require two
+    # independent cross-checks on the explicit composite column.
+    found = {}
+    conflict = set()
+    for scale in (1, 0.86, 0.69):
+        view = gray.resize(
+            (int(gray.width * scale), int(gray.height * scale)),
+            Image.Resampling.LANCZOS,
+        )
+        b = io.BytesIO()
+        view.save(b, "PNG")
+        content = _tesseract(b.getvalue(), "chi_sim+eng")
+        if _version(_compact(content)) != allowed:
+            continue
+        for k, v in select(content, checked_table=True)["indices"].items():
+            if found.setdefault(k, v) != v:
+                conflict.add(k)
+        if set(found) == allowed:
+            break
+    return text, {k: v for k, v in found.items() if k not in conflict}
 
 
 def _with_grid(im, text):
     heading = _compact(text)
-    if _UNSUPPORTED.search(heading) or _version(heading) == set(W5):
+    allowed = _version(heading)
+    if _UNSUPPORTED.search(heading) or (_CHILD.search(heading) and not allowed):
         return text
+    if allowed in (set(W4), set(W5)) and ("合成分" in heading or allowed == set(W5)):
+        printed = _printed_table(im, text, allowed)
+        if printed is not None:
+            return printed
+        if (
+            "百分等级" in heading
+            and "置信区间" in heading
+            and all(k in heading for k in allowed)
+        ):
+            # A borderless score table must provide its own header, score,
+            # percentile and interval on this page.
+            primary = select(text, checked_table=True)["indices"]
+            if primary and len(primary) < len(allowed):
+                source = io.BytesIO()
+                im.convert("L").resize(
+                    (max(1, int(im.width * 0.86)), max(1, int(im.height * 0.86))),
+                    Image.Resampling.LANCZOS,
+                ).save(source, "PNG")
+                content = _tesseract(source.getvalue(), "chi_sim+eng")
+                if _version(_compact(content)) == allowed:
+                    for k, v in select(content, checked_table=True)["indices"].items():
+                        if primary.setdefault(k, v) != v:
+                            del primary[k]
+                    return text, primary
+    if allowed == set(W5):
+        return text
+    # A second pass can restore a missing scale title only.
+    if not re.search(r"韦氏|韦茨|WISC|儿童|PEARSON", heading) and "量表分数" in heading:
+        source = io.BytesIO()
+        im.convert("L").save(source, "PNG")
+        title = _compact(_tesseract(source.getvalue(), "chi_sim"))
+        if _UNSUPPORTED.search(title) or _version(title) != set(W4):
+            return text
+        heading = title
     # OCR sometimes misses the publisher's heading. Require a child-scale heading or
     # the publisher plus a composite conversion heading and exact labels in the grid.
     if not (
@@ -513,12 +948,14 @@ def _with_grid(im, text):
     ):
         return text
     scores = _grid_scores(im)
+    if len(scores) < 4:
+        extra = _recover_grid(im)
+        for key, value in extra.items():
+            if scores.setdefault(key, value) != value:
+                del scores[key]
     if not scores:
         return text
-    header = "" if _CHILD.search(heading) else "WISC-IV"
-    return (
-        text + "\n" + header + "\n" + "\n".join(f"{k}:{n}" for k, n in scores.items())
-    )
+    return text, scores
 
 
 def _pdf_index_rows(textpage):
@@ -551,7 +988,7 @@ def _pdf_index_rows(textpage):
     return rows
 
 
-def select(text):
+def select(text, *, checked_table=False):
     idx = {}
     seen = set()
     alias = dict(zip(["VCI", "PRI", "WMI", "PSI", "VSI", "FRI"], W4 + W5[1:3]))
@@ -559,7 +996,7 @@ def select(text):
     names = "|".join(list(dict.fromkeys(W4 + W5)) + list(alias))
     label = rf"({names})(?:指数)?(?:\(([A-Z]{{3}})\))?"
     lines = [_compact(line) for line in text.splitlines()]
-    allowed = _version("".join(lines))
+    allowed = _version(_compact(text))
 
     def record(name, abbr, value):
         key = alias.get(name, name)
@@ -576,15 +1013,28 @@ def select(text):
     # Require a named composite column. Scale sums, percentiles, confidence bands,
     # subtests and FSIQ are deliberately excluded.
     column = None
+    column_count = 0
     english = False
     scale_rows = 0
     extra = []
-    for raw, line in zip(text.splitlines(), lines):
-        cells = [_compact(x) for x in re.split(r"[\s|｜]+", raw.strip()) if x]
+    # Before the first table header a standalone score is admissible.
+    # Inside tables only a named composite column can supply a score.
+    end_of_plain_rows = 0 if checked_table else len(lines)
+    for row, (raw, line) in enumerate(zip(text.splitlines(), lines)):
+        cells = (
+            [_compact(x) for x in re.split("[|｜]", raw.strip().strip("|｜"))]
+            if "|" in raw or "｜" in raw
+            else [_compact(x) for x in raw.split()]
+        )
         if not cells:
             continue
+        if re.search(
+            r"原始分|量表分|百分等级|百分位|置信区间|总分|PERCENTILE|CONFIDENCEINTERVAL|RAWSCORE|SCALEDSCORE",
+            line,
+        ):
+            end_of_plain_rows = min(end_of_plain_rows, row)
         if re.search("量表分.{0,3}合成分数.{0,3}百分等级", line):
-            scale_rows = 5
+            scale_rows = min(5, len(allowed))
         elif scale_rows:
             scale_rows -= 1
             # Some reports omit the "index" heading above the row labels.
@@ -595,6 +1045,8 @@ def select(text):
             )
             if m and _checked(int(m[4]), m[5], "") and _checked(int(m[4]), "", m[6]):
                 record(m[1], m[2], m[4])
+        if checked_table:
+            continue
         if line.startswith("COMPOSITESCORE") and "PERCENTILE" in line:
             english = True
             continue
@@ -616,23 +1068,36 @@ def select(text):
                 i
                 for i, c in enumerate(cells)
                 if c
-                in ("指数分", "指数分数", "合成分", "合成分数", "标准分", "综合分数")
+                in (
+                    "指数分",
+                    "指数分数",
+                    "主指数合成分",
+                    "主指数合成分数",
+                    "合成分",
+                    "合成分数",
+                    "标准分",
+                    "综合分数",
+                )
             ]
             column = target[0] if len(target) == 1 else None
+            column_count = len(cells)
+            end_of_plain_rows = min(end_of_plain_rows, row)
         elif (
             column
-            and len(cells) > column
+            and len(cells) == column_count
             and (m := re.fullmatch(label, cells[0]))
-            and re.fullmatch(r"[0-9]{2,3}", cells[column])
         ):
-            if all(re.fullmatch(r"[0-9]{1,3}", c) for c in cells[1:column]):
+            if re.fullmatch(r"[0-9]{2,3}", cells[column]) and all(
+                re.fullmatch(r"[0-9]{1,3}", c) for c in cells[1:column]
+            ):
                 record(m[1], m[2], cells[column])
         else:
             column = None
 
     # An isolated label and value is permitted, but not a flattened table or
     # an unnamed column of numbers on the next line.
-    for i, (a, b) in enumerate(itertools.pairwise(lines)):
+    lines_for_scores = lines[:end_of_plain_rows]
+    for i, (a, b) in enumerate(itertools.pairwise(lines_for_scores)):
         if not re.fullmatch(label, a) or not re.fullmatch(r"[0-9]{2,3}", b):
             continue
         if i + 2 < len(lines) and re.match(r"^[\d%]", lines[i + 2]):
@@ -643,7 +1108,7 @@ def select(text):
         ):
             continue
         extra.append(a + ":" + b)
-    for line in lines + extra:
+    for line in lines_for_scores + extra:
         if line.count("|") > 1 and re.search(r"[|]\d+[|]\d", line):
             continue
         for name, abbr, value in re.findall(
@@ -704,10 +1169,14 @@ def scan(data, ext, art=False, nested=False):
                 txt = sample(
                     page.render(scale=min(2.5, 1900 / max(w, h))).to_pil(), art
                 )
-            elif "合成分数" in _compact(txt) and "知觉推理指数" in _compact(txt):
+            elif (
+                "合成分数" in _compact(txt)
+                and "知觉推理指数" in _compact(txt)
+                and W4[1] in _version(_compact(txt))
+            ):
                 rows = _pdf_index_rows(page.get_textpage())
                 if rows:
-                    txt += "\n" + "\n".join(rows)
+                    txt = txt, select("WISC-IV\n" + "\n".join(rows))["indices"]
                 else:
                     txt = _with_grid(
                         page.render(scale=min(2.5, 1900 / max(w, h))).to_pil(), txt

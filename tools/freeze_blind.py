@@ -6,6 +6,7 @@ takes --check (offline) or --execute (requires the managed credential).
 """
 
 import argparse
+import inspect
 import json
 import os
 import sys
@@ -14,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from rules import FLAGS, ITEMS, NAMES, W4, W5, validate
-from strategy import PROMPT, manual_pair
+from strategy import PROMPT, manual_pair, render_prompt
 from tools import runner_template as worker
 from tools.assess_profiles import blind, sha
 
@@ -81,6 +82,10 @@ def freeze(rows, destination, limit=worker.MAX_BATCH):
     }
     worker.verify(payload, seal)
     template = Path(worker.__file__).read_text(encoding="utf-8")
+    marker = "from strategy import render_prompt  # freeze-selector"
+    if template.count(marker) != 1:
+        raise ValueError("Prompt selector missing")
+    template = template.replace(marker, inspect.getsource(render_prompt))
     if template.count("SEAL = None") != 1:
         raise ValueError("Runner template has changed")
     code = template.replace("SEAL = None", "SEAL = " + repr(seal)).encode()

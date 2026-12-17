@@ -301,3 +301,187 @@ def test_columns_reject_anonymous_rows_and_extra_cells(monkeypatch):
     assert extract._score_columns(pic, set(W4)) is None
     assert extract._score_columns(pic, set(W5)) is None
     assert extract._score_columns(pic, set(W4 + W5)) is None
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "百分等级",
+        "百分位",
+        "原始分",
+        "置信区间",
+        "总分",
+        "分测验原始总分",
+        "量表分之和",
+    ],
+)
+def test_non_composite_headers_block_both_inline_and_detached_numbers(heading):
+    body = f"WISC-IV\n指数 | {heading}\n言语理解 | 84\n知觉推理 | 50"
+    assert extract.select(body)["indices"] == {}
+    assert extract.select(f"WISC-V\n{heading}\n加工速度\n70")["indices"] == {}
+
+
+def test_missing_composite_cell_does_not_shift_percentile_left():
+    text = "WISC-IV\n指数 | 合成分数 | 百分等级\n言语理解 | | 84\n加工速度 | 85 | 16"
+    assert extract.select(text)["indices"] == {"加工速度": 85}
+
+
+def test_later_note_does_not_hide_named_indices():
+    text = (
+        "WISC-IV\n言语理解指数:115\n加工速度指数:89\n备注：百分等级与原始分不能互换。"
+    )
+    assert extract.select(text)["indices"] == {"言语理解": 115, "加工速度": 89}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "家长反映：\n诊断：ASD",
+        "初步诊断：\n诊断：书写障碍",
+        "家长自述：\n\n诊断：ASD",
+        "诊断：ASD\n\n待排",
+        "确诊：书写障碍\n\n尚未确诊",
+        "临床诊断：注意缺陷/多动障碍（ADHD）",
+        "临床诊断：ADHD，排除ADHD",
+    ],
+)
+def test_ineligible_statement_boundaries(text):
+    assert not extract.select(text)["flags"]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("明确诊断：排除ADHD", [FLAGS[0]]),
+        ("诊断：ASD，排除ADHD", sorted(FLAGS[:2])),
+        ("确诊：孤独症谱系障碍（ASD），确诊书写障碍", sorted(FLAGS[1:])),
+        ("临床诊断：ASD，未确诊书写障碍", [FLAGS[1]]),
+    ],
+)
+def test_separate_explicit_diagnostic_clauses(text, expected):
+    assert extract.select(text)["flags"] == expected
+
+
+def test_retry_damaged_diagnostic_needs_agreement_and_preserves_raw_score_layout(
+    monkeypatch,
+):
+    page = Image.new("L", (320, 320), 255)
+    original = "评估结论\n诊断：孤独证谱系障碍\n言语理解 40 115 84 107-123"
+    clear = original.replace("证", "症")
+    passes = iter([clear, original, clear, clear])
+    monkeypatch.setattr(extract, "_tesseract", lambda *args: next(passes))
+    assert extract._check_diagnostic_lines(page, original) == original
+    checked = extract._check_diagnostic_lines(page, original)
+    assert checked.splitlines()[-1] == original.splitlines()[-1]
+    assert extract.select(checked)["flags"] == [FLAGS[1]]
+    for prefix in ("家长自述", "初步诊断", "建议", "待查", "不能排除", "疑似"):
+        suspect = prefix + "\n" + original
+        assert extract._check_diagnostic_lines(page, suspect) == suspect
+
+
+def test_grid_recovery_requires_a_named_row_and_repeated_digits(monkeypatch):
+    image = Image.new("L", (1110, 325), 255)
+    monkeypatch.setattr(extract, "_perspective_grid", lambda im: image)
+    labels = [k + "指数" for k in W4] + ["总智商"]
+    digits = [
+        "100",
+        "115",
+        "70",
+        "85",
+        "120",
+        "50",
+        "84",
+        "2",
+        "16",
+        "91",
+        "92-108",
+        "107-123",
+        "61-79",
+        "77-93",
+        "111-129",
+    ]
+    # One conflicting value, one single observation, one displaced label.
+    bad = digits.copy()
+    bad[1] = "95"
+    missing = digits.copy()
+    missing[2] = ""
+    labels[3] = "全量表"
+    reads = iter([labels, labels, digits, missing, missing, bad[:2] + missing[2:]])
+    monkeypatch.setattr(extract, "_ocr_rows", lambda *args: next(reads))
+    assert extract._recover_grid(image) == {"言语理解": 100}
+
+
+@pytest.mark.parametrize("edition", [W4, W5])
+def test_printed_table_checks_actual_header_and_cross_checks_rows(monkeypatch, edition):
+    image = Image.new("L", (700, 900), 255)
+    pen = ImageDraw.Draw(image)
+    for i in range(len(edition) + 3):
+        y = 100 + i * 70
+        pen.line((30, y, 670, y), fill=0, width=3)
+    for x in [30, 140, 280, 400, 560, 670]:
+        pen.line((x, 100, x, 100 + (len(edition) + 2) * 70), fill=0, width=3)
+    title = "WISC-IV" if edition == W4 else "WISC-V"
+    content = title + "\n指数 量表分 合成分数 百分等级 置信区间\n"
+    content += "言语理解指数 35 100 50 93-107\n"
+    content += edition[1] + "指数 30 85 84 77-93\n"
+    content += edition[2] + "指数 24 115 84 92-108\n"
+    content += "总智商 80 100 50 95-105"
+    monkeypatch.setattr(extract, "_tesseract", lambda *args: content)
+    assert extract._printed_table(image, title, set(edition)) == (
+        title,
+        {"言语理解": 100},
+    )
+    monkeypatch.setattr(
+        extract, "_tesseract", lambda *args: content.replace("合成分数", "其他")
+    )
+    assert extract._printed_table(image, title, set(edition)) == (title, {})
+
+
+def test_no_composite_score_column_even_if_raw_total_is_a_plausible_index():
+    text = """儿童韦氏第五版 WISC-V
+项目 | 原始分合计 | 百分位 | 90%置信区间 | 等级
+言语理解 | 93 | 89 | 110-125 | 较高
+加工速度 | 69 | 42 | 90-103 | 一般
+工作记忆 | 84 | 65 | 95-110 | 一般
+"""
+    assert extract.select(text)["indices"] == {}
+
+
+def _printed_cells(monkeypatch, reads):
+    gray = Image.new("L", (700, 800), 255)
+    rows = [(80 * i, 80 * i + 2) for i in range(8)]
+    cols = [(130 * i, 130 * i + 2) for i in range(6)]
+    it = iter(reads)
+    monkeypatch.setattr(extract, "_ocr_rows", lambda *args: next(it))
+    return extract._headed_cells(gray, rows, cols, set(W5))
+
+
+def test_ignore_two_line_raw_score_table(monkeypatch):
+    header = ["项目", "原始分合计", "百分位", "90%置信区间", "等级"]
+    assert _printed_cells(monkeypatch, [header]) == {}
+
+
+def test_two_line_actual_score_header_and_physical_row_cross_checks(monkeypatch):
+    header = ["指数名称", "合成分百分等级", "量表分", "主指数合成分", "95%置信区间"]
+    names = ["视觉空间", "言语理解", "工作记忆", "加工速度", "总智商", "流体推理"]
+    scores = ["115", "100", "85", "70", "90", "130"]
+    percentile = ["84", "50", "16", "2", "25", "98"]
+    interval = ["107-123", "92-108", "77-93", "62-78", "83-97", "122-138"]
+    digits = scores + percentile + interval
+    assert _printed_cells(monkeypatch, [header, names, digits, digits]) == {
+        "视觉空间": 115,
+        "言语理解": 100,
+        "工作记忆": 85,
+        "加工速度": 70,
+        "流体推理": 130,
+    }
+    # The same physical row must agree twice, with both cross-checks intact.
+    damaged = digits.copy()
+    damaged[6 + 1] = "18"
+    damaged[12 + 2] = "90-105"
+    second = damaged.copy()
+    second[3] = "90"
+    assert _printed_cells(monkeypatch, [header, names, damaged, second]) == {
+        "视觉空间": 115,
+        "流体推理": 130,
+    }

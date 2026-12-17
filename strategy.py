@@ -3,19 +3,80 @@
 import re
 
 from patterns import differences, select
-from rules import FLAGS, ITEMS, NAMES, W4, W5, grade
+from rules import FLAGS, ITEMS, NAMES, W4, W5, grade, quiz_level
 
-PROMPT = """逐项找证据，独立填0或1，缺证据填0。只回JSON。
-{"注意":0,"2E":0,"边缘":0,"谱系":0,"读写":0,"天赋":0,"delta":[]}
-注意：学习或生活分心≥3填1，明确排除ADHD时填0。
-有韦氏只按同份指数判下两项：
-2E：指数差≥20。无韦氏看强项伴执行落差≥2，或逻辑兴趣≥8伴应用题困难≥7，或应用题≤3且数学档0或1。
-边缘：完整指数均值<90且最高<100。无韦氏须全面困难且无强项。
-谱系：明确ASD，或话题转换困难伴固执重复，或独立≥30分钟且作品两分均≥8。
-读写：书写确诊、明确反馈、读题书写均≥8，或均≥5且一项≥7且读写最低高于听说最高。
-天赋：两科均3档且各困难≤3。
-delta原样复制输入末键“指数差”，空数组照填[]，保留[0]。严禁填入项间差。"""
+PROMPT = """逐项独立核对六个候选，允许同时命中。符合一条完整规则填1，否则0。缺条件不推断。只回JSON
+{"注意":0,"2E":0,"边缘":0,"谱系":0,"读写":0,"天赋":0,"delta":@DELTA@}
+?学习分心|生活分心\t注意：学习分心或生活分心≥3填1，明确排除ADHD或无注意问题才撤销。
+?!学习分心&!生活分心\t注意：分心未填，有其他他评分就暂列1，明确排除或无注意问题则0。
+?勾选计算|勾选遗忘|生活启动|生活收尾\t启动、分心、收尾分场景核。后段才错、丢物不等于学不会。
+?韦氏\t有{份}份韦氏。多份时2E和边缘都为0。仅一份按下两条。
+?韦氏\t2E：只查指数差，20及以上填1。
+?韦氏\t边缘：均值已给且低于90，并且最高指数低于100（实为{最高}，100不通过）。
+?!韦氏&应用题&数学档|!韦氏&应用题&数学小测\t2E：应用题≤3且数学档为0或1或小测为一半。
+?!韦氏&逻辑兴趣\t2E：逻辑兴趣≥8，同时应用题≥7或表达和听后处理均≥7。仅兴趣不够。
+?!韦氏&书写&计算&遗忘&读题&学习分心&听后处理&表达\t2E：任科3档或逻辑兴趣≥8，且执行差、读写较高分、执行第二高{执行}分别≥2、7、7。
+?!韦氏&概念&应用题&遗忘&逻辑兴趣&语文档&计算&表达&听后处理\t边缘：计算概念应用题表达听后遗忘最低≥7（实{最低}），读或写≥7，逻辑兴趣≤4，语文档≤1，数学档≤1或小测一半。仅丢物时不成立。
+?确诊 ASD／谱系\t谱系：已确认报告，填1。
+?作品复杂和细节&独立&分钟\t谱系：独立且分钟≥30且同件作品两分都≥8，较低分{作品}，7不够。
+?不参与游戏\t谱系：不参与游戏≥7，且坚持原样、校规、话题转换至少一项≥7。情绪抵触不算。
+?不参与游戏&兴趣专注&反复做\t谱系：不参与游戏≥7且兴趣专注、反复做均≥8。
+?话题转换&坚持原样&勾选话题转换|话题转换&对话回应|话题转换&协商玩法|话题转换&反复做&兴趣专注\t谱系：话题转换≥7且下列至少两组。①换题仍讲或回应/协商≤4（只讲兴趣不算）②坚持原样≥7伴纠正别人或校规/反复做≥7 ③兴趣专注与反复做均≥8。
+?确诊书写障碍|家长明确读写困难\t读写：已有明确反馈，填1。
+?读题&书写\t读写：两项均≥8，或低分≥5且高分≥7且读写最低减听说最高>0。三数{读写}。
+?勾选读题\t读写：读题≥8且至少勾2种，实勾{种}种。
+?勾选书写\t读写：书写≥8且同时字迹难辨和影响做题。仅慢不够。
+?勾选读题&勾选书写\t读写：勾漏读与影响做题，读题书写均≥5，表达或听后处理≤4也成立。
+?数学档&语文档&对话回应&协商玩法\t天赋：两科均3档，困难最高≤3（实{困难}），分心≤2，回应协商均≥6，前五项0。兴趣和优势不算困难。
+delta原样保留@DELTA@，不要代入问卷项间差。"""
 WORDS = ("注意", "2E", "边缘", "谱系", "读写", "天赋")
+
+
+def render_prompt(template, item):
+    """Use only input field presence, never scores or expected labels, to pick instructions."""
+
+    def active(key):
+        return key[1:] not in item if key.startswith("!") else key in item
+
+    # The prompts quote only numeric operands. Never pass text fields, labels or rule results.
+    def values(keys):
+        return [item[k] for k in keys.split() if type(item.get(k)) is int]
+
+    rw = values("读题 书写")
+    out = sorted(rw + values("学习分心 遗忘"))
+    gap = item.get("项间差", {})
+    broad = values("计算 概念 应用题 表达 听后处理 遗忘")
+    weak = values(
+        "计算 概念 应用题 读题 书写 听后处理 表达 遗忘 情绪 抵触 校规 坚持原样 学习启动 生活启动 学习分心 生活分心 学习收尾 生活收尾 话题转换"
+    )
+    scales = item.get("韦氏", [])
+    stats = {
+        "份": len(scales),
+        "最高": max(scales[0].values()) if len(scales) == 1 and scales[0] else "未知",
+        "最低": min(broad) if len(broad) == 6 else "未知",
+        "执行": [gap.get("执行第二高减理解中位数"), max(rw), out[-2]]
+        if len(out) == 4
+        else "未知",
+        "作品": max(
+            (min(pair) for pair in item.get("作品复杂和细节", [])), default="未知"
+        ),
+        "读写": [min(rw), max(rw), gap.get("读写最低减听说最高", "未知")]
+        if len(rw) == 2
+        else "未知",
+        "种": len(item.get("勾选读题", [])),
+        "困难": max(weak) if len(weak) == 19 else "未知",
+    }
+    lines = []
+    for line in template.splitlines():
+        if not line.startswith("?"):
+            lines.append(line)
+            continue
+        condition, text = line[1:].split("\t", 1)
+        if any(
+            all(active(k) for k in group.split("&")) for group in condition.split("|")
+        ):
+            lines.append(text.format_map(stats))
+    return "\n".join(lines).replace("@DELTA@", str(item["指数差"]))
 
 
 def normalize(response):
@@ -81,6 +142,8 @@ def packet(answers, reports=(), works=(), legacy=None):
         n = grade(answers, k)
         if n >= 0:
             out[j] = n
+    if level := quiz_level(answers):
+        out["数学小测"] = level
     for k in ITEMS:
         opts = [
             x for x in ITEMS[k]["choices"] if x in answers.get("detail", {}).get(k, [])

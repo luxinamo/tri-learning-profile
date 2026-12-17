@@ -141,6 +141,13 @@ def grade(d, k):
     return x if x < 4 else -1
 
 
+def quiz_level(d):
+    """Keep test completion categorical. No conversion to an exam score."""
+    if grade(d, "math") >= 0:
+        return None
+    return dict(zip(OPT["quiz"][:2], ("通常做完", "一半"))).get(d.get("quiz"))
+
+
 def classify(d, reports=(), works=(), *, legacy=None, model=None):
     from evidence import Evidence
 

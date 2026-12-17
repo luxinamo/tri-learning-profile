@@ -1,7 +1,7 @@
 """Find evidence in the agreed order. Never consult a previous group or a target."""
 
 from patterns import EXEC, MEMORY, ORDER, differences, joint, select
-from rules import FLAGS, NAMES, A, B, E, G, R, S, grade, need
+from rules import FLAGS, NAMES, A, B, E, G, R, S, grade, need, quiz_level
 from strategy import LEGACY, complete, manual_pair, model_types, report_fields
 
 
@@ -123,10 +123,14 @@ class Evidence:
         strong = logic or max(self.grades) == 3 or self.old.get("strength", False)
         self.audit["strength"] = strong
         semantic = logic and (hi("word") or hi("express") and hi("listen"))
-        oral = lo("word") and 0 <= self.grades[0] <= 1
+        quiz_half = quiz_level(self.d) == "一半"
+        low_math = 0 <= self.grades[0] <= 1 or quiz_half
+        oral = lo("word") and low_math
         uneven = self.patterns["uneven"]
         if semantic:
             self.sub = "偏爱逻辑推理，理解文字或组织语言较吃力"
+        elif oral and quiz_half:
+            self.sub = "应用题理解较顺，课堂小测只做完一半左右"
         elif oral:
             self.sub = "应用题理解顺畅，卷面成绩较低"
         elif uneven:
@@ -183,8 +187,8 @@ class Evidence:
                 )
                 and (hi("read") or hi("write"))
                 and lo("logic", 4)
-                and min(self.grades) >= 0
-                and max(self.grades) < 2
+                and low_math
+                and 0 <= self.grades[1] <= 1
             )
         e = semantic or oral or strong and (uneven or self.legacy is not None and heavy)
         if semantic:
@@ -195,8 +199,20 @@ class Evidence:
             )
             reason = self.describe("logic", "word", "express", "listen") + "。"
         elif oral:
-            self.cite(E, "应用题理解与数学成绩反差", ["word"], other=["math"])
-            reason = f"应用题困难 {self.s['word']} 分，数学成绩低于 70 分。"
+            self.cite(
+                E,
+                "应用题理解与小测完成量反差"
+                if quiz_half
+                else "应用题理解与数学成绩反差",
+                ["word"],
+                other=["quiz" if quiz_half else "math"],
+            )
+            level = (
+                "没有稳定数学成绩，数学课堂小测通常做完一半左右"
+                if quiz_half
+                else "数学成绩低于 70 分"
+            )
+            reason = f"应用题困难 {self.s['word']} 分，{level}。"
         elif e:
             assets = [k for k, n in zip(("math", "chinese"), self.grades) if n == 3]
             keys = ["logic"] if hi("logic", 8) else []
@@ -249,8 +265,10 @@ class Evidence:
                 "多领域困难且无强项",
                 keys,
                 [("forget", "常忘记所学")],
-                ["math", "chinese"],
+                ["quiz" if quiz_half else "math", "chinese"],
             )
+            if quiz_half:
+                b += "数学没有稳定成绩，小测通常做完一半左右。"
         return (e, reason), (broad, b)
 
     def spectrum(self):
@@ -264,7 +282,11 @@ class Evidence:
             hi("school") or hi("repeat") or self.has("rigid", "反复纠正别人")
         )
         repeated = hi("absorb", 8) and hi("repeat", 8)
-        adapt = hi("refuse") and lo("negotiate", 4) and hi("school")
+        # Strong game-selection evidence still needs an independent observation.
+        game_witness = [k for k in ("rigid", "school", "topic") if hi(k)]
+        if repeated:
+            game_witness.extend(["absorb", "repeat"])
+        game = hi("refuse") and bool(game_witness)
         art = next(
             (
                 w
@@ -295,15 +317,24 @@ class Evidence:
                     f"作品结构 {art['complexity']} 分、细节 {art['detail']} 分，家长记录独立投入 {self.d['artTime']} 分钟。",
                 )
             )
-            if not peer and FLAGS[1] not in self.flags:
+            if not (peer or game) and FLAGS[1] not in self.flags:
                 self.notes.append(
                     "作品只体现这次任务的投入，建议对照同伴互动和活动切换。"
                 )
         elif self.works:
             self.notes.append("作品未同时满足两项评分、独立完成和投入时间的条件。")
-        if (peer and (fixed or repeated)) or (
-            fixed and repeated and (hi("topic") or adapt)
-        ):
+        if game:
+            keys = ["refuse", *game_witness]
+            self.cite(S, "拒绝不喜欢的游戏并有独立表现", keys)
+            clues.append(
+                (
+                    "game",
+                    "不愿参加不喜欢的同伴游戏，另有"
+                    + self.describe(*game_witness)
+                    + "。",
+                )
+            )
+        if (peer and (fixed or repeated)) or (fixed and repeated and hi("topic")):
             keys = []
             opts = []
             if peer:
@@ -316,8 +347,6 @@ class Evidence:
                 keys += ["repeat", "absorb"]
             if fixed and repeated and hi("topic"):
                 keys.append("topic")
-            if fixed and repeated and adapt:
-                keys += ["refuse", "negotiate", "school"]
             self.cite(S, "互动与刻板重复", list(dict.fromkeys(keys)), opts)
             clues.append(
                 (

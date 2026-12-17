@@ -11,6 +11,9 @@ import sys
 import time
 from pathlib import Path
 
+# The packager embeds the same selector used in the app.
+from strategy import render_prompt  # freeze-selector
+
 SEAL = None
 MAX_BATCH = 170
 MODEL = "deepseek-flash"
@@ -81,6 +84,8 @@ def check_item(row, seal):
             require(type(v) is int and 0 <= v <= 10)
         elif key in ("数学档", "语文档"):
             require(type(v) is int and 0 <= v <= 3)
+        elif key == "数学小测":
+            require("数学档" not in row and v in ("通常做完", "一半"))
         elif key in seal["options"]:
             require(
                 row.get(key[2:])
@@ -215,7 +220,7 @@ def request_data(prompt, item):
             "thinking": {"type": "disabled"},
             "response_format": {"type": "json_object"},
             "messages": [
-                {"role": "system", "content": prompt},
+                {"role": "system", "content": render_prompt(prompt, item)},
                 {
                     "role": "user",
                     "content": json.dumps(
