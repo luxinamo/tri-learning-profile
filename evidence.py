@@ -1,0 +1,518 @@
+"""Find evidence in the agreed order. Never consult a previous group or a target."""
+
+from patterns import EXEC, MEMORY, ORDER, differences, joint, select
+from rules import FLAGS, NAMES, A, B, E, G, R, S, grade, need
+from strategy import LEGACY, complete, manual_pair, model_types, report_fields
+
+
+class Evidence:
+    def __init__(self, form, reports, works, legacy, model):
+        self.d = form
+        self.s = form["scores"]
+        self.choices = form.get("detail", {})
+        self.grades = [grade(form, k) for k in ("math", "chinese")]
+        if legacy is not None:
+            need(
+                isinstance(legacy, dict)
+                and set(legacy) <= LEGACY
+                and all(type(x) is bool for x in legacy.values()),
+                "请核对旧表选项",
+            )
+        self.legacy = legacy
+        self.old = legacy or {}
+        self.flags, self.blocks = report_fields(reports)
+        self.notes = []
+        self.support = {label: [] for label in ORDER}
+        self.works = works
+        self.art = False
+        self.sub = ""
+        self.source = "scale"
+        if self.blocks:
+            self.source = "verified" if len(self.blocks) == 1 else "conflict"
+        elif manual := manual_pair(form):
+            self.source = "manual"
+            self.blocks = [manual]
+        elif form.get("low") or form.get("high"):
+            self.notes.append(
+                "最高和最低项未能配对到同一版韦氏的两项主指数。请核对名称和分数。"
+            )
+        self.diff = differences(self.s)
+        self.patterns = joint(self.s, self.diff)
+        spans = [[min(x.values()), max(x.values())] for x in self.blocks]
+        self.audit = dict(
+            ability=self.source,
+            ranges=spans,
+            delta=[h - l for l, h in spans],
+            gap=list(self.diff.values()),
+            joint=self.patterns,
+        )
+        self.soft = [0] * 6
+        if model is not None:
+            self.check_model(model)
+
+    def check_model(self, model):
+        try:
+            model_types(model)
+        except ValueError:
+            self.audit["model"] = {"invalid": True}
+            return
+        same = model["delta"] == self.audit["delta"]
+        self.audit["model"] = {"deltaMatch": same, "signals": model["v"]}
+        if same:
+            self.soft = model["v"]
+
+    def high(self, k, n=7):
+        return self.s[k] is not None and self.s[k] >= n
+
+    def low(self, k, n=3):
+        return self.s[k] is not None and self.s[k] <= n
+
+    def has(self, k, value):
+        return value in self.choices.get(k, [])
+
+    def cite(self, label, rule, items=(), options=(), other=()):
+        # A witness must exist in this student's own answers. Unselected paths
+        # and values read only for the purpose of ruling something out do not count.
+        scores = [k for k in items if self.s[k] is not None]
+        chosen = [[k, opt] for k, opt in options if self.has(k, opt)]
+        self.support[label].append(
+            {"rule": rule, "items": scores, "options": chosen, "other": list(other)}
+        )
+
+    def describe(self, *keys):
+        return "、".join(
+            f"{NAMES[k]} {self.s[k]} 分" for k in keys if self.s[k] is not None
+        )
+
+    def attention(self):
+        observed = [self.s[k] for k in ("focus", "focusLife") if self.s[k] is not None]
+        self.no_attention = bool(
+            self.old.get("no_attention") or observed and max(observed) <= 2
+        )
+        if FLAGS[0] in self.flags or self.d.get("attention") == "明确排除":
+            self.audit["attention"] = "excluded"
+            return False, "材料或家长填写的评估结论明确排除 ADHD。"
+        if self.no_attention:
+            self.audit["attention"] = "no_difficulty"
+            return False, "他评未见明显分心。"
+        if not any(v is not None for v in self.s.values()):
+            self.audit["attention"] = "missing"
+            return False, "没有可用的他评分数。"
+        self.audit["attention"] = "candidate"
+        facts = self.describe("focus", "focusLife")
+        foc = [k for k in ("focus", "focusLife") if self.high(k, 3)]
+        self.cite(A, "他评分心" if foc else "默认候选", foc)
+        if self.patterns["distraction"]:
+            self.cite(
+                A, "分心与遗忘共同高于听说", ("focus", "forget", "express", "listen")
+            )
+            facts += f"，分心和遗忘均比表达、听后处理至少高 {self.diff[MEMORY]} 分"
+        if self.high("start") and self.high("startLife"):
+            self.cite(A, "跨情境启动", ("start", "startLife"))
+            facts += "，学习与生活都较难开始"
+        if self.high("finish") and self.high("finishLife"):
+            self.cite(A, "跨情境收尾", ("finish", "finishLife"))
+            facts += "，学习与生活都较难收尾"
+        return True, (
+            facts + "。" if observed else "未填分心项，按默认顺序暂列，需补问。"
+        )
+
+    def ability(self):
+        hi, lo = self.high, self.low
+        logic = hi("logic", 8) or self.old.get("logic", False)
+        strong = logic or max(self.grades) == 3 or self.old.get("strength", False)
+        self.audit["strength"] = strong
+        semantic = logic and (hi("word") or hi("express") and hi("listen"))
+        oral = lo("word") and 0 <= self.grades[0] <= 1
+        uneven = self.patterns["uneven"]
+        if semantic:
+            self.sub = "偏爱逻辑推理，理解文字或组织语言较吃力"
+        elif oral:
+            self.sub = "应用题理解顺畅，卷面成绩较低"
+        elif uneven:
+            self.sub = "理解和执行有落差"
+        elif logic:
+            self.sub = "偏爱规律与逻辑推理"
+        else:
+            self.sub = "分项表现不均衡"
+        if self.source == "conflict":
+            msg = "多份韦氏指数不一致，逐份保留，待核实版本和日期。"
+            self.notes.append(msg)
+            return (False, msg), (False, "不跨报告拼接主指数。")
+        if self.blocks:
+            ix = self.blocks[0]
+            high, low = max(ix.values()), min(ix.values())
+            gap = self.audit["delta"][0]
+            valid = complete(ix)
+            source = "家长手填" if self.source == "manual" else "已确认的韦氏主指数"
+            e = (
+                f"{source}最高 {high} 分，最低 {low} 分，相差 {gap} 分。"
+                if len(ix) >= 2
+                else "只核到一项主指数，不能比较。"
+            )
+            if valid:
+                b = f"{len(ix)} 项主指数齐全，最高 {high} 分，平均 {sum(ix.values()) / len(ix):g} 分。"
+            else:
+                b = "主指数不全，不能据此判断整体偏低。"
+                self.notes.append(b)
+            if self.source == "manual":
+                self.notes.append("最高和最低两项来自家长手填，未核原报告。")
+            self.cite(E, "同份韦氏差值", other=[self.source])
+            self.cite(B, "全部主指数", other=[self.source])
+            return (gap >= 20, e), (
+                valid and high < 100 and sum(ix.values()) < 90 * len(ix),
+                b,
+            )
+        material_only = bool(self.choices.get("forget")) and not self.has(
+            "forget", "常忘记所学"
+        )
+        heavy = self.patterns["heavy"] and not material_only
+        if self.legacy is not None:
+            broad = (
+                heavy
+                and not strong
+                and self.old.get("strengths_answered", False)
+                and 0 <= max(self.grades) < 3
+            )
+        else:
+            broad = (
+                not material_only
+                and all(
+                    hi(k)
+                    for k in ("calc", "concept", "word", "express", "listen", "forget")
+                )
+                and (hi("read") or hi("write"))
+                and lo("logic", 4)
+                and min(self.grades) >= 0
+                and max(self.grades) < 2
+            )
+        e = semantic or oral or strong and (uneven or self.legacy is not None and heavy)
+        if semantic:
+            self.cite(
+                E,
+                "推理兴趣与语义反差",
+                ["logic"] + (["word"] if hi("word") else ["express", "listen"]),
+            )
+            reason = self.describe("logic", "word", "express", "listen") + "。"
+        elif oral:
+            self.cite(E, "应用题理解与数学成绩反差", ["word"], other=["math"])
+            reason = f"应用题困难 {self.s['word']} 分，数学成绩低于 70 分。"
+        elif e:
+            assets = [k for k, n in zip(("math", "chinese"), self.grades) if n == 3]
+            keys = ["logic"] if hi("logic", 8) else []
+            if uneven:
+                output = ("write", "read", "focus", "forget")
+                core = ("calc", "express", "listen")
+                upper = sorted(self.s[k] for k in output)[-2]
+                lower = sorted(self.s[k] for k in core)[1]
+                keys.extend(
+                    k
+                    for k in output
+                    if self.s[k] >= upper or k in ("read", "write") and hi(k)
+                )
+                keys.extend(k for k in core if self.s[k] <= lower)
+            else:
+                keys.extend(["calc", "write", "express", "listen", "forget"])
+            self.cite(
+                E,
+                "执行与理解的四个交叉差" if uneven else "原表强项伴多项困难",
+                keys,
+                other=assets,
+            )
+            asset = (
+                "数学或语文达到 90 分档"
+                if max(self.grades) == 3
+                else "有逻辑兴趣或家长指出的强项"
+            )
+            reason = asset + (
+                f"，两项执行困难比两项理解困难至少高 {self.diff[EXEC]} 分。"
+                if uneven
+                else "，同时多项学习任务吃力。"
+            )
+        else:
+            reason = "还未同时看到明确强项和明显落差。"
+        b = (
+            "多项理解、表达和记忆任务都吃力，未见明确强项。"
+            if broad
+            else "各方面都困难且缺少强项的证据不足。"
+        )
+        if broad:
+            keys = ["calc", "express", "listen", "forget"]
+            if self.legacy is None:
+                keys += ["concept", "word", "logic"] + [
+                    k for k in ("write", "read") if hi(k)
+                ]
+            elif hi("write"):
+                keys.append("write")
+            self.cite(
+                B,
+                "多领域困难且无强项",
+                keys,
+                [("forget", "常忘记所学")],
+                ["math", "chinese"],
+            )
+        return (e, reason), (broad, b)
+
+    def spectrum(self):
+        hi, lo = self.high, self.low
+        peer = hi("topic") and (
+            lo("talk", 4)
+            or lo("negotiate", 4)
+            or self.has("topic", "别人换话题后仍接着讲")
+        )
+        fixed = hi("rigid") and (
+            hi("school") or hi("repeat") or self.has("rigid", "反复纠正别人")
+        )
+        repeated = hi("absorb", 8) and hi("repeat", 8)
+        adapt = hi("refuse") and lo("negotiate", 4) and hi("school")
+        art = next(
+            (
+                w
+                for w in self.works
+                if w.get("valid") is True
+                and all(
+                    type(w.get(k)) is int and 8 <= w[k] <= 10
+                    for k in ("complexity", "detail")
+                )
+            ),
+            None,
+        )
+        self.art = bool(
+            art
+            and self.d.get("solo") == "独立完成"
+            and (self.d.get("artTime") or 0) >= 30
+        )
+        self.audit["art"] = self.art
+        clues = []
+        if FLAGS[1] in self.flags:
+            self.cite(S, "已确认的谱系结论", other=["report"])
+            clues.append(("report", "已确认的报告明确记载谱系结论。"))
+        if self.art:
+            self.cite(S, "独立作品与实际投入", other=["art", "solo", "artTime"])
+            clues.append(
+                (
+                    "art",
+                    f"作品结构 {art['complexity']} 分、细节 {art['detail']} 分，家长记录独立投入 {self.d['artTime']} 分钟。",
+                )
+            )
+            if not peer and FLAGS[1] not in self.flags:
+                self.notes.append(
+                    "作品只体现这次任务的投入，建议对照同伴互动和活动切换。"
+                )
+        elif self.works:
+            self.notes.append("作品未同时满足两项评分、独立完成和投入时间的条件。")
+        if (peer and (fixed or repeated)) or (
+            fixed and repeated and (hi("topic") or adapt)
+        ):
+            keys = []
+            opts = []
+            if peer:
+                keys = ["topic"] + [k for k in ("talk", "negotiate") if lo(k, 4)]
+                opts.append(("topic", "别人换话题后仍接着讲"))
+            if fixed:
+                keys += ["rigid"] + [k for k in ("school", "repeat") if hi(k)]
+                opts.append(("rigid", "反复纠正别人"))
+            if repeated:
+                keys += ["repeat", "absorb"]
+            if fixed and repeated and hi("topic"):
+                keys.append("topic")
+            if fixed and repeated and adapt:
+                keys += ["refuse", "negotiate", "school"]
+            self.cite(S, "互动与刻板重复", list(dict.fromkeys(keys)), opts)
+            clues.append(
+                (
+                    "interaction",
+                    self.describe(*dict.fromkeys(keys)) + "。",
+                )
+            )
+        if self.legacy is not None and self.patterns["old_social"]:
+            self.cite(
+                S,
+                "原表情绪表达组合",
+                ["mood", "express", "read"]
+                + (
+                    ["calc"]
+                    if lo("calc", 4)
+                    else [k for k in ("write", "forget") if hi(k, 6)]
+                ),
+            )
+            clues.append(
+                ("legacy_pattern", "旧表情绪、表达与漏读符合原组合，需核同伴互动。")
+            )
+        self.audit["spectrum"] = clues[0][0] if clues else ""
+        return bool(clues), "".join(
+            t for _, t in clues
+        ) or "尚无明确报告，也未见互动与刻板重复的组合或符合条件的作品。"
+
+    def literacy(self):
+        hi, lo = self.high, self.low
+        if FLAGS[2] in self.flags:
+            key, txt = "writing_report", "已确认的报告明确记载书写障碍。"
+        elif self.old.get("reading"):
+            key, txt = "parent", "家长在原问卷中具体说明了读写困难。"
+        elif self.patterns["literacy"]:
+            key, txt = (
+                "pattern",
+                self.describe("write", "read", "express", "listen") + "。",
+            )
+        elif (
+            hi("write", 8)
+            and self.has("write", "影响做题")
+            and self.has("write", "字迹难辨")
+        ) or (hi("read", 8) and len(self.choices.get("read", [])) >= 2):
+            key, txt = (
+                "choices",
+                "家长勾选了"
+                + "、".join(
+                    self.choices.get("read", []) + self.choices.get("write", [])
+                )
+                + "。",
+            )
+        elif (
+            self.soft[4]
+            and hi("read", 5)
+            and hi("write", 5)
+            and self.has("read", "漏读")
+            and self.has("write", "影响做题")
+            and (lo("express", 4) or lo("listen", 4))
+        ):
+            key, txt = (
+                "paired_options_and_model",
+                "家长同时勾选漏读和书写影响做题，听说有相对轻松的一项，模型复核一致。",
+            )
+        else:
+            key, txt = "", "当前证据不足以单列读写困难。"
+        if key == "pattern":
+            keys = ["write", "read"]
+            if not (hi("read", 8) and hi("write", 8)):
+                keys += ["express", "listen"]
+            self.cite(R, "读写联合分差", keys)
+            txt = self.describe(*keys) + "。"
+        elif key == "choices":
+            if (
+                hi("write", 8)
+                and self.has("write", "影响做题")
+                and self.has("write", "字迹难辨")
+            ):
+                self.cite(
+                    R,
+                    "书写困难的具体表现",
+                    ["write"],
+                    [("write", "影响做题"), ("write", "字迹难辨")],
+                )
+            if hi("read", 8) and len(self.choices.get("read", [])) >= 2:
+                self.cite(
+                    R,
+                    "读题困难的具体表现",
+                    ["read"],
+                    [("read", x) for x in self.choices["read"]],
+                )
+            txt = (
+                "家长勾选了"
+                + "、".join(x[1] for item in self.support[R] for x in item["options"])
+                + "。"
+            )
+        elif key == "paired_options_and_model":
+            self.cite(
+                R,
+                "读写两项表现与模型核对",
+                ["read", "write"] + [k for k in ("express", "listen") if lo(k, 4)],
+                [("read", "漏读"), ("write", "影响做题")],
+                ["model"],
+            )
+        elif key:
+            self.cite(R, "报告或家长明确反馈", other=[key])
+        self.audit["reading"] = key
+        return bool(key), txt
+
+    def gift(self, others):
+        weak = [
+            k
+            for k in self.s
+            if k not in ("logic", "talk", "negotiate", "absorb", "repeat", "refuse")
+        ]
+        self.weak = weak
+        small = (
+            all(self.low(k) for k in weak)
+            and self.high("talk", 6)
+            and self.high("negotiate", 6)
+        )
+        if self.legacy is not None:
+            from patterns import NINE
+
+            small = all(self.low(k) for k in NINE)
+        ok = (
+            self.grades == [3, 3]
+            and self.no_attention
+            and small
+            and not any(others)
+            and self.source != "conflict"
+        )
+        if ok:
+            self.cite(
+                G,
+                "两科高分且未见明显困难",
+                weak + ["talk", "negotiate"] if self.legacy is None else NINE,
+                other=["math", "chinese"],
+            )
+        return ok, (
+            "两科均在 90 分档，学习与日常困难较少。"
+            if ok
+            else "未同时满足两科高分、各项困难轻且没有其他方向的条件。"
+        )
+
+    def decide(self):
+        # The order is executable. No candidate can terminate the following searches.
+        tests = [self.attention(), *self.ability(), self.spectrum(), self.literacy()]
+        tests.append(self.gift([v for v, _ in tests]))
+        bits = [int(x) for x, _ in tests]
+        tags = select(bits)
+        self.audit["signals"] = bits
+        self.audit["support"] = {k: self.support[k] for k in tags}
+        if "signals" in self.audit.get("model", {}):
+            self.audit["model"]["disagree"] = [
+                label
+                for label, x, y in zip(ORDER, self.audit["model"]["signals"], bits)
+                if x != y
+            ]
+        checks = [
+            dict(name=k, matched=bool(x), kept=k in tags, reason=reason)
+            for k, (x, reason) in zip(ORDER, tests, strict=True)
+        ]
+        self.audit["checks"] = checks
+        trace = [
+            next(row["reason"] for row in checks if row["name"] == k) for k in tags
+        ]
+        if E in tags:
+            trace.insert(tags.index(E) + 1, self.sub + "。")
+        if not tags:
+            trace.append("这次资料还不足以确定方向。可以先补充一项具体任务的表现。")
+        if self.has("calc", "前面算得好，后面正确率大幅下降"):
+            trace.append("把同样难度的计算分成两段，看看休息后正确率有没有恢复。")
+        if self.has("forget", "遗失物品") and not self.has("forget", "常忘记所学"):
+            self.notes.append("勾选了物品遗失，不能直接推断学过的内容记不住。")
+        if sum(v is None for v in self.s.values()) >= 8:
+            self.notes.append("多项表现尚不清楚，可以补充一次具体任务的表现。")
+        if (self.high("focus") or self.high("focusLife")) and tags != [A]:
+            self.notes.append("注意维持困难仍需支持，教学分组未把它另列一项。")
+        ordered = sorted(
+            [k for k in self.weak if self.high(k, 5)], key=lambda k: -self.s[k]
+        )
+        facts = [
+            self.describe(k)
+            + ("（" + "、".join(self.choices[k]) + "）" if self.choices.get(k) else "")
+            for k in ordered[:4]
+        ]
+        return dict(
+            types=tags,
+            sub=self.sub if E in tags else "",
+            evidence=trace,
+            flags=self.notes,
+            patterns=self.diff,
+            facts=facts,
+            report=sorted(self.flags),
+            art=self.art,
+            grades=self.grades,
+            version="2026.12.17.2",
+            steps=self.audit,
+        )

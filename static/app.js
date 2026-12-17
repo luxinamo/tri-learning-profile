@@ -166,7 +166,7 @@ function summary(d){
 }
 function review(){
   return summary(answers)+`<h3>附带材料（${files.length}）</h3>${files.map(f=>`<p>${esc(f.name)} · ${f.kind==='report'?'确认 '+f.parts.filter((_,i)=>verified.has(f.id+':'+i)).length+' 份提取结果':'作品'}</p>`).join('')}
-  <h3>个性化建议</h3>${box('ai','用 DeepSeek 根据去掉身份信息的答卷、成绩和已确认的材料分析结果生成学习建议（选填）。',answers.ai)}`
+  <h3>个性化建议</h3>${box('ai','同意用 DeepSeek 核对分型依据并生成学习建议。只发送去掉身份信息的评分、勾选、成绩和已确认的材料指标（选填）。',answers.ai)}`
 }
 function edit(){
   const body=[basics,ratings,()=>choice('goals','您希望孩子有哪些进步？（可多选）',opts.goals,true),attachments,review];
@@ -242,6 +242,20 @@ async function readRecord(id,section){
   recordTab=section||(current.demo?'answers':'result');
   await displayRecord()
 }
+function stepList(steps){
+  if(!staff||!Array.isArray(steps?.checks))return '';
+  const m=steps.model;
+  const review=!m?'本次仅按问卷和已确认的材料核对。':
+    m.invalid?'模型返回不完整，本次按原始证据计算。':
+    !m.deltaMatch?'模型回传的韦氏分差与原分项不符，本次按原分项计算。':
+    m.disagree?.length?'模型与规则的判断有差异，已按原始证据复核 '+m.disagree.join('、')+'。':'模型与规则的六项判断一致。';
+  const rows=steps.checks.map(item=>{
+    const status=item.kept?'已列入':!item.matched?'未列入':
+      item.name==='ADHD'?'已有其他方向':item.name==='边缘智力'&&steps.checks.some(c=>c.name==='谱系'&&c.kept)?'谱系优先':'已保留两项';
+    return `<li><b>${esc(item.name)}</b><span class="${item.kept?'kept':''}">${status}</span><p>${esc(item.reason)}</p></li>`;
+  });
+  return `<details class="checkSteps"><summary>逐项核对分型依据</summary><ol>${rows.join('')}</ol><p class="muted">${esc(review)}</p></details>`;
+}
 function resultBody(c){
   const r=c.result;
   const indices=Object.entries(c.verifiedReports?.[0]?.indices||{}).sort((a,b)=>b[1]-a[1]);
@@ -250,12 +264,13 @@ function resultBody(c){
   const notes=r.flags.filter(x=>!(c.demo&&x.startsWith('有报告未识别或未确认')));
   return `<div class="result"><h2>${r.types.map(x=>'<span>'+esc(friendly[x])+'</span>').join('')||'再观察几个具体情境'}</h2>
   ${spread}${r.evidence.filter(t=>!spread||!t.startsWith('已确认的韦氏主指数')).map(t=>`<p>${esc(t)}</p>`).join('')}</div>
+  ${stepList(r.steps)}
   ${r.facts.length?'<h3>这次较明显的表现</h3>'+r.facts.map(f=>`<p>${esc((c.demo?f.replace(/^计算 /,'原表数学综合 '):f).replace(/^(.+?) (\d+) 分（\1）$/,'$1 $2 分'))}</p>`).join(''):''}
   ${notes.map(t=>`<p class="note">${esc(t)}</p>`).join('')}
   ${c.demo?`<p class="muted">根据原表评分、档案里可核实的回答${indices.length?'和已确认的韦氏分项':''}计算。作品和其余附件只供核对。</p>`:''}
   ${r.plan?`<h3>可以这样试一次</h3><small>DeepSeek 生成的教学建议${r.comparison.length?' · '+esc(r.comparison.join(' / ')):''}</small><p>${esc(r.plan)}</p><p>${esc(r.observe)}</p>`:r.aiState==='未授权'?'':'<p class="muted">个性化建议暂未生成。</p>'}
   <h3>项间分差</h3><dl>${Object.entries(r.patterns).map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${v>0?'+':''}${v}</dd></div>`).join('')}</dl>
-  <p class="muted">正值表示前项评分较高。执行项取书写、读题、学习分心、遗忘，理解项取${c.demo?'原表数学综合':'计算'}、表达、听后处理。缺项不计算。</p>
+  <p class="muted">正值表示前项评分较高。执行项取书写、读题、学习分心、遗忘中第二高分。理解项取${c.demo?'原表数学综合':'计算'}、表达、听后处理的中位数。缺项不计算。</p>
   ${!staff&&!c.demo?button('删除本次记录及附件','remove','danger',c.id):''}`
 }
 function fullForm(c){

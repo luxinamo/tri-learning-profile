@@ -1,0 +1,115 @@
+"""Package anonymous questionnaire inputs for an isolated, one-shot model replay.
+
+Run this tool locally with SOURCE.json and a new DESTINATION directory. Only
+blind.json and run_blind.py belong on the managed worker. The generated worker
+takes --check (offline) or --execute (requires the managed credential).
+"""
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from rules import FLAGS, ITEMS, NAMES, W4, W5, validate
+from strategy import PROMPT, manual_pair
+from tools import runner_template as worker
+from tools.assess_profiles import blind, sha
+
+
+def check_source(row):
+    # Local keys are for pairing only. Never propagate even a random identifier.
+    if type(row) is not dict or not set(row) <= {
+        "key",
+        "answers",
+        "verifiedReports",
+        "works",
+    }:
+        raise ValueError("Unexpected row field")
+    d = row["answers"]
+    validate(d)
+    if any(d.get(k) not in ("", None) for k in ("dob", "med", "grade", "sex", "age")):
+        raise ValueError("Remove personal details before packaging")
+    if (d.get("highName") or d.get("lowName")) and not manual_pair(d):
+        raise ValueError("Unrecognized index pair")
+    reports = row.get("verifiedReports", [])
+    works = row.get("works", [])
+    if any(type(v) is not list or len(v) > 8 for v in (reports, works)):
+        raise ValueError("Invalid evidence list")
+    for report in reports:
+        if type(report) is not dict or not set(report) <= {"indices", "flags"}:
+            raise ValueError("Unexpected report field")
+        flags = report.get("flags", [])
+        if type(flags) is not list or not all(f in FLAGS for f in flags):
+            raise ValueError("Unexpected report flag")
+        if type(report.get("indices", {})) is not dict:
+            raise ValueError("Invalid indices")
+    for work in works:
+        if (
+            type(work) is not dict
+            or not set(work) <= {"valid", "complexity", "detail"}
+            or type(work.get("valid")) is not bool
+            or any(
+                type(v) is not int or not 0 <= v <= 10
+                for k, v in work.items()
+                if k != "valid"
+            )
+        ):
+            raise ValueError("Expected numeric artwork ratings only")
+
+
+def freeze(rows, destination, limit=worker.MAX_BATCH):
+    if type(limit) is not int or not 1 <= limit <= worker.MAX_BATCH:
+        raise ValueError("Invalid request limit")
+    if type(rows) is not list or not 1 <= len(rows) <= limit:
+        raise ValueError("Request count outside permitted range")
+    for row in rows:
+        check_source(row)
+    payload = blind(rows)
+    seal = {
+        "input": sha(payload),
+        "prompt": sha(PROMPT.encode()),
+        "n": len(rows),
+        "scores": list(NAMES.values()),
+        "options": {
+            "勾选" + NAMES[k]: v["choices"] for k, v in ITEMS.items() if v["choices"]
+        },
+        "flags": FLAGS,
+        "editions": [W4, W5],
+    }
+    worker.verify(payload, seal)
+    template = Path(worker.__file__).read_text(encoding="utf-8")
+    if template.count("SEAL = None") != 1:
+        raise ValueError("Runner template has changed")
+    code = template.replace("SEAL = None", "SEAL = " + repr(seal)).encode()
+    destination = Path(destination)
+    destination.mkdir(mode=0o700, exist_ok=False)
+    for name, content in (("blind.json", payload), ("run_blind.py", code)):
+        with os.fdopen(
+            os.open(destination / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600),
+            "wb",
+        ) as stream:
+            stream.write(content)
+    return worker.manifest(seal, code)
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("source", type=Path)
+    cli.add_argument("destination", type=Path)
+    cli.add_argument("--limit", type=int, default=worker.MAX_BATCH)
+    args = cli.parse_args()
+    try:
+        rows = worker.strict_json(args.source.read_bytes())
+        print(json.dumps(freeze(rows, args.destination, args.limit)))
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
+        cli.exit(
+            1,
+            "Packaging failed. Check the anonymous questionnaire, limit and destination.\n",
+        )
+
+
+if __name__ == "__main__":
+    main()

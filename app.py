@@ -23,7 +23,7 @@ from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-from advice import QA, artwork, credential, recommend
+from advice import QA, artwork, credential, inspect_evidence, recommend
 from rules import ROOT, classify, need, validate
 
 BASE = "/learning-profile/"
@@ -610,7 +610,8 @@ def submit(req: Request, d: dict):
                 works.extend(w for w in meta["parts"] if w)
     need(sum(f["size"] for f in files) <= 64 * MB, "每次评测的附件总计不可超过 64 MB。")
     need(sum(f["kind"] == "art" for f in files) <= 1, "请只选一件作品。")
-    result = classify(ans, reports, works)
+    model = inspect_evidence(ans, reports, works)
+    result = classify(ans, reports, works, model=model)
     if sum(len(f["parts"]) for f in files if f["kind"] == "report") > len(reports):
         result["flags"].append(
             "有报告未识别或未确认，已保留给老师查看，未用于自动分析。"
@@ -732,6 +733,7 @@ def read(req: Request, d: dict):
         if not staff:
             # Match indices stay on the stored report for teachers, including older reports.
             r["result"].pop("qa", None)
+            r["result"].pop("steps", None)
         return dict(**r, at=row["at"], name=unseal(row["name"]), id=row["id"])
 
 
@@ -916,7 +918,11 @@ def demo_read(row, d):
             )
         },
         "demo": True,
-        "result": {k: v for k, v in rec["result"].items() if k != "qa"},
+        "result": {
+            k: v
+            for k, v in rec["result"].items()
+            if k != "qa" and (k != "steps" or d.get("teacher") is True)
+        },
     }
 
 

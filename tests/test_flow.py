@@ -237,7 +237,12 @@ def test_full(monkeypatch):
     assert len(post(teacher, "history", search)["rows"]) == 1
     teacher_result = post(teacher, "read", dict(search, id=i))["result"]
     assert teacher_result["qa"]
-    assert {**parent_result, "qa": teacher_result["qa"]} == teacher_result
+    assert "steps" not in parent_result
+    assert len(teacher_result["steps"]["checks"]) == 6
+    assert list(teacher_result["steps"]["support"]) == ["2E"]
+    assert {
+        k: v for k, v in teacher_result.items() if k not in ("qa", "steps")
+    } == parent_result
     assert post(teacher, "qna") == advice.QA
     b = teacher.post(app.API + "read", json=dict(search, id=i, file=key))
     assert b.content == bundle
