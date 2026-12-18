@@ -22,6 +22,7 @@ os.environ.update(
     PROFILE_DATA=str(d),
     PROFILE_KEY_FILE=str(d / "key"),
     PROFILE_ORIGIN="https://testserver",
+    PROFILE_TEACHER_LOGIN_URL="",
     PROFILE_TEACHER_VERIFY_URL="http://127.0.0.1:8166/verify",
     PROFILE_TEACHER_VERIFY_TOKEN_FILE=str(d / "key"),
 )
@@ -133,6 +134,18 @@ def client():
         app.app,
         base_url="https://testserver",
         headers={"Origin": app.ORIGIN, "X-Profile": "1", "X-Profile-View": "roles-v1"},
+    )
+
+
+def teacher_reply(t):
+    local = "pie_teacher_id" in t
+    return dict(
+        schema_version=1, teacher=t,
+        principal=dict(
+            source="pie_local" if local else "stuhub",
+            subject="local:pie:" + t["pie_teacher_id"] if local else f"stuhub:{t['stuhub_teacher_id']}",
+            name=t["name"], epoch=t["epoch"], eligible=True, browser_verified=True,
+        ),
     )
 
 
@@ -249,7 +262,7 @@ def test_full(monkeypatch):
         for table in ("owners", "records", "events", "sessions", "limits", "devices"):
             assert all(number not in str(tuple(r)) for r in con.execute(f"SELECT * FROM {table}"))
     post(teacher, "teacher", {"login": "test"}, 403)
-    teacher.cookies.set("pie_web_browser", "registered")
+    teacher.cookies.set("pie_web_browser", "a" * 43)
     data = dict(
         stuhub_teacher_id=15,
         epoch=1,
@@ -260,10 +273,10 @@ def test_full(monkeypatch):
     )
 
     def bridge(*args, **kwargs):
-        assert kwargs["json"]["browser"] == "registered"
+        assert kwargs["json"]["browser"] == "a" * 43
         return httpx.Response(
             200,
-            json={"teacher": data},
+            json=teacher_reply(data),
             request=httpx.Request("POST", "http://localhost"),
         )
 
@@ -472,13 +485,141 @@ def test_entry_brand_and_motion():
         validate(dict(answer(), accept=False))
 
 
+@pytest.fixture
+def teacher_service(monkeypatch, tmp_path):
+    login_url = "http://127.0.0.1:8121/v1/teacher-login"
+    verify_url = os.environ["PROFILE_TEACHER_VERIFY_URL"]
+    (tmp_path / "teacher-login").write_text("synthetic-login")
+    monkeypatch.setenv("PROFILE_TEACHER_LOGIN_URL", login_url)
+    monkeypatch.delenv("PROFILE_TEACHER_LOGIN_TOKEN_FILE", raising=False)
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(tmp_path))
+    reply = teacher_reply(dict(
+        stuhub_teacher_id=15, name="合成教师", epoch=1, active=True,
+        blocked=False, is_employed=True,
+    ))
+    calls = []
+
+    def bridge(url, **kwargs):
+        assert url in (login_url, verify_url)
+        enrolling = url == login_url
+        secret = "synthetic-login" if enrolling else (d / "key").read_text()
+        assert kwargs["headers"]["Authorization"] == "Bearer " + secret
+        assert kwargs["trust_env"] is False
+        calls.append(("login" if enrolling else "verify", kwargs["json"]))
+        return httpx.Response(200, json=reply)
+
+    monkeypatch.setattr(app.httpx, "post", bridge)
+    c = client()
+    c.headers["X-Profile-IP"] = "192.0.2.123"
+    return c, calls, reply
+
+
+def test_teacher_can_start_at_assessment_site(teacher_service):
+    c, calls, reply = teacher_service
+    c.get(app.BASE)
+    assert not c.cookies.get(app.BROWSER_COOKIE)
+    entry = c.get(app.BASE + "teacher/")
+    cookie = entry.headers["set-cookie"]
+    assert all(v in cookie for v in ("HttpOnly", "Secure", "SameSite=strict", "Path=/;"))
+    browser = c.cookies[app.BROWSER_COOKIE]
+    assert len(browser) == 43
+    assert "set-cookie" not in c.get(app.BASE + "teacher/").headers
+    post(c, "guide", code=401)
+    assert not calls
+    name = "Teacher+1@example.test"
+    request = {"login": name, "browser": browser}
+    result = post(c, "teacher", {"login": "  " + name + " ", "browser": "fake", "role": "admin"})
+    assert result["name"] == "合成教师" and browser not in str(result)
+    post(c, "guide")
+    post(c, "history", {"teacher": True, "recent": True})
+    assert calls == [("login", request), ("verify", request), ("verify", request)]
+    reply["teacher"]["epoch"] = reply["principal"]["epoch"] = 2
+    post(c, "qna", code=403)
+    reply["teacher"]["epoch"] = reply["principal"]["epoch"] = 1
+    reply["teacher"]["stuhub_teacher_id"] = 16
+    reply["principal"]["subject"] = "stuhub:16"
+    post(c, "guide", code=403)
+    assert all(k == "verify" for k, _ in calls[1:])
+
+
+def test_teacher_login_waits_for_browser_cookie(teacher_service):
+    c, calls, _ = teacher_service
+    c.get(app.BASE + "teacher/", headers={"Sec-Fetch-Site": "cross-site"})
+    assert not c.cookies.get(app.BROWSER_COOKIE)
+    data = {"login": "合成教师"}
+    assert c.post(app.API + "teacher", json=data, headers={"Origin":"https://example.net"}).status_code == 403
+    assert not calls and not c.cookies.get(app.BROWSER_COOKIE)
+    for _ in range(2):
+        c.cookies.clear()
+        r = post(c, "teacher", data, 428)
+        assert "Cookie" in r["detail"] and not c.cookies.get("lp_teacher")
+    assert not calls
+    post(c, "teacher", data)
+    assert len(calls) == 1
+    assert calls[0] == ("login", dict(data, browser=c.cookies[app.BROWSER_COOKIE]))
+    c.cookies.delete(app.BROWSER_COOKIE)
+    post(c, "guide", code=403)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("change", [
+    {"subject": "stuhub:16"}, {"source": "pie_local"}, {"browser_verified": False},
+    {"eligible": 1}, {"name": "另一位"}, {"epoch": True}, {"epoch": 2},
+])
+def test_login_rejects_unverified_or_mismatched_principal(teacher_service, change):
+    c, calls, reply = teacher_service
+    reply["principal"].update(change)
+    c.get(app.BASE + "teacher/")
+    post(c, "teacher", {"login": "合成教师"}, 503)
+    assert not c.cookies.get("lp_teacher") and len(calls) == 1
+
+
+def test_teacher_login_service_outage_no_fallback(teacher_service, monkeypatch):
+    c, _, _ = teacher_service
+    c.get(app.BASE + "teacher/")
+    requests = []
+
+    def unavailable(url, **kwargs):
+        requests.append(url)
+        raise httpx.TimeoutException("connect")
+
+    monkeypatch.setattr(app.httpx, "post", unavailable)
+    post(c, "teacher", {"login": "合成教师"}, 503)
+    assert requests == [os.environ["PROFILE_TEACHER_LOGIN_URL"]]
+    assert not c.cookies.get("lp_teacher")
+
+
+def test_teacher_login_uses_service_decision_only(teacher_service, monkeypatch):
+    c, _, _ = teacher_service
+    c.get(app.BASE + "teacher/")
+    url = os.environ["PROFILE_TEACHER_LOGIN_URL"]
+    seen = []
+    for name, status, error, text in (
+        ("合成教师", 409, "teacher_login_ambiguous", "登记邮箱"),
+        ("local@example.test", 403, "teacher_forbidden", "核对姓名"),
+        ("lux", 403, "browser_unregistered", "原来登录过"),
+        ("合成教师", 403, "browser_limit", "上限"),
+    ):
+        def denial(endpoint, **kwargs):
+            seen.append(endpoint)
+            return httpx.Response(status, json={"error": error})
+
+        monkeypatch.setattr(app.httpx, "post", denial)
+        detail = post(c, "teacher", {"login": name}, status)["detail"]
+        assert text in detail and "学生库" not in detail
+        assert not c.cookies.get("lp_teacher")
+    assert seen == [url] * 4
+
+
 def test_teacher_login_help(monkeypatch):
     c = client()
     payload = {"login": "test@example.org"}
     assert post(c, "teacher", payload, 403)["detail"] == app.BROWSER_HELP
-    c.cookies.set("pie_web_browser", "registered")
+    c.cookies.set("pie_web_browser", "b" * 43)
     cases = [
-        (403, "browser_unregistered", 403, "学生库"),
+        (403, "browser_unregistered", 403, "浏览器未通过验证"),
+        (403, "browser_limit", 403, "浏览器数量已达上限"),
+        (403, "teacher_login_inactive", 403, "评测权限"),
         (403, "teacher_forbidden", 403, "核对姓名"),
         (409, "teacher_login_ambiguous", 409, "同名"),
         (409, "teacher_email_ambiguous", 409, "多个账号"),
@@ -496,6 +637,7 @@ def test_teacher_login_help(monkeypatch):
         result = post(c, "teacher", payload, public_code)
         assert message in result["detail"]
         assert error not in result["detail"]
+        assert "学生库" not in result["detail"]
         assert not c.cookies.get("lp_teacher")
 
 
@@ -511,7 +653,7 @@ def test_verified_local_teacher_and_revocation(monkeypatch):
         blocked=False,
         local_approved=True,
     )
-    response = {"teacher": local}
+    response = teacher_reply(local)
 
     def verify(*args, **kwargs):
         assert kwargs["json"]["login"] == "lux"
@@ -519,7 +661,7 @@ def test_verified_local_teacher_and_revocation(monkeypatch):
 
     monkeypatch.setattr(app.httpx, "post", verify)
     assert post(c, "teacher", login, 403)["detail"] == app.LOCAL_BROWSER_HELP
-    c.cookies.set("pie_web_browser", "approved-browser")
+    c.cookies.set("pie_web_browser", "c" * 43)
     login_reply = post(c, "teacher", login)
     assert login_reply["name"] == "lux" and login_reply["roleNames"]["2E"] == "驯兽师"
     assert app.teacher_subject("lux", local) == "local:pie:" + local["pie_teacher_id"]
@@ -535,11 +677,11 @@ def test_verified_local_teacher_and_revocation(monkeypatch):
         dict(identity_source="other"),
         dict(name="another"),
     ]:
-        response["teacher"] = {**local, **change}
+        response = teacher_reply({**local, **change})
         post(c, "qna", code=403)
         post(c, "history", search, 403)
-    response["teacher"] = local
-    c.cookies.set("pie_web_browser", "changed-browser")
+    response = teacher_reply(local)
+    c.cookies.set("pie_web_browser", "d" * 43)
     post(c, "history", search, 403)
     post(c, "exit", {"teacher": True})
     post(c, "qna", code=401)

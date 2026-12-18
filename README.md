@@ -2,7 +2,7 @@
 
 [家长评测](https://tri.havingstar.com/learning-profile/) · [教师查记录](https://tri.havingstar.com/learning-profile/teacher/) · [分型说明](https://tri.havingstar.com/learning-profile/teacher/#guide) · [家长问答](https://tri.havingstar.com/learning-profile/teacher/#qna) · [查看线上版本](https://tri.havingstar.com/learning-profile/health)
 
-家长提交问卷、报告和作品，登录后先看角色，再看历史量表。教师登录后查看真实分型、角色、答卷、材料和六步判断。评测记录独立保存，不回写铁三角学生档案、Dashboard 或家长群。
+家长提交问卷、报告和作品，登录后先看角色，再看历史量表。在册老师直接用姓名或登记邮箱登录教师后台，查看真实分型、角色、答卷、材料和六步判断。评测记录独立保存，不回写铁三角学生档案、Dashboard 或家长群。
 
 ## 本机在哪里
 

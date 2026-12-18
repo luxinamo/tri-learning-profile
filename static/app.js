@@ -46,10 +46,13 @@ async function api(url,data={},blob=false,signal){
   const r=await fetch('api/'+url,{signal,method:'POST',headers:{'X-Profile':'1','X-Profile-View':'roles-v1',...(contextToken?{'X-Profile-Context':contextToken}:{}),...(fd?{}:{'Content-Type':'application/json'})},body:fd?data:JSON.stringify(data)});
   if(!r.ok){
     const err=await r.json().catch(()=>({}));
+    const error=new Error(err.detail|| (r.status===413?'文件过大，请缩小后重试。':'请求未完成，请稍后重试。'));
+    error.status=r.status;
     if(!['enter','teacher'].includes(url)&&(r.status===401||(staff&&[403,409,503].includes(r.status)))){
-      user='';contextToken='';current=null;started=false;answers=null;files=[];phone='';historyRows=[];qa=null;returnPage=null;login()
+      user='';contextToken='';current=null;started=false;answers=null;files=[];phone='';historyRows=[];qa=null;returnPage=null;login();
+      if(staff)showLoginError(error)
     }
-    throw Error(err.detail|| (r.status===413?'文件过大，请缩小后重试。':'请求未完成，请稍后重试。'));
+    throw error;
   }
   if(['teacher','enter'].includes(url))contextToken=r.headers.get('X-Profile-Context')||'';
   return blob?r.blob():r.json();
@@ -64,14 +67,43 @@ function login(){
     </div>
     <form id="login" class="entryForm">
     <h2>${staff?'教师登录':'家长登录'}</h2>
-    ${staff?`<label>教师姓名或邮箱<input name="login" required maxlength="254" autocomplete="username" aria-describedby="loginError"></label>
+    ${staff?`<label>教师姓名或邮箱<input name="login" required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="loginError"></label>
     <p id="loginError" role="alert" tabindex="-1"></p>`:`<label>家长手机号<input type="tel" name="phone" inputmode="numeric" pattern="1[3-9][0-9]{9}" autocomplete="tel-national" maxlength="11" required placeholder="11 位手机号"></label>
     <label>孩子昵称<input name="nickname" required maxlength="28" placeholder="请输入孩子昵称" autocomplete="off"></label><p id="loginError" role="alert" tabindex="-1"></p>`}
-    <button class="primary full" type="submit">${staff?'进入查询站':'进入评测页'} <span aria-hidden="true">→</span></button>
+    <button class="primary full" type="submit">${staff?'登录':'进入评测页'} <span aria-hidden="true">→</span></button>
     </form></section>`);
   if(window.startProfileMotion)stopMotion=window.startProfileMotion($('.art'));
   else $('.art').innerHTML='<img alt="" src="assets/orbit.webp">';
-  $('#login')?.addEventListener('input',()=>{$('#loginError').textContent=''})
+  $('#login').addEventListener('input',e=>{
+    $('#loginError').textContent='';e.target.removeAttribute('aria-invalid')
+  })
+}
+function showLoginError(error){
+  const field=$('#loginError'),input=$('#login input[name=login]');
+  if(!field)return;
+  field.textContent=error.message;
+  if(input&&[409,422].includes(error.status)){
+    input.setAttribute('aria-invalid','true');
+    input.focus();input.select()
+  }else field.focus()
+}
+async function teacherLogin(f,d){
+  const submit=f.querySelector('button[type=submit]'),label=submit.firstChild;
+  const text=label.textContent;
+  f.setAttribute('aria-busy','true');label.textContent='正在登录…';
+  $('#loginError').textContent='';
+  try{
+    const login=d.login.trim();
+    if(!login)throw Object.assign(new Error('请输入教师姓名或邮箱。'),{status:422});
+    try{return await api('teacher',{login})}
+    catch(error){
+      // The first request only set the browser cookie. Never retry a denial.
+      if(error.status!==428)throw error;
+      return await api('teacher',{login})
+    }
+  }finally{
+    f.removeAttribute('aria-busy');label.textContent=text
+  }
 }
 function queryScope(value){
   if(!value)return {recent:true};
@@ -837,15 +869,15 @@ async function run(fn){
  const active=main.firstElementChild;
  if(active)active.inert=true;
  nav.inert=true;
- let failure='';
+ let failure;
  try{await fn()}catch(e){
    const offline=e.message==='Failed to fetch'||(e instanceof TypeError&&staff&&$('#login'));
-   failure=offline?'连接中断，请检查网络后重试。':e.message;
+   failure=offline?new Error('连接中断，请检查网络后重试。'):e;
  }finally{busy=false;if(active)active.inert=false;nav.inert=false;if(failure)active?.querySelector('.invalid select:has(option[value=""]:checked),select.invalid,input.invalid,.invalid .parts:not([hidden]) input,.invalid input')?.focus({preventScroll:true})}
  if(failure){
    const field=$('#loginError');
-   if(field){field.textContent=failure;field.focus()}
-   else message(failure,true);
+   if(field){if(field.textContent!==failure.message)showLoginError(failure)}
+   else message(failure.message,true);
  }
 }
 let searchRun=0;
@@ -876,7 +908,7 @@ document.addEventListener('submit',e=>{
  if(staff&&f.id==='search'){search(d.phone);return}
  run(async()=>{
   if(f.id==='login'){
-    const res=await api(staff?'teacher':'enter',d);
+    const res=staff?await teacherLogin(f,d):await api('enter',d);
     if(staff){roleNames=res.roleNames||{};groups=Object.keys(roleNames)} user=res.name;if(!staff||!openAfterLogin)await home();
 
     if(staff&&openAfterLogin){

@@ -238,14 +238,22 @@ def session(req, resp, role, sub, info):
     resp.headers["X-Profile-Context"] = digest("context:" + tok)
 
 
-BROWSER_HELP = "请在这个浏览器里用本人账号登录学生库，再回到这里重试。"
-LOCAL_BROWSER_HELP = (
-    "请用原来已登记的浏览器登录学生库，再回来重试。新设备请联系管理员。"
-)
-TEACHER_HELP = (
-    "未能确认教师身份。请核对姓名或改用登记邮箱。仍无法登录，请联系管理员核对账号。"
-)
+BROWSER_COOKIE = "pie_web_browser"
+BROWSER_VALUE = re.compile(r"[A-Za-z0-9_-]{43}")
+BROWSER_HELP = "当前浏览器未通过验证。请重新登录，仍无法登录时请联系管理员。"
+COOKIE_HELP = "浏览器没有保存登录信息。请允许本站使用 Cookie，刷新页面后重试。"
+LOCAL_BROWSER_HELP = "请用原来登录过的浏览器。更换设备请联系管理员。"
+TEACHER_HELP = "请核对姓名或邮箱。若填写无误，请联系管理员核对教师权限。"
+BROWSER_LIMIT = "浏览器数量已达上限。请用原来登录过的浏览器，或联系管理员重置。"
 VERIFY_DOWN = "教师登录服务暂时不可用，请稍后重试。"
+
+
+def issue_browser(response):
+    # This only establishes cookie support. It does not reserve a teacher slot.
+    response.set_cookie(
+        BROWSER_COOKIE, uid(), max_age=34560000, path="/",
+        secure=secure, httponly=True, samesite="strict",
+    )
 
 
 def teacher_subject(login, teacher):
@@ -278,22 +286,28 @@ def teacher_subject(login, teacher):
         and type(ident) is int
         and ident > 0
         and t.get("is_employed") is True
-        and str(t.get("epoch", "")).strip()
-        and t.get("epoch") is not None,
+        and type(t.get("epoch")) is int
+        and t["epoch"] >= 0,
         403,
         TEACHER_HELP,
     )
     return str(ident)
 
 
-def verify_teacher(req, login):
-    browser = req.cookies.get("pie_web_browser", "")
+def verify_teacher(req, login, *, register=False):
+    browser = req.cookies.get(BROWSER_COOKIE, "")
     browser_help = LOCAL_BROWSER_HELP if login == "lux" else BROWSER_HELP
-    check(browser, 403, browser_help)
+    check(BROWSER_VALUE.fullmatch(browser), 403, browser_help)
     try:
-        token = credential("PROFILE_TEACHER_VERIFY_TOKEN_FILE", "teacher-verify-token")
+        if register:
+            url = os.environ["PROFILE_TEACHER_LOGIN_URL"]
+            token = credential("PROFILE_TEACHER_LOGIN_TOKEN_FILE", "teacher-login")
+        else:
+            url = os.environ["PROFILE_TEACHER_VERIFY_URL"]
+            token = credential("PROFILE_TEACHER_VERIFY_TOKEN_FILE", "teacher-verify-token")
+        check(token, 503, VERIFY_DOWN)
         resp = httpx.post(
-            os.environ["PROFILE_TEACHER_VERIFY_URL"],
+            url,
             headers={"Authorization": "Bearer " + token},
             json={"login": login, "browser": browser},
             timeout=7,
@@ -304,17 +318,37 @@ def verify_teacher(req, login):
             if resp.status_code == 403:
                 if code == "browser_unregistered":
                     raise HTTPException(403, browser_help)
+                if code == "browser_limit":
+                    raise HTTPException(403, BROWSER_LIMIT)
+                if code == "teacher_login_inactive":
+                    raise HTTPException(403, "此账号暂未开通评测权限，请联系管理员。")
                 if code == "teacher_forbidden":
                     raise HTTPException(403, TEACHER_HELP)
             elif code == "teacher_email_ambiguous":
                 raise HTTPException(409, "这个邮箱对应多个账号，请联系管理员核对邮箱。")
             elif code == "teacher_login_ambiguous":
-                raise HTTPException(409, "有同名教师，请改用本人登记的邮箱登录。")
-        # Only the adapter can send this 401/404. Neither is a teacher denial.
+                raise HTTPException(409, "有同名老师，请改用登记邮箱登录。")
+        if resp.status_code == 429:
+            raise HTTPException(429, "登录尝试次数较多，请稍后重试。")
         if resp.status_code != 200:
             raise HTTPException(503, VERIFY_DOWN)
-        t = resp.json()["teacher"]
-        return teacher_subject(login, t), dict(
+        data = resp.json()
+        t, p = data["teacher"], data["principal"]
+        ident = teacher_subject(login, t)
+        local = ident.startswith("local:pie:")
+        # Keep the established vault subject for existing sessions and audit history.
+        check(
+            type(data["schema_version"]) is int and data["schema_version"] == 1
+            and p["source"] == ("pie_local" if local else "stuhub")
+            and p["subject"] == (ident if local else "stuhub:" + ident)
+            and p["eligible"] is True and p["browser_verified"] is True
+            and type(p["epoch"]) is int and p["epoch"] == t["epoch"]
+            and isinstance(p["name"], str) and p["name"].strip()
+            and p["name"] == t["name"],
+            503,
+            VERIFY_DOWN,
+        )
+        return ident, dict(
             login=login, name=t["name"], epoch=str(t["epoch"]), browser=digest(browser)
         )
     except HTTPException:
@@ -367,9 +401,22 @@ def health():
 
 
 @app.get(BASE)
-@app.get(BASE + "teacher/")
 def front():
     return FileResponse(ROOT / "static/index.html")
+
+
+@app.get(BASE + "teacher/")
+def teacher_front(req: Request):
+    response = front()
+    # A cross-site navigation can omit an existing Strict cookie. In that case
+    # wait for the same-origin login request before considering a new one.
+    if (
+        os.getenv("PROFILE_TEACHER_LOGIN_URL")
+        and not req.cookies.get(BROWSER_COOKIE)
+        and req.headers.get("sec-fetch-site") != "cross-site"
+    ):
+        issue_browser(response)
+    return response
 
 
 @app.get(BASE + "assets/{filename}")
@@ -442,7 +489,17 @@ def teacher(req: Request, d: dict):
     need(isinstance(d.get("login"), str), "请输入教师姓名或邮箱。")
     name = d["login"].strip()
     need(1 <= len(name) <= 254, "请输入教师姓名或邮箱。")
-    ident, info = verify_teacher(req, name)
+    need(name.isprintable() and not name.isdecimal(), "请输入教师姓名或邮箱。")
+    if os.getenv("PROFILE_TEACHER_LOGIN_URL"):
+        if not BROWSER_VALUE.fullmatch(req.cookies.get(BROWSER_COOKIE, "")):
+            # No registration until a same-origin request returns the cookie.
+            response = JSONResponse({"detail": COOKIE_HELP}, 428)
+            issue_browser(response)
+            return response
+        ident, info = verify_teacher(req, name, register=True)
+    else:
+        # Older deployments support verification of an existing browser only.
+        ident, info = verify_teacher(req, name)
     resp = JSONResponse(
         {"name": info["name"], "roleNames": {k: v[0] for k, v in ROLES.items()}}
     )
