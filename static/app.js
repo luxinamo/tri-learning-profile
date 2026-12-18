@@ -41,9 +41,9 @@ function draw(html){
   window.scrollTo(0,0);message('');
 }
 function message(s,error=false){live.textContent=s;live.className=error?'error':'';if(error)window.liveTimer=setTimeout(()=>{live.textContent=''},5200)}
-async function api(url,data={},blob=false){
+async function api(url,data={},blob=false,signal){
   const fd=data instanceof FormData;
-  const r=await fetch('api/'+url,{method:'POST',headers:{'X-Profile':'1','X-Profile-View':'roles-v1',...(contextToken?{'X-Profile-Context':contextToken}:{}),...(fd?{}:{'Content-Type':'application/json'})},body:fd?data:JSON.stringify(data)});
+  const r=await fetch('api/'+url,{signal,method:'POST',headers:{'X-Profile':'1','X-Profile-View':'roles-v1',...(contextToken?{'X-Profile-Context':contextToken}:{}),...(fd?{}:{'Content-Type':'application/json'})},body:fd?data:JSON.stringify(data)});
   if(!r.ok){
     const err=await r.json().catch(()=>({}));
     if(!['enter','teacher'].includes(url)&&(r.status===401||(staff&&[403,409,503].includes(r.status)))){
@@ -596,70 +596,170 @@ function importedMaterials(c){
       <p>${esc(c.answers.solo||'完成方式不清楚')}　${c.answers.artTime?esc(c.answers.artTime)+' 分钟':'用时不清楚'}</p></article>`)
   }
   if(!c.files.length)return parts.join('')||'<p>本次没有可核对的作品或报告记录。</p>';
-  const options=c.files.map((f,i)=>{
-    const tags=[f.dx?'诊断报告':'',f.iq?'智商评测':''].filter(Boolean);
-    return `<option value="${i}">${esc(f.name)}${tags.length?' · '+tags.join(' / '):''}</option>`
+  const groups=[['report','评估报告','份'],['art','孩子的作品','件']].map(([kind,title,unit])=>{
+    const entries=c.files.filter(f=>f.kind===kind);
+    if(!entries.length)return '';
+    const tiles=entries.map((f,i)=>{
+      const n=c.files.indexOf(f);
+      const number=f.name.match(/(?:报告|作品)(\d+)\./)?.[1]||i+1;
+      const label=(kind==='report'?'报告':'作品')+' '+number;
+      const count=f.pages>1?`<small>${f.pages} 页</small>`:'';
+      const tag=[f.dx?'诊断':'',f.iq?'智测':''].filter(Boolean).join(' · ');
+      return `<button type="button" class="materialThumb" data-index="${n}" title="${esc(f.name)}" aria-label="查看${label} ${esc(tag)}">
+        <span class="thumbImage"><span>加载中…</span>${count}</span>
+        <span class="thumbLabel">${label}${tag?`<em>${tag}</em>`:''}</span></button>`
+    }).join('');
+    return `<section class="materialGroup"><h3>${title}<small>${entries.length} ${unit}</small></h3><div class="thumbGrid">${tiles}</div></section>`
   }).join('');
-  const count=kind=>c.files.filter(f=>f.kind===kind).length;
-  return `<section class="originals"><div class="line"><h3>报告 ${count('report')} 份　作品 ${count('art')} 件</h3><div id="downloadOriginal"></div></div>
-    <div class="filePicker"><button id="prevFile" class="outline" aria-label="上一件">←</button>
-      <select id="pickFile" aria-label="选择作品或报告">${options}</select>
-      <button id="nextFile" class="outline" aria-label="下一件">→</button></div>
-    <div class="line sheetNav"><span class="muted" id="fileNumber"></span>
-      <div id="pageTools"><button id="prevSheet">上一页</button><span id="sheetNumber"></span><button id="nextSheet">下一页</button></div>
-    </div>
-    <div id="originalView" aria-live="polite"></div></section>
-    ${parts.length?'<h3>本次分型使用的记录</h3>'+parts.join(''):''}`
+  return `<div class="originals">${groups}</div>${parts.length?'<h3>本次分型使用的记录</h3>'+parts.join(''):''}`
 }
-function loadOriginals(c,documentType){
-  const select=$('#pickFile'), target=$('#originalView');
-  let active='',version=0,page=1;
+
+// A detail view owns its dialog and URLs. Do not keep decrypted media across records.
+function imageViewer(){
+  const dialog=document.createElement('dialog');
+  dialog.className='photoViewer';
+  dialog.setAttribute('aria-labelledby','photoTitle');
+  dialog.innerHTML=`<div class="photoHead"><b id="photoTitle"></b><div id="downloadOriginal"></div>
+      <button class="closePhoto" aria-label="关闭大图" autofocus>×</button></div>
+    <div class="photoStage" aria-live="polite"></div>
+    <div class="photoBar"><div class="photoCounter">
+      <button id="prevFile" aria-label="上一件">←</button><span id="fileNumber"></span><button id="nextFile" aria-label="下一件">→</button></div>
+      <div id="pageTools"><button id="prevSheet">上一页</button><span id="sheetNumber"></span><button id="nextSheet">下一页</button></div>
+      <button id="zoomPhoto">放大</button>
+    </div>`;
+  $('#pane').append(dialog);
+  const stage=$('.photoStage'), zoom=$('#zoomPhoto');
+  let at=0,page=1,origin,entries=[],active,turn=0,readPage;
   function release(){
-    version++;
+    turn++;readPage?.abort();stage.replaceChildren();
     if(active)URL.revokeObjectURL(active);
-    active='';
-    target.replaceChildren()
+    active=null
   }
-  onLeave=release;
-  async function show(index,p=1){
-    const f=c.files[index];
-    if(!f||p<1||p>f.pages)return;
-    release();
-    const turn=version;
-    page=p;select.selectedIndex=index;
-    $('#downloadOriginal').innerHTML=button('下载原件','download','outline',f.id);
-    $('#fileNumber').textContent=`第 ${index+1} 件，共 ${c.files.length} 件`;
-    $('#prevFile').disabled=!index;$('#nextFile').disabled=index===c.files.length-1;
-    $('#pageTools').hidden=f.pages<=1;
-    $('#prevSheet').disabled=page===1;$('#nextSheet').disabled=page===f.pages;
-    $('#sheetNumber').textContent=`${page} / ${f.pages}`;
-    target.textContent='正在读取…';
-    try{
-      const data=await api('read',{...readPayload(c.id),file:f.id,view:p},true);
-      if(turn!==version||!target.isConnected)return;
-      const type=f.view==='pdf'?'image/jpeg':f.view;
-      const media=document.createElement('img');
-      const retry=()=>{
-        if(turn!==version||!target.isConnected)return;
-        target.textContent='暂时无法显示。';
-        const b=document.createElement('button');b.textContent='重新加载';b.onclick=()=>show(index,p);target.append(b)
-      };
-      media.onerror=retry;
-      media.alt=f.name+' 第 '+p+' 页';
-      active=URL.createObjectURL(data.slice(0,data.size,type));
-      media.src=active;target.replaceChildren(media)
-    }catch(e){
-      if(turn!==version||!target.isConnected)return;
-      target.textContent=e.message;
-      const b=document.createElement('button');b.textContent='重新加载';b.onclick=()=>show(index,p);target.append(b)
+  function fit(enlarge,x=.5,y=.5){
+    const img=stage.querySelector('img');
+    stage.classList.toggle('large',enlarge);
+    zoom.textContent=enlarge?'还原':'放大';
+    if(img){
+      stage.scrollLeft=enlarge?x*img.width-stage.clientWidth/2:0;
+      stage.scrollTop=enlarge?y*img.height-stage.clientHeight/2:0
     }
   }
-  select.onchange=()=>show(select.selectedIndex);
-  $('#prevFile').onclick=()=>show(select.selectedIndex-1);
-  $('#nextFile').onclick=()=>show(select.selectedIndex+1);
-  $('#prevSheet').onclick=()=>show(select.selectedIndex,page-1);
-  $('#nextSheet').onclick=()=>show(select.selectedIndex,page+1);
-  show(Math.max(0,c.files.findIndex(f=>f[documentType])))
+  function close(){
+    release();
+    if(dialog.open)dialog.close();
+    origin?.focus({preventScroll:true});entries=[]
+  }
+  async function show(index,p=1){
+    const entry=entries[index];
+    if(!entry||p<1||p>(entry.pages||1))return;
+    release();at=index;page=p;fit(false);zoom.disabled=true;
+    const version=turn;
+    $('#photoTitle').textContent=entry.name;
+    $('#downloadOriginal').innerHTML=button('下载原件','download','plain',entry.id);
+    $('#prevFile').disabled=!index;$('#nextFile').disabled=index===entries.length-1;
+    $('#fileNumber').textContent=(index+1)+' / '+entries.length;
+    $('.photoCounter').hidden=entries.length<2;
+    $('#pageTools').hidden=!(entry.pages>1);
+    $('#sheetNumber').textContent=p+' / '+entry.pages;
+    $('#prevSheet').disabled=p===1;$('#nextSheet').disabled=p===entry.pages;
+    stage.textContent='加载中…';
+    const stale=()=>turn!==version||!dialog.open;
+    try{
+      readPage=new AbortController();
+      const source=await entry.src(p,readPage.signal);
+      if(stale())return;
+      const img=new Image();
+      img.alt=entry.name+(entry.pages>1?' 第 '+p+' 页':'');
+      img.src=typeof source==='string'?source:(active=URL.createObjectURL(source));
+      await img.decode();
+      if(stale())return;
+      stage.replaceChildren(img);zoom.disabled=false;
+      img.onclick=e=>fit(!stage.classList.contains('large'),e.offsetX/img.width,e.offsetY/img.height)
+    }catch(e){
+      if(stale())return;
+      stage.textContent='无法显示这张图。';
+      const retry=document.createElement('button');
+      retry.textContent='重新加载';retry.onclick=()=>show(index,p);stage.append(retry)
+    }
+  }
+  $('.closePhoto').onclick=close;
+  dialog.oncancel=e=>{e.preventDefault();close()};
+  dialog.onclick=e=>{if(e.target===stage||e.target===dialog)close()};
+  zoom.onclick=()=>fit(!stage.classList.contains('large'));
+  $('#prevFile').onclick=()=>show(at-1);$('#nextFile').onclick=()=>show(at+1);
+  $('#prevSheet').onclick=()=>show(at,page-1);$('#nextSheet').onclick=()=>show(at,page+1);
+  dialog.onkeydown=e=>{
+    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+      e.preventDefault();show(at+(e.key==='ArrowLeft'?-1:1))
+    }else if(e.key==='PageUp'||e.key==='PageDown'){
+      e.preventDefault();show(at,page+(e.key==='PageUp'?-1:1))
+    }
+  };
+  return {
+    open(btn,list,index){origin=btn;entries=list;dialog.showModal();show(index)},
+    dispose(){release();dialog.remove()}
+  }
+}
+
+function loadOriginals(c,documentType){
+  const tiles=$$('.materialThumb'),viewer=imageViewer(),urls=[];
+  const stop=new AbortController(),queue=new Set();
+  const base=readPayload(c.id);
+  let loading=0;
+  const entries=tiles.map(tile=>{
+    const f=c.files[Number(tile.dataset.index)];
+    return {...f,src:async(p,signal)=>{
+      const data=await api('read',{...base,file:f.id,view:p},true,signal);
+      return data.slice(0,data.size,f.view==='pdf'?'image/jpeg':f.view)
+    }}
+  });
+  async function thumbnail(tile){
+    const f=c.files[Number(tile.dataset.index)],box=tile.querySelector('.thumbImage');
+    tile.removeAttribute('data-failed');
+    box.firstElementChild.textContent='加载中…';
+    try{
+      const data=await api('read',{...base,file:f.id,view:1,thumbnail:true},true,stop.signal);
+      if(!tile.isConnected)return;
+      const image=new Image();image.alt='';
+      image.src=URL.createObjectURL(data.slice(0,data.size,'image/jpeg'));urls.push(image.src);
+      await image.decode();
+      if(tile.isConnected)box.firstElementChild.replaceWith(image)
+    }catch(e){
+      if(!tile.isConnected)return;
+      tile.dataset.failed='1';box.firstElementChild.textContent='点击重试'
+    }
+  }
+  function pump(){
+    while(queue.size&&loading<2&&!stop.signal.aborted){
+      const tile=queue.values().next().value;
+      queue.delete(tile);observer.unobserve(tile);loading++;
+      thumbnail(tile).finally(()=>{loading--;pump()})
+    }
+  }
+  const observer=new IntersectionObserver(changes=>{
+    for(const item of changes){
+      if(item.isIntersecting)queue.add(item.target);
+      else queue.delete(item.target)
+    }
+    pump()
+  },{rootMargin:'140px'});
+  tiles.forEach((tile,i)=>{
+    observer.observe(tile);
+    tile.onclick=()=>{
+      if(tile.dataset.failed){queue.add(tile);pump();return}
+      viewer.open(tile,entries,i)
+    }
+  });
+  onLeave=()=>{
+    observer.disconnect();queue.clear();stop.abort();viewer.dispose();
+    for(const url of urls)URL.revokeObjectURL(url)
+  };
+  const selected=tiles.find((tile,i)=>entries[i][documentType]);
+  if(selected)requestAnimationFrame(()=>{
+    if(!selected.isConnected)return;
+    selected.classList.add('targetThumb');
+    selected.scrollIntoView({block:'nearest'});selected.focus({preventScroll:true})
+  })
 }
 function documents(c){
  const teacherMode=staff&&!c.familyPreview;
@@ -681,6 +781,17 @@ function pagePreview(v){
 async function loadDocuments(c){
  const teacherMode=staff&&!c.familyPreview;
   const base=filePayload(c);
+  const viewer=teacherMode?imageViewer():null;
+  const entries=[];
+  if(viewer)onLeave=()=>viewer.dispose();
+  function clickable(img,f,src){
+    const index=entries.length;
+    entries.push({id:f.id,name:f.name,pages:1,src:()=>src});
+    const tile=document.createElement('button');
+    tile.type='button';tile.className='inlineThumb';tile.setAttribute('aria-label','放大查看 '+img.alt);
+    img.replaceWith(tile);tile.append(img);
+    tile.onclick=()=>viewer.open(tile,entries,index)
+  }
   for(const slot of $$('.preview[data-file-index]')){
     if(!slot.isConnected)return;
     const f=c.files[Number(slot.dataset.fileIndex)],req={...base,file:f.id};
@@ -689,6 +800,7 @@ async function loadDocuments(c){
         const pages=await api('read',{...req,preview:true});
         if(!slot.isConnected)return;
         slot.innerHTML=pages.map(pagePreview).join('');
+        for(const img of slot.querySelectorAll('img'))clickable(img,f,img.src);
         if(!pages.length)slot.textContent='未定位到分项或诊断页，可下载原件查看。';
         continue
       }
@@ -696,8 +808,9 @@ async function loadDocuments(c){
       if(!slot.isConnected)return;
       const image=document.createElement('img');image.alt=f.name;
       const ext=f.name.split('.').pop().toLowerCase();
-      const url=URL.createObjectURL(data.slice(0,data.size,'image/'+(ext==='jpg'?'jpeg':ext)));
-      try{image.src=url;await image.decode();if(slot.isConnected)slot.replaceChildren(image)}
+      const imageBlob=data.slice(0,data.size,'image/'+(ext==='jpg'?'jpeg':ext));
+      const url=URL.createObjectURL(imageBlob);
+      try{image.src=url;await image.decode();if(slot.isConnected){slot.replaceChildren(image);if(viewer)clickable(image,f,imageBlob)}}
       finally{URL.revokeObjectURL(url)}
     }catch(e){if(slot.isConnected)slot.innerHTML=button('重新加载预览','section','outline','files')}
   }

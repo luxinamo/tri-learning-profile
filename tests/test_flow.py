@@ -1096,6 +1096,16 @@ def test_attach_once_bound_to_exact_owner(tmp_path, monkeypatch):
         response = teacher.post(app.API + "read", json=dict(query, view=n))
         assert response.status_code == 200
         assert Image.open(io.BytesIO(response.content)).getpixel((10, 10))[0] == expected
+    thumb = dict(query, view=1, thumbnail=True)
+    response = teacher.post(app.API + "read", json=thumb)
+    assert response.status_code == 200
+    with Image.open(io.BytesIO(response.content)) as image:
+        assert image.format == "JPEG" and max(image.size) <= 320
+        assert image.getpixel((10, 10))[0] == 255
+    post(teacher, "read", dict(query, thumbnail=True), 422)
+    post(teacher, "read", dict(thumb, view=2), 422)
+    post(teacher, "read", dict(thumb, code="P002"), 404)
+    post(teacher, "read", dict(thumb, familyPreview=True), 403)
     for n in (True, 0, -1, 3, "2"):
         post(teacher, "read", dict(query, view=n), 422)
     post(teacher, "read", dict(query, view=1, code="P002"), 404)
@@ -1103,11 +1113,13 @@ def test_attach_once_bound_to_exact_owner(tmp_path, monkeypatch):
     post(teacher, "read", dict(query, preview=True), 404)
     stranger = client()
     post(stranger, "read", dict(query, view=1), 401)
+    post(stranger, "read", thumb, 401)
     post(stranger, "enter", dict(phone="19900000825", nickname="附件核验"))
     post(stranger, "read", dict(id=row["id"], file=f["id"]), 404)
     post(stranger, "read", dict(id=row["id"], file=f["id"], view=1), 403)
     account["epoch"] = 2
     post(teacher, "read", dict(query, view=1), 403)
+    post(teacher, "read", thumb, 403)
     post(teacher, "read", family, 403)
 
 
@@ -1123,3 +1135,22 @@ def test_unsupported_archive_materials(ext, view):
         archive.writestr(f["raw"], b"unsupported")
         with pytest.raises(ValueError):
             attach.index(archive, {"P001": {}})
+
+def test_thumbnail_preserves_orientation_and_flattens_transparency():
+    import base64
+    from extract import thumbnail
+
+    buf = io.BytesIO()
+    raw = Image.new("RGBA", (600, 900), (0, 0, 0, 0))
+    raw.save(buf, "PNG")
+    small = base64.b64decode(thumbnail(buf.getvalue(), "image/png")["image"])
+    with Image.open(io.BytesIO(small)) as im:
+        assert im.format == "JPEG" and im.size == (213, 320)
+        assert min(im.getpixel((10, 10))) > 250
+    exif = Image.Exif()
+    exif[274] = 6
+    buf = io.BytesIO()
+    raw.convert("RGB").save(buf, "JPEG", exif=exif)
+    small = base64.b64decode(thumbnail(buf.getvalue(), "image/jpeg")["image"])
+    with Image.open(io.BytesIO(small)) as im:
+        assert im.size == (320, 213)

@@ -919,12 +919,18 @@ def read(req: Request, d: dict):
     scope = listing_scope(d)
     preview = d.get("preview") is True
     viewing = "view" in d
+    thumb = d.get("thumbnail") is True
+    if "thumbnail" in d:
+        need(thumb and viewing and d["view"] == 1, "请从材料列表查看。")
     family_preview = d.get("familyPreview") is True
     if family_preview:
         check(staff and not preview and not viewing, 403, "请从教师列表打开家长视图。")
     if viewing:
         check(staff and d.get("file") and not preview, 403, "请重新选择材料。")
-        rate(req, "preview", 300)
+        if thumb:
+            rate(req, "thumbnail", 2400, subject=whoid)
+        else:
+            rate(req, "preview", 300)
     if preview:
         check(staff and d.get("file"), 403, "请重新选择报告。")
         rate(req, "preview", 300)
@@ -997,9 +1003,10 @@ def read(req: Request, d: dict):
                     if rendition
                     else BOX.decrypt(f["data"])
                 )
-                if info["view"] == "pdf":
+                if thumb or info["view"] == "pdf":
+                    kind = "thumbnail" if thumb else f"page-{page}"
                     raw = base64.b64decode(
-                        process(raw, "pdf", f"page-{page}", False)["image"],
+                        process(raw, info["view"], kind, False)["image"],
                         validate=True,
                     )
                 return Response(raw, media_type="application/octet-stream")

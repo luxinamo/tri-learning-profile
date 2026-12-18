@@ -395,20 +395,52 @@ dd{text-align:right}
 .criteria ul{margin:0;padding-left:20px;line-height:1.8}
 .criteria li+li{margin-top:8px}
 .criteria li::marker{color:var(--action)}
-.filePicker,.sheetNav,#pageTools{display:flex;align-items:center;gap:8px}
-.filePicker{margin-top:14px}
-.filePicker select{margin:0;flex:1}
-.sheetNav{margin:8px 0;min-height:44px}
-#pageTools button{padding-inline:8px}
-#originalView{background:var(--soft);border-radius:10px;min-height:200px;display:grid;place-items:center;overflow:auto}
-#originalView img{display:block;max-width:100%;min-width:0}
+.materialGroup+.materialGroup{margin-top:26px;border-top:1px solid var(--line);padding-top:22px}
+.materialGroup h3{display:flex;align-items:baseline;gap:10px;margin-bottom:14px}
+.materialGroup small,.thumbLabel{font-size:13px}
+.thumbGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:16px 12px}
+.materialThumb,.inlineThumb{display:grid;text-align:left;gap:6px;padding:0;border-radius:6px;color:var(--ink)}
+.thumbImage,.inlineThumb{position:relative;display:grid;place-items:center;aspect-ratio:4/3;border-radius:6px;background:white;border:1px solid var(--line);overflow:hidden}
+.thumbImage>span{color:#52637c;font-weight:400;font-size:13px}
+.thumbImage img,.inlineThumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.thumbImage small{position:absolute;bottom:4px;right:4px;font-size:12px;color:white;background:#102137d9;border-radius:4px;padding:2px 5px}
+.thumbLabel{display:flex;gap:4px;align-items:center;min-height:20px}
+.thumbLabel em{color:var(--good);font-size:12px;font-weight:500;font-style:normal;margin-left:auto}
+.inlineThumb{width:136px;max-width:100%}
+.targetThumb .thumbImage,.materialThumb:hover .thumbImage,.inlineThumb:hover{outline:2px solid var(--action);outline-offset:-2px}
+.materialThumb:hover .thumbLabel{color:var(--action)}
+.teacherRecord .preview{display:flex;flex-wrap:wrap;gap:16px}
+.teacherRecord .preview figure{margin:0}
+.teacherRecord .preview:empty{display:none}
+body:has(.photoViewer[open]){overflow:hidden}
+.photoViewer{background:#0e1520;color:#f2f6ff;max-width:none;max-height:none;padding:0;border:none;width:100%;height:100%;height:100dvh;overflow:hidden;margin:0}
+.photoViewer[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.photoViewer::backdrop{background:#0e1520}
+.photoHead,.photoBar,.photoCounter,#pageTools{display:flex;align-items:center;justify-content:center;gap:8px}
+.photoHead,.photoBar{padding:8px 16px;background:#172132}
+.photoHead{padding-top:max(8px,env(safe-area-inset-top))}
+.photoHead b{font-size:15px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.photoBar{padding-bottom:max(8px,env(safe-area-inset-bottom));gap:24px;font-size:14px}
+.photoViewer button{min-width:44px;color:#f1f6ff;background:#26364c;padding:8px 12px}
+.photoViewer button:not(:disabled):hover{background:#3a5070}
+.photoViewer button:disabled{color:#93a4b9;background:transparent}
+.photoViewer .closePhoto{font-size:26px;line-height:1;padding:4px}
+.photoCounter button{font-size:21px;padding:0}
+.photoStage{overflow:auto;overscroll-behavior:contain;display:grid;place-items:center;min-height:0;grid-template-columns:100%;grid-template-rows:100%;padding:8px}
+.photoStage img{max-height:100%;max-width:100%;object-fit:contain;cursor:zoom-in;background:white}
+.photoStage.large{display:block}
+.photoStage.large img{display:block;max-width:none;max-height:none;height:auto;cursor:zoom-out;margin:auto;width:max(140%,1100px)}
 @media(max-width:760px){
  .guideRole{grid-template-columns:minmax(0,1fr);gap:18px;padding:20px 0}
  .guideRole .art{max-width:205px}
  .criteria{padding:16px}
- .filePicker button{padding-inline:12px}
- .sheetNav{font-size:14px}
- #pageTools{gap:3px}
+ .photoHead,.photoBar{padding-inline:8px;gap:6px}
+ .photoViewer button{padding-inline:8px;font-size:14px}
+ .photoViewer .closePhoto,.photoCounter button{font-size:22px}
+ .photoBar{flex-wrap:wrap}
+ #pageTools:not([hidden]){order:-1;width:100%}
+ .thumbGrid{gap:14px 10px;grid-template-columns:repeat(auto-fill,minmax(112px,1fr))}
+ .thumbLabel{flex-wrap:wrap}
 }
 
 .guide .filters button:first-child{grid-column:auto}

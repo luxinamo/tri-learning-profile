@@ -1436,11 +1436,35 @@ def scan(data, ext, art=False, nested=False, views=None, inventory=None):
     return result or [{"indices": {}, "flags": []}]
 
 
+def thumbnail(data, view):
+    """Small first-page rendition. Only invoked in the isolated extraction worker."""
+    if view == "pdf":
+        import pypdfium2 as pdf
+
+        with pdf.PdfDocument(data) as doc:
+            page = doc[0]
+            image = page.render(scale=320 / max(page.get_size())).to_pil().copy()
+    else:
+        with Image.open(io.BytesIO(data)) as original:
+            original.draft("RGB", (320, 320))
+            original.thumbnail((320, 320), Image.Resampling.LANCZOS)
+            image = ImageOps.exif_transpose(original)
+    white = Image.new("RGB", image.size, "white")
+    rgba = image.convert("RGBA")
+    white.paste(rgba, mask=rgba.getchannel("A"))
+    buf = io.BytesIO()
+    white.save(buf, format="JPEG", quality=82)
+    return {"image": base64.b64encode(buf.getvalue()).decode()}
+
+
 if __name__ == "__main__":
     try:
         resource.setrlimit(resource.RLIMIT_CPU, (60, 61))
         if sys.platform == "linux":
             resource.setrlimit(resource.RLIMIT_AS, (1500 * M, 1500 * M))
+        if sys.argv[2] == "thumbnail":
+            print(json.dumps(thumbnail(sys.stdin.buffer.read(96 * M + 1), sys.argv[1])))
+            sys.exit(0)
         if sys.argv[2].startswith("page-"):
             import pypdfium2 as pdf
 
