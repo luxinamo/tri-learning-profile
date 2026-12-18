@@ -21,7 +21,9 @@ const voteState=new Map(),votingSet=new Set();
 const speechFilter={type:'全部',kind:'全部',sort:'default',tags:new Set(),query:''};
 const THUMB_UP='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 11v9H4v-9Zm3 9h7.3a2 2 0 0 0 1.9-1.5l1.3-5.2A2 2 0 0 0 18.6 11H14l.8-3.8a1.6 1.6 0 0 0-1.6-2h-.3L10 11Z"/></svg>';
 const THUMB_DOWN='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 13V4h3v9Zm-3-9H6.7a2 2 0 0 0-1.9 1.5L3.5 10.7A2 2 0 0 0 5.4 13H10l-.8 3.8a1.6 1.6 0 0 0 1.6 2h.3L14 13Z"/></svg>';
+const SEARCH_ICON='<svg class="searchIcon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>';
 const CAT_LABELS={trait:'孩子特征',goal:'教学目标',advice:'沟通与教法',stage:'学段与背景'};
+const POSITIVE_ITEMS=new Set(['absorb','repeat','logic','talk']);
 const button=(title,act,cls='plain',value='')=>`<button type="button" class="${cls}" data-action="${act}" data-value="${esc(value)}">${esc(title)}</button>`;
 const box=(name,title,checked=false)=>`<label class="check"><input type="checkbox" name="${name}" ${checked?'checked':''}><span>${title}</span></label>`;
 const chips=types=>types.map(t=>`<span class="chip" data-type="${esc(t)}">${esc(dual(t))}</span>`).join(' ')||'待补充观察';
@@ -96,17 +98,18 @@ function login(){
   previewOrigin=null;
   document.title=(staff?'教师查询 · ':'')+'学习问题分型评测';
   draw(`<section class="entry">
-    <div class="story"><div class="storyHead"><img class="brandMark" src="assets/map.svg" alt="" width="38" height="38"><h1>学习问题分型评测</h1></div>
-    <p>${staff?'查询历次评测、报告、作品与分型沟通话术':'从日常表现中，找到孩子学习时卡住的地方'}</p>
-    <div class="art" aria-hidden="true"></div>
+    <div class="story"><div class="storyInner"><div class="storyHead"><img class="brandMark" src="assets/map.svg" alt="" width="40" height="40"><h1>学习问题分型评测</h1></div>
+    <p>${staff?'教师工作台 · 查阅评测档案、六步判断与全库沟通话术':'从日常学习与生活表现中，精准定位孩子卡住的地方'}</p>
+    <div class="art" aria-hidden="true"></div></div>
     </div>
-    <form id="login" class="entryForm">
+    <div class="entrySide"><form id="login" class="entryForm">
     <h2>${staff?'教师登录':'家长登录'}</h2>
+    <p class="formSub">${staff?'使用登记的教师姓名或邮箱进入后台':'输入手机号与孩子昵称，随时继续或回看历次评测'}</p>
     ${staff?`<label>教师姓名或邮箱<input name="login" required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="请输入登记姓名或邮箱" aria-describedby="loginError"></label>
     <p id="loginError" role="alert" tabindex="-1"></p>`:`<label>家长手机号<input type="tel" name="phone" inputmode="numeric" pattern="1[3-9][0-9]{9}" autocomplete="tel-national" maxlength="11" required placeholder="11 位手机号"></label>
     <label>孩子昵称<input name="nickname" required maxlength="28" placeholder="请输入孩子昵称" autocomplete="off"></label><p id="loginError" role="alert" tabindex="-1"></p>`}
     <button class="primary full" type="submit">${staff?'登录教师后台':'进入评测页'}</button>
-    </form></section>`);
+    </form></div></section>`);
   if(window.startProfileMotion)stopMotion=window.startProfileMotion($('.art'));
   else $('.art').innerHTML='<img alt="" src="assets/orbit.webp">';
   $('#login').addEventListener('input',e=>{
@@ -147,14 +150,19 @@ function queryScope(value){
 async function home(restoreId){
   current=null;
   if(staff){
-    draw(`<section class="paper lookup"><h1>评测记录</h1>
-     <form id="search" class="search">
-      <div class="numberBox">
-       <input aria-label="家长手机号或评测编号" type="search" name="phone" autocomplete="off" placeholder="家长手机号或评测编号" maxlength="11" pattern="1[3-9][0-9]{9}|[Pp][0-9]{3}" title="请输入手机号或 P 开头的三位编号" value="${esc(phone)}" required>
-       <button type="button" id="clearPhone" aria-label="清空查询并返回最近评测" ${phone?'':'hidden'}><span aria-hidden="true">×</span></button>
-      </div>
-      <button type="submit" class="primary">查找记录</button>
-     </form><div id="rows" aria-live="polite"></div></section>`);
+    draw(`<section class="lookup">
+      <div class="cmdBand"><div class="wrap cmdInner">
+        <div class="cmdTitle"><h1>评测记录</h1><span id="rosterCount" class="statPill">正在读取…</span></div>
+        <form id="search" class="search">
+          <div class="numberBox">${SEARCH_ICON}
+            <input aria-label="家长手机号或评测编号" type="search" name="phone" autocomplete="off" placeholder="输入 11 位手机号或 P001 编号" maxlength="11" pattern="1[3-9][0-9]{9}|[Pp][0-9]{3}" title="请输入手机号或 P 开头的三位编号" value="${esc(phone)}" required>
+            <button type="button" id="clearPhone" aria-label="清空查询并返回最近评测" ${phone?'':'hidden'}><span aria-hidden="true">×</span></button>
+          </div>
+          <button type="submit" class="primary">查找记录</button>
+        </form>
+      </div></div>
+      <div class="pageBody"><div class="wrap"><div id="rows" aria-live="polite"></div></div></div>
+    </section>`);
     $('#nav [data-action="home"]')?.setAttribute('aria-current','page');
     const field=$('#search input'),clear=$('#clearPhone');
     const reset=()=>{field.value='';clear.hidden=true;field.focus();search('')};
@@ -179,15 +187,17 @@ async function home(restoreId){
   const result=await api('history');
   user=result.name;historyRows=result.rows;
   const start=button('开始新评测','start','primary')
-  draw(historyRows.length?`<section class="paper family">
-    <div class="line"><h1>${esc(user)}的评测</h1>${start}</div>
-    ${portraits(result.latest,true)}
-    <h2>历史量表</h2>${rows()}</section>`:
-   `<section class="paper welcome"><h1>为${esc(user)}填写评测</h1>
+  draw(historyRows.length?`<section class="family">
+    <div class="heroBand"><div class="wrap">
+      <div class="line heroHead"><h1>${esc(user)}的评测</h1>${button('开始新评测','start','heroBtn')}</div>
+      ${portraits(result.latest,true)}
+    </div></div>
+    <div class="pageBody"><div class="wrap narrow"><h2>历史量表</h2>${rows()}</div></div></section>`:
+   `<div class="pageBody"><div class="wrap"><section class="welcome"><h1>为${esc(user)}填写评测</h1>
     <p>请回想孩子近三个月的表现。成绩参考最近一学期。</p>
     <ol>${titles.map(t=>`<li>${t}</li>`).join('')}</ol>
     <p class="muted">可以准备一份评估报告或孩子最近的作品，在第 4 步上传。没有材料也可以填写。</p>
-    ${start}</section>`)
+    ${start}</section></div></div>`)
 }
 function birthText(dob,at){
   if(!dob)return '';
@@ -213,12 +223,12 @@ function rows(){
     return `<button type="button" class="present diagnoses" data-action="openPaper" data-field="${key}" data-value="${esc(r.id)}" aria-label="${esc((r.diagnoses||[]).join('、'))} 查看${esc(r.name)}的报告">${labels||'查看报告'}</button>`
   }
   return `<div class="rows roster"><div class="row muted">${columns.map(n=>`<span>${n}</span>`).join('')}<span></span></div>
-    ${historyRows.map(r=>`<div class="row"><b>${esc(r.name)}</b>
+    ${historyRows.map(r=>`<div class="row"><div class="studentCell"><span class="avatar" aria-hidden="true">${esc(Array.from(r.name||'?')[0])}</span><b>${esc(r.name)}</b></div>
       ${cell(columns[1],esc(r.phone))}${cell(columns[2],esc(birthText(r.dob,r.at)))}
       ${cell(columns[3],esc(r.grade))}${cell(columns[4],esc(r.schoolType))}
       ${cell(columns[5],diagnoses(r))}${cell(columns[6],dt(r.at))}${cell(columns[7],chips(r.types))}
       <div class="rowActions">${button('查看记录','read','outline',r.id)}
-      <button type="button" data-action="familyView" data-value="${esc(r.id)}" aria-label="查看${esc(r.name)}的家长视图">家长视图</button></div></div>`).join('')}</div>`
+      <button type="button" class="ghostBtn" data-action="familyView" data-value="${esc(r.id)}" aria-label="查看${esc(r.name)}的家长视图">家长视图</button></div></div>`).join('')}</div>`
 }
 function rememberVote(p){
   if(!p||!p.id)return {up:0,down:0,mine:0};
@@ -279,13 +289,11 @@ async function handleVote(btn){
     if(btn.isConnected)btn.disabled=false;
   }
 }
-function speechPara(p,{inCatalog=false}={}){
+function speechPara(p){
   const v=liveVote(p);
-  const refEl=inCatalog?'':`<button type="button" class="paraRefLink" data-action="jumpPara" data-value="${esc(p.id)}">查看完整话术</button>`;
   return `<div class="speechPara" data-para-id="${esc(p.id)}">
     <p class="paraBody">${esc(p.text)}</p>
     <div class="paraFoot">
-      ${refEl}
       <div class="voteBar" role="group" aria-label="本段话术评价">
         <button type="button" class="voteBtn voteUp" data-action="vote" data-para="${esc(p.id)}" data-vote="1" aria-pressed="${v.mine===1}">${THUMB_UP}<span>有用</span><b class="voteNum">${v.up}</b></button>
         <button type="button" class="voteBtn voteDown" data-action="vote" data-para="${esc(p.id)}" data-vote="-1" aria-pressed="${v.mine===-1}">${THUMB_DOWN}<span>没用</span><b class="voteNum">${v.down}</b></button>
@@ -307,18 +315,24 @@ function renderTypeScriptBlock(ts,{showTitle=false}={}){
 async function openGuide(){
   const list=await api('guide');
   if(!staff||!user)return;
-  draw(`<section class="paper guide">${button('← 返回','back')}<h1>分型说明</h1>
-    <div class="filters">${list.map((r,i)=>`<button type="button" class="outline roleJump" data-action="jumpRole" data-value="${i}" data-type="${esc(r.type)}">${esc(dual(r.type))}</button>`).join('')}</div>
-    ${list.map((r,i)=>`<article class="guideRole" id="guide-${i}" data-role="${esc(r.scene)}" data-type="${esc(r.type)}" tabindex="-1">
-      <div class="portrait" data-role="${esc(r.scene)}"><div class="stage"><div class="art" aria-hidden="true" data-scene="${esc(r.scene)}"></div></div>
-      <div class="portraitText"><h2>${esc(dual(r.type))}</h2><strong>${esc(r.theme)}</strong></div></div>
-      <div class="storyText"><h3>角色故事</h3><p>${esc(r.story)}</p><p>${esc(r.practice)}</p></div>
-      <div class="criteria"><h3>分型依据</h3><ul>${r.criteria.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>
-      ${r.script?`<div class="guideScript"><h3>分型沟通话术</h3>${renderTypeScriptBlock(r.script)}</div>`:''}
-    </article>`).join('')}
-    <section class="criteria"><h2>多个方向同时符合时</h2>
-    <p>2E 和边缘智力同时符合时保留边缘智力。其中一项与读写障碍同时符合时，先列能力方向，再列读写障碍。</p>
-    <p>其余组合中，谱系排在 2E、边缘智力或读写障碍之前。只有 2E 和 ADHD 时，2E 在前。高天赋直接成立时单列。</p></section></section>`);
+  draw(`<section class="guide">
+    <div class="heroBand compactHero"><div class="wrap">
+      ${button('← 返回','back','heroBack')}
+      <h1>分型说明</h1>
+      <div class="filters heroFilters">${list.map((r,i)=>`<button type="button" class="heroChip roleJump" data-action="jumpRole" data-value="${i}" data-type="${esc(r.type)}">${esc(dual(r.type))}</button>`).join('')}</div>
+    </div></div>
+    <div class="pageBody"><div class="wrap">
+      ${list.map((r,i)=>`<article class="guideRole" id="guide-${i}" data-role="${esc(r.scene)}" data-type="${esc(r.type)}" tabindex="-1">
+        <div class="portrait" data-role="${esc(r.scene)}"><div class="stage"><div class="art" aria-hidden="true" data-scene="${esc(r.scene)}"></div></div>
+        <div class="portraitText"><h2>${esc(dual(r.type))}</h2><strong>${esc(r.theme)}</strong></div></div>
+        <div class="storyText"><h3>角色故事</h3><p>${esc(r.story)}</p><p>${esc(r.practice)}</p></div>
+        <div class="criteria"><h3>分型依据</h3><ul>${r.criteria.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>
+        ${r.script?`<div class="guideScript"><h3>分型沟通话术</h3>${renderTypeScriptBlock(r.script)}</div>`:''}
+      </article>`).join('')}
+      <section class="criteria"><h2>多个方向同时符合时</h2>
+      <p>2E 和边缘智力同时符合时保留边缘智力。其中一项与读写障碍同时符合时，先列能力方向，再列读写障碍。</p>
+      <p>其余组合中，谱系排在 2E、边缘智力或读写障碍之前。只有 2E 和 ADHD 时，2E 在前。高天赋直接成立时单列。</p></section>
+    </div></div></section>`);
   $('#nav [data-action="guide"]').setAttribute('aria-current','page')
 }
 function filteredCatalog(){
@@ -431,7 +445,7 @@ function renderSpeechList(){
           ${e.tagIds.filter(tid=>!tid.startsWith('type:')).map(tid=>`<button type="button" class="miniTag ${speechFilter.tags.has(tid)?'on':''}" data-action="spTag" data-value="${esc(tid)}">${esc(tagById[tid]?.label||tid)}</button>`).join('')}
         </div>
       </div>
-      <div class="paraList">${e.paragraphs.map(p=>speechPara(p,{inCatalog:true})).join('')}</div>
+      <div class="paraList">${e.paragraphs.map(p=>speechPara(p)).join('')}</div>
     </article>`).join('');
   }else{
     const sortHint=speechFilter.sort==='up'?'按有用次数从高到低':speechFilter.sort==='down'?'按没用次数从高到低':'按总点击次数从高到低';
@@ -448,19 +462,15 @@ function renderSpeechList(){
             </div>
           </div>
         </div>
-        ${speechPara(p,{inCatalog:true})}
+        ${speechPara(p)}
       </article>`).join('');
   }
 }
-async function openSpeeches(focusParaId=''){
+async function openSpeeches(){
   if(!staff||!user)return;
   catalogData=await api('speeches');
   if(!staff||!user)return;
   for(const e of catalogData.entries)for(const p of e.paragraphs)rememberVote(p);
-  if(focusParaId){
-    speechFilter.type='全部';speechFilter.kind='全部';speechFilter.sort='default';
-    speechFilter.tags.clear();speechFilter.query='';
-  }
   const typeBtns=['全部',...catalogData.types].map(t=>`<button type="button" class="${t===speechFilter.type?'primary':'outline'}${t==='全部'?'':' roleJump'}" data-action="spType" data-value="${esc(t)}"${t==='全部'?'':` data-type="${esc(t)}"`} aria-pressed="${t===speechFilter.type}">${esc(t==='全部'?'全部分型':dual(t))}</button>`).join('');
   const kindBtns=[['全部','全部条目'],['core','分型核心话术'],['standalone','独立话术'],['cross','交叉话术']].map(([k,lbl])=>`<button type="button" class="${k===speechFilter.kind?'primary':'outline'}" data-action="spKind" data-value="${k}" aria-pressed="${k===speechFilter.kind}">${lbl}</button>`).join('');
   const sortBtns=[['default','默认顺序'],['up','按有用次数'],['down','按没用次数'],['total','按总点击']].map(([k,lbl])=>`<button type="button" class="${k===speechFilter.sort?'primary':'outline'}" data-action="spSort" data-value="${k}" aria-pressed="${k===speechFilter.sort}">${lbl}</button>`).join('');
@@ -469,30 +479,28 @@ async function openSpeeches(focusParaId=''){
     if(!list.length)return '';
     return `<div class="crossCatGroup"><small>${CAT_LABELS[cat]}</small><div class="crossTagRow">${list.map(t=>`<button type="button" class="crossTagBtn" data-action="spTag" data-value="${esc(t.id)}" aria-pressed="${speechFilter.tags.has(t.id)}" title="${esc(t.desc)}">${esc(t.label)} <em>0</em></button>`).join('')}</div></div>`;
   }).join('');
-  draw(`<section class="paper speechCatalog">${button('← 返回','back')}
-    <div class="line catalogTop"><h1>话术清单</h1><div id="catalogSummary" class="catalogSummary"></div></div>
-    <div class="catalogControls">
-      <input id="speechSearch" type="search" aria-label="搜索话术清单" placeholder="搜索主题、段落正文、标签或编号（如 C026）" autocomplete="off" value="${esc(speechFilter.query)}">
-      <div class="controlRow"><span class="controlLabel">排序</span><div class="segGroup" role="group" aria-label="排序方式">${sortBtns}</div></div>
-      <div class="controlRow"><span class="controlLabel">分型</span><div class="segGroup" role="group" aria-label="按分型筛选">${typeBtns}</div></div>
-      <div class="controlRow"><span class="controlLabel">类型</span><div class="segGroup" role="group" aria-label="按条目类型筛选">${kindBtns}</div></div>
-      <details class="crossDrawer" ${speechFilter.tags.size?'open':''}><summary>交叉标签筛选（可多选求交集）</summary><div class="crossGrid">${catGroups}</div></details>
-      <div id="activeTagBar" class="activeTagBar" hidden></div>
-    </div>
-    <div id="speechList" class="speechList"></div>
+  draw(`<section class="speechCatalog">
+    <div class="cmdBand"><div class="wrap">
+      <div class="line catalogTop"><div class="cmdTitle">${button('← 返回','back')}<h1>话术清单</h1></div><div id="catalogSummary" class="catalogSummary"></div></div>
+    </div></div>
+    <div class="pageBody"><div class="wrap catalogLayout">
+      <aside class="catalogRail" aria-label="话术筛选条件">
+        <div class="railBlock"><div class="numberBox">${SEARCH_ICON}<input id="speechSearch" type="search" aria-label="搜索话术清单" placeholder="搜索正文、标签或编号" autocomplete="off" value="${esc(speechFilter.query)}"></div></div>
+        <div class="railBlock"><span class="controlLabel">排序方式</span><div class="segGroup" role="group" aria-label="排序方式">${sortBtns}</div></div>
+        <div class="railBlock"><span class="controlLabel">分型方向</span><div class="segGroup" role="group" aria-label="按分型筛选">${typeBtns}</div></div>
+        <div class="railBlock"><span class="controlLabel">条目类型</span><div class="segGroup" role="group" aria-label="按条目类型筛选">${kindBtns}</div></div>
+        <details class="crossDrawer" ${speechFilter.tags.size?'open':''}><summary>交叉标签筛选（多选交集）</summary><div class="crossGrid">${catGroups}</div></details>
+      </aside>
+      <div class="catalogMain">
+        <div id="activeTagBar" class="activeTagBar" hidden></div>
+        <div id="speechList" class="speechList"></div>
+      </div>
+    </div></div>
   </section>`);
   $('#nav [data-action="speeches"]').setAttribute('aria-current','page');
   const searchEl=$('#speechSearch');
   searchEl.addEventListener('input',()=>{speechFilter.query=searchEl.value;renderSpeechList()});
   renderSpeechList();
-  if(focusParaId){
-    const target=$$('.speechPara').find(el=>el.dataset.paraId===focusParaId);
-    if(target){
-      target.classList.add('paraHighlight');
-      target.scrollIntoView({block:'center'});
-      setTimeout(()=>target.classList.remove('paraHighlight'),3000);
-    }
-  }
 }
 function newForm(){
   answers={scale:'four-v2',scores:{},detail:{},goals:[],diagnoses:[]};
@@ -599,9 +607,9 @@ function displayReason(t){
 function ratings(){
   return `<p class="muted">按近三个月的表现选择，拿不准时选“不清楚”。专注时间不计手机、电视或音频。</p>
   <div id="count" aria-live="polite"></div>${grouped((x,i)=>{
-    const n=answers.scores[x.id];
-    return `<fieldset class="rating" id="r${i}"><legend><span>${i+1}.</span> ${esc(x.text)}</legend>
-      <div class="scale">${[1,2,3,4,null].map(k=>`<label${k===null?' class="unknown"':''}><input type="radio" name="rate_${x.id}" value="${k}" ${n===k?'checked':''}><span>${ratingLabel(answers,k,x.id)}</span></label>`).join('')}</div>
+    const n=answers.scores[x.id],pos=POSITIVE_ITEMS.has(x.id)?1:0;
+    return `<fieldset class="rating" id="r${i}" data-pos="${pos}"><legend><span>${i+1}.</span> ${esc(x.text)}</legend>
+      <div class="scale">${[1,2,3,4,null].map(k=>`<label${k===null?' class="unknown"':` data-lv="${k}"`}><input type="radio" name="rate_${x.id}" value="${k}" ${n===k?'checked':''}><span>${ratingLabel(answers,k,x.id)}</span></label>`).join('')}</div>
       ${x.choices.length?`<div class="parts" ${n>=3?'':'hidden'}><small>${x.task?'哪些任务会这样？':'符合的表现'}（可多选）</small>${x.choices.map(z=>`<label><input type="checkbox" name="opt_${x.id}" value="${esc(z)}" ${answers.detail[x.id]?.includes(z)?'checked':''}>${esc(z)}</label>`).join('')}</div>`:''}
       </fieldset>`
   })}`
@@ -654,9 +662,13 @@ function review(){
 function edit(){
   const body=[basics,ratings,()=>choice('goals','您最希望孩子有哪些进步？（选 1～2 项）',opts.goals,true),attachments,review];
   const labels=['基本信息','日常表现','家庭期望','评估材料','核对提交'];
-  draw(`<div class="workspace"><nav class="progress" aria-label="填写进度">${labels.map((x,i)=>`<button type="button" aria-label="第 ${i+1} 步 ${x}" data-action="goto" data-value="${i}" ${i>step?'disabled':''} ${i===step?'aria-current="step"':''}><span>${i<step?'✓':i+1}</span><b>${x}</b></button>`).join('')}</nav>
-   <form id="survey" class="paper"><div class="line"><h1>${titles[step]}</h1><small>第 ${step+1} 步，共 5 步</small></div>${body[step]()}
-   <div class="actions">${button(step?'上一步':'返回','prev','outline')}<button type="submit" class="primary">${step===4?'提交评测':'下一步'}</button></div></form></div>`);
+  draw(`<div class="workspace">
+    <div class="stepBand"><div class="wrap narrow">
+      <nav class="progress" aria-label="填写进度">${labels.map((x,i)=>`<button type="button" aria-label="第 ${i+1} 步 ${x}" data-action="goto" data-value="${i}" ${i>step?'disabled':''} ${i===step?'aria-current="step"':''}><span>${i<step?'✓':i+1}</span><b>${x}</b></button>`).join('')}</nav>
+    </div><div class="progressRail" data-step="${step+1}" aria-hidden="true"><i></i></div></div>
+    <div class="pageBody"><div class="wrap narrow"><form id="survey" class="surveySheet"><div class="line surveyHead"><h1>${titles[step]}</h1><small>第 ${step+1} 步 · 共 5 步</small></div>${body[step]()}
+    <div class="actions">${button(step?'上一步':'返回','prev','outline')}<button type="submit" class="primary">${step===4?'提交评测':'下一步'}</button></div></form></div></div>
+  </div>`);
   if(step===0)syncBirthday();
   if(step===2)limitGoals();
   fileList();counter()
@@ -755,8 +767,12 @@ async function openFamilyView(id){
   previewOrigin=origin;
   current=c;
   const list=[{...c,roles:c.roles.map(r=>r.name)}];
-  draw(`<section class="paper family"><div class="line"><h1>${esc(c.name)}的评测</h1><span class="muted">家长视图</span></div>
-    ${portraits(c.roles,true)}<h2>历史量表</h2>${familyRows(list,'familyRecord')}</section>`);
+  draw(`<section class="family">
+    <div class="heroBand"><div class="wrap">
+      <div class="line heroHead"><h1>${esc(c.name)}的评测</h1><span class="heroTag">家长视图预览</span></div>
+      ${portraits(c.roles,true)}
+    </div></div>
+    <div class="pageBody"><div class="wrap narrow"><h2>历史量表</h2>${familyRows(list,'familyRecord')}</div></div></section>`);
   $('#nav [data-action=closeFamily]').focus({preventScroll:true})
 }
 async function closeFamilyView(){
@@ -843,13 +859,18 @@ function resultBody(c){
   }else if(c.studentScriptPending){
     part2=`<section id="studentScriptSlot" class="studentScriptSection"><div class="scriptLoading" aria-live="polite"><h3>本生专属话术</h3><p>正在匹配话术…</p></div></section>`;
   }
-  return `<div class="result"><h2>${r.types.map(x=>`<span class="resultRole" data-type="${esc(x)}">${esc(dual(x))}</span>`).join('')||'<span>再观察几个具体情境</span>'}</h2>
-  ${r.evidence.filter(t=>!r.steps?.checks?.some(x=>x.reason===t)).map(t=>`<p>${esc(displayReason(t))}</p>`).join('')}</div>
-  <div class="reviewGrid"><div>${stepList(r.steps,r.types)}</div><div class="notes">
+  const maxDiff=Math.max(four(c.answers)?3:10,...Object.values(r.patterns||{}).map(Math.abs),1);
+  const diffRows=Object.entries(r.patterns||{}).map(([k,v])=>{
+    const w=Math.min(50,Math.max(5,Math.round(Math.abs(v)/maxDiff*10)*5));
+    const cls=v>0?'pos':v<0?'neg':'zero';
+    const bar=v>0?`<span class="barFill pos" data-w="${w}"></span>`:v<0?`<span class="barFill neg" data-w="${w}"></span>`:'';
+    return `<div class="diffRow"><dt>${esc(k)}</dt><span class="diffTrack" aria-hidden="true">${bar}<i></i></span><dd class="${cls}">${v>0?'+':''}${v}</dd></div>`;
+  }).join('');
+  return `<div class="reviewGrid"><div>${stepList(r.steps,r.types)}</div><div class="notes">
   ${r.facts.length?'<h3>这次较明显的表现</h3>'+r.facts.map(f=>`<p>${esc(displayReason(f).replace(/^(.+?) (\d+) 分（\1）$/,'$1 $2 分'))}</p>`).join(''):''}
   ${r.flags.map(t=>`<p class="note">${esc(t)}</p>`).join('')}
   ${r.plan?`<h3>可以这样试一次</h3>${r.comparison.length?'<small>'+esc(r.comparison.map(displayReason).join(' / '))+'</small>':''}<p>${esc(r.plan)}</p><p>${esc(r.observe)}</p>`:''}
-  </div></div><section class="diffTable"><h3>${four(c.answers)?'项间档差':'项间分差'}</h3><dl>${Object.entries(r.patterns).map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${v>0?'+':''}${v}</dd></div>`).join('')}</dl>
+  </div></div><section class="diffTable"><h3>${four(c.answers)?'项间档差':'项间分差'}</h3><dl>${diffRows}</dl>
   <p class="muted">${four(c.answers)?'前两档合并为一档，第三、四档依次升高。正值表示前一项更明显。':'正值表示前项评分较高。'}执行项取书写、读题、学习分心、遗忘中第二高分。理解项取计算、表达、听后处理的中位数。缺项不计算。</p></section>
   ${part1}${part2}
   `
@@ -1155,15 +1176,40 @@ async function loadDocuments(c){
 async function displayRecord(documentType){
  const c=current,teacherMode=staff&&!c.familyPreview,sections=c.scaleOnly?{answers:'历史量表'}:{...(teacherMode?{result:'评测结果'}:{}),answers:'完整答卷',files:'作品与报告'};
  if(!Object.hasOwn(sections,recordTab))recordTab='answers';
- const back=c.familyPreview?button('← 返回家长视图','familyView','plain',c.id):button('← 返回记录','home');
+ const back=c.familyPreview?button('← 返回家长视图','familyView','plain',c.id):button('← 返回记录','home',teacherMode?'heroBack':'plain');
  const imported=teacherMode&&(c.materialGallery||c.archive);
  const amount=c.files.length;
- draw(`<section class="paper report ${teacherMode?'teacherRecord':''}">${back}<div class="line recordTitle"><h1>${esc(c.name)}的评测</h1>${teacherMode&&recordTab!=='result'?'<span>'+chips(c.result.types)+'</span>':''}</div>
- <p class="muted recordMeta"><span>评测时间 ${dt(c.at)}</span>${c.scaleOnly?'':`<span>${amount} 份材料</span>`}</p>
- ${!teacherMode&&c.roles?.length?`<div class="recordRoles">${c.roles.map(r=>`<span class="chip">${esc(r.name)}</span>`).join(' ')}</div>`:''}
- <div class="recordNav" ${c.scaleOnly?'hidden':''}>${Object.entries(sections).map(([k,title])=>`<button data-action="section" data-value="${k}" aria-pressed="${k===recordTab}">${title}</button>`).join('')}</div>
- <div id="pane">${recordTab==='answers'?fullForm(c):recordTab==='files'?documents(c):resultBody(c)}</div>
- ${!staff&&!c.scaleOnly?button('删除本次记录及附件','remove','danger',c.id):''}</section>`)
+ const r=c.result;
+ const extraEvidence=teacherMode&&r?r.evidence.filter(t=>!r.steps?.checks?.some(x=>x.reason===t)):[];
+ if(teacherMode){
+   draw(`<section class="report teacherRecord">
+     <div class="heroBand recordHero"><div class="wrap">
+       ${back}
+       <div class="recordHeroMain">
+         <div>
+           <div class="line recordTitle"><h1>${esc(c.name)}的评测</h1></div>
+           <p class="recordMeta"><span>评测时间 ${dt(c.at)}</span><span>${amount} 份材料</span></p>
+         </div>
+         <div class="heroRoles">${r.types.map(x=>`<span class="resultRole" data-type="${esc(x)}">${esc(dual(x))}</span>`).join('')||'<span class="resultRole">再观察几个具体情境</span>'}</div>
+       </div>
+       ${extraEvidence.length?`<div class="heroEvidence">${extraEvidence.map(t=>`<p>${esc(displayReason(t))}</p>`).join('')}</div>`:''}
+       <div class="recordNav darkTabs">${Object.entries(sections).map(([k,title])=>`<button data-action="section" data-value="${k}" aria-pressed="${k===recordTab}">${title}</button>`).join('')}</div>
+     </div></div>
+     <div class="pageBody"><div class="wrap"><div id="pane">${recordTab==='answers'?fullForm(c):recordTab==='files'?documents(c):resultBody(c)}</div></div></div>
+   </section>`);
+ }else{
+   draw(`<section class="report familyReport">
+     <div class="cmdBand"><div class="wrap narrow">
+       ${back}
+       <div class="line recordTitle"><h1>${esc(c.name)}的评测</h1></div>
+       <p class="muted recordMeta"><span>评测时间 ${dt(c.at)}</span>${c.scaleOnly?'':`<span>${amount} 份材料</span>`}</p>
+       ${c.roles?.length?`<div class="recordRoles">${c.roles.map(x=>`<span class="chip">${esc(x.name)}</span>`).join(' ')}</div>`:''}
+       <div class="recordNav" ${c.scaleOnly?'hidden':''}>${Object.entries(sections).map(([k,title])=>`<button data-action="section" data-value="${k}" aria-pressed="${k===recordTab}">${title}</button>`).join('')}</div>
+     </div></div>
+     <div class="pageBody"><div class="wrap narrow"><div id="pane">${recordTab==='answers'?fullForm(c):documents(c)}</div>
+     ${!staff&&!c.scaleOnly?button('删除本次记录及附件','remove','danger',c.id):''}</div></div>
+   </section>`);
+ }
  if(recordTab==='result'&&teacherMode&&c.studentScriptPending)void loadStudentScript(c,false);
  if(recordTab==='files'&&!imported)loadDocuments(c);
  if(recordTab==='files'&&imported&&amount)loadOriginals(c,documentType)
@@ -1187,22 +1233,24 @@ async function run(fn){
 let searchRun=0;
 async function search(value,restoreId){
   value=value.toUpperCase();
-  const turn=++searchRun, panel=$('#rows');
+  const turn=++searchRun, panel=$('#rows'), badge=$('#rosterCount');
   phone=value;historyRows=[];panel.textContent=value?'正在查找…':'正在读取最近评测…';
+  if(badge){badge.classList.remove('daily');badge.textContent=value?'正在查找…':'正在读取…'}
   try{
     const res=await api('history',{teacher:true,...queryScope(value)});
     if(turn!==searchRun||!panel.isConnected)return;
     historyRows=res.rows;
     const heading=value?'查询结果':'最近评测';
     const count=historyRows.length+' 条';
-    panel.innerHTML=`<h2 class="daily">${heading} <small>${esc(count)}</small></h2>`+
-      (value||historyRows.length?rows():'<p class="muted">还没有评测记录。</p>');
+    if(badge){badge.classList.add('daily');badge.textContent=heading+' · '+count}
+    panel.innerHTML=(value||historyRows.length?rows():'<p class="muted emptyState">还没有评测记录。</p>');
     if(restoreId){
       const target=Array.from(panel.querySelectorAll('[data-action=read]')).find(b=>b.dataset.value===restoreId);
       if(target){target.focus({preventScroll:true});target.scrollIntoView({block:'center'})}
     }
   }catch(e){
     if(turn!==searchRun||!panel.isConnected)return;
+    if(badge){badge.classList.remove('daily');badge.textContent='暂时无法读取'}
     panel.textContent=e.status?e.message:'连接中断，请检查网络后重试。';
     const retry=document.createElement('button');
     retry.type='button';retry.textContent='重试';
@@ -1230,9 +1278,9 @@ async function restoreLogin(){
       return
     }
     user='';
-    draw(`<section class="paper welcome"><h1>暂时无法打开页面</h1>
+    draw(`<div class="pageBody"><div class="wrap"><section class="welcome"><h1>暂时无法打开页面</h1>
       <p role="alert">${esc(error.status?error.message:'连接中断，请检查网络后重试。')}</p>
-      ${button('重试','retrySession','primary')} ${button('退出','exit')}</section>`)
+      ${button('重试','retrySession','primary')} ${button('退出','exit')}</section></div></div>`)
   }
 }
 document.addEventListener('submit',e=>{
@@ -1256,29 +1304,29 @@ document.addEventListener('click',e=>{
  if(staff&&user&&$('.speechCatalog')&&['spType','spKind','spSort','spTag','spClear'].includes(k)){
    if(k==='spType'){
      speechFilter.type=v;
-     for(const b of $$('[data-action="spType"].primary,[data-action="spType"].outline')){
-       const on=b.dataset.value===v;b.className=on?'primary':'outline';b.setAttribute('aria-pressed',String(on));
+     for(const b of $$('.catalogRail [data-action="spType"]')){
+       const on=b.dataset.value===v;b.classList.toggle('primary',on);b.classList.toggle('outline',!on);b.setAttribute('aria-pressed',String(on));
      }
    }else if(k==='spKind'){
      speechFilter.kind=v;
-     for(const b of $$('[data-action="spKind"]')){
-       const on=b.dataset.value===v;b.className=on?'primary':'outline';b.setAttribute('aria-pressed',String(on));
+     for(const b of $$('.catalogRail [data-action="spKind"]')){
+       const on=b.dataset.value===v;b.classList.toggle('primary',on);b.classList.toggle('outline',!on);b.setAttribute('aria-pressed',String(on));
      }
    }else if(k==='spSort'){
      speechFilter.sort=v;
-     for(const b of $$('[data-action="spSort"]')){
-       const on=b.dataset.value===v;b.className=on?'primary':'outline';b.setAttribute('aria-pressed',String(on));
+     for(const b of $$('.catalogRail [data-action="spSort"]')){
+       const on=b.dataset.value===v;b.classList.toggle('primary',on);b.classList.toggle('outline',!on);b.setAttribute('aria-pressed',String(on));
      }
    }else if(k==='spTag'){
      if(speechFilter.tags.has(v))speechFilter.tags.delete(v);else speechFilter.tags.add(v);
    }else if(k==='spClear'){
      speechFilter.type='全部';speechFilter.kind='全部';speechFilter.tags.clear();speechFilter.query='';
      const s=$('#speechSearch');if(s)s.value='';
-     for(const b of $$('[data-action="spType"].primary,[data-action="spType"].outline')){
-       const on=b.dataset.value==='全部';b.className=on?'primary':'outline';b.setAttribute('aria-pressed',String(on));
+     for(const b of $$('.catalogRail [data-action="spType"]')){
+       const on=b.dataset.value==='全部';b.classList.toggle('primary',on);b.classList.toggle('outline',!on);b.setAttribute('aria-pressed',String(on));
      }
-     for(const b of $$('[data-action="spKind"]')){
-       const on=b.dataset.value==='全部';b.className=on?'primary':'outline';b.setAttribute('aria-pressed',String(on));
+     for(const b of $$('.catalogRail [data-action="spKind"]')){
+       const on=b.dataset.value==='全部';b.classList.toggle('primary',on);b.classList.toggle('outline',!on);b.setAttribute('aria-pressed',String(on));
      }
    }
    renderSpeechList();
@@ -1297,14 +1345,6 @@ document.addEventListener('click',e=>{
      else returnPage=home
    }
    await openSpeeches()
-  }else if(k==='jumpPara'&&staff&&user){
-   if(!$('.speechCatalog,.guide')){
-     if(current&&$('.report'))returnPage=readRecord.bind(null,current.id,recordTab);
-     else returnPage=home
-   }else if($('.guide')){
-     returnPage=openGuide;
-   }
-   await openSpeeches(v)
   }
   else if(k==='back'&&staff&&user)await (returnPage||home)()
   else if(k==='home'){const top=btn.closest('nav');if(staff&&top)phone='';await home(staff&&!top?current?.id:null)}
