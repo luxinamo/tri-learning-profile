@@ -26,7 +26,7 @@
 | 查六个方向如何找证据、两种方向如何排序 | [分型方法与特征](分型方法与特征.md) |
 | 修改报告识别、作品读图、规则、教学建议或话术库与投票接口，运行测试和发布 | [工程维护](工程维护.md) |
 | 调整问卷、记录列表、材料预览、分型/逐生话术与话术清单的排版 | [页面规范](DESIGN.md) |
-| 查自包含话术库（55 标签、332 条、594 规范段落）、六分型三段式话术与审定明细 | [tags.json](speech_library/tags.json) · [entries.json](speech_library/entries.json) · [type_scripts.json](speech_library/type_scripts.json) · [审定明细](tools/speech_audit.json) |
+| 查自包含话术库（55 标签、309 条、548 规范段落）、六分型三段式话术与审定明细 | [tags.json](speech_library/tags.json) · [entries.json](speech_library/entries.json) · [type_scripts.json](speech_library/type_scripts.json) · [审定明细](tools/speech_audit.json) |
 | 查 P001 至 P170 的来源、附件清理和历史对照 | [历史批次与复验](历史批次与复验.md) |
 
 ## 先分清三件事

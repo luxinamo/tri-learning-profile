@@ -36,6 +36,10 @@ FORBIDDEN_PATTERNS: tuple[tuple[str, str], ...] = (
     ("single_case", r"这位孩子|这孩子叫|有个孩子叫|有个叫|我们之前带过|上次那个学生|班里倒数第|考了[0-9]{1,2}\.[0-9]分|住在北京|住在上海|在深圳|在杭州|(?<!国内)外公|姥爷|姑姑|舅舅"),
     # Clinical / diagnostic / medication red lines
     ("redline", r"阿斯伯格|自闭症|孤独症|吃药|停药|加药|减药|专注达|择思达|托莫西汀|哌甲酯|确诊[为是]|焦虑症|抑郁症|双相情感|抽动症|对立违抗障碍|情绪障碍|精神科"),
+    # Unexplained numbered frameworks / internal lists the reader cannot infer
+    ("unexplained_framework", r"11\s*项执行功能|五大能力"),
+    # Off-scope / emotionally hurtful / non-learning psychotherapy or social-harm topics
+    ("off_scope_harm", r"小动物死了|没有感情|这些事他并不关心|自我攻击|自伤|带伤回家|霸凌|精神分析|感统失调|过敏性鼻炎|买菜、算账|情感偏钝|个人卫生|母女之间的冲突"),
     # Unintended markdown / code artifacts or external paths
     ("format", r"/Users/|file://|https?://|```|\*\*"),
 )
