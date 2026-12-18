@@ -318,7 +318,7 @@ def test_full(monkeypatch):
         assert {r["id"] for r in subset} == {"first", i, "last"}
         assert [r["at"] for r in subset] == sorted((start, at, start + 86399), reverse=True)
         assert all(r["phone"] == login["phone"] for r in subset)
-        assert all(set(r) == {"at", "name", "phone", "types", "id", "dob", "grade", "schoolType", "diagnosis", "iq"} for r in day["rows"])
+        assert all(set(r) == {"at", "name", "phone", "types", "id", "dob", "grade", "schoolType", "diagnosis", "iq", "diagnoses", "hasReports"} for r in day["rows"])
         assert day["people"] == len({r["name"] for r in day["rows"]})
         assert post(teacher, "read", dict(today, id=i))["result"] == teacher_result
         for rid in ("before", "after"):
@@ -1424,3 +1424,126 @@ def test_current_artwork_two_independent_signals(monkeypatch, structure, detail,
     assert result["types"] == (["谱系"] if expected else [])
     if expected:
         assert result["steps"]["artPages"][0]["scores"] == expected
+
+
+def diagnosis_form(*labels):
+    a = current_form()
+    a.pop("sources")
+    a["diagnoses"] = list(labels)
+    # Isolate the diagnosis from the ADHD + no writing difficulty combination.
+    a["scores"]["write"] = None
+    return a
+
+
+def test_diagnosis_choices_and_old_form_are_disjoint():
+    choices = ["ADHD", "谱系/ASD", "冲动多动", "发育迟缓", "对立违抗"]
+    assert app.FORM["options"]["diagnoses"] == choices
+    assert "sources" not in app.FORM["options"]
+    validate(diagnosis_form())
+    validate(diagnosis_form(*choices))
+    for invalid in ("ADHD", ["ADHD", "ADHD"], ["医院评估"], ["2E"], ["非 ADHD"], [None]):
+        with pytest.raises(ValueError):
+            validate(dict(diagnosis_form(), diagnoses=invalid))
+    with pytest.raises(ValueError):
+        validate(dict(current_form(), diagnoses=[]))
+    old = dict(current_form(), sources=["正式诊断", "医院评估"])
+    validate(old)
+    row = app.teacher_summary(dict(answers=old, result={"types": ["ADHD", "2E"]}))
+    assert row["diagnoses"] == [] and not row["hasReports"]
+
+
+@pytest.mark.parametrize("choice, direction", [
+    ("ADHD", ["ADHD"]), ("谱系/ASD", ["谱系"]),
+    ("冲动多动", []), ("发育迟缓", []), ("对立违抗", []),
+])
+def test_same_condition_from_form_and_confirmed_report(choice, direction):
+    from extract import current_report
+    from strategy import packet, diagnosis_labels
+
+    a = diagnosis_form(choice)
+    blank = diagnosis_form()
+    parts = [current_report("临床诊断：" + choice, dict(flags=[], indices={}))]
+    assert parts[0]["flags"]
+    p, r = classify(a), classify(blank, parts)
+    assert p["types"] == r["types"] == direction
+    assert p["steps"]["signals"] == r["steps"]["signals"]
+    assert not p["report"]
+    assert diagnosis_labels(a, []) == diagnosis_labels(blank, parts) == [choice]
+    assert packet(a) == packet(blank, parts)
+    if direction:
+        assert "家长" in p["evidence"][0]
+        assert "家长" not in r["evidence"][0]
+    elif choice == "发育迟缓":
+        assert "辅助" in p["steps"]["checks"][2]["reason"]
+        assert "辅助" in r["steps"]["checks"][2]["reason"]
+        low = [dict(indices=dict.fromkeys(W4, 85))]
+        assert classify(a, low)["types"] == ["边缘智力"]
+        assert diagnosis_labels(a, low) == ["发育迟缓"]
+    else:
+        assert p == classify(blank) == r
+
+
+def test_diagnosis_column_uses_confirmed_evidence_and_priorities():
+    from rules import ADHD_DX, BORDERLINE_DX, IMPULSE_DX, TWICE_DX
+    from strategy import diagnosis_labels
+
+    a = diagnosis_form(*OPT["diagnoses"])
+    assert diagnosis_labels(a, []) == ["ADHD", "谱系/ASD", "发育迟缓", "对立违抗"]
+    conflict = [dict(flags=[FLAGS[0], ADHD_DX, IMPULSE_DX, TWICE_DX])]
+    assert diagnosis_labels(a, conflict) == [
+        "非 ADHD", "冲动多动", "谱系/ASD", "发育迟缓", "对立违抗", "2E"
+    ]
+    result = classify(a, conflict)
+    assert result["steps"]["attention"] == "excluded"
+    assert not result["steps"]["explicitAttention"]
+    assert result["types"] == ["谱系"]
+    assert diagnosis_labels(diagnosis_form("冲动多动"), [dict(flags=[ADHD_DX])]) == ["ADHD"]
+    blank = diagnosis_form()
+    for status in OPT["attention"]:
+        expected = {"明确诊断": ["ADHD"], "明确排除": ["非 ADHD"]}.get(status, [])
+        assert diagnosis_labels(dict(blank, attention=status), []) == expected
+    assert diagnosis_labels(blank, [dict(flags=[BORDERLINE_DX])]) == ["发育迟缓"]
+    assert diagnosis_labels(blank, [dict(flags=[TWICE_DX])]) == ["2E"]
+    ix = dict(indices=dict(zip(W4, [110, 90, 100, 95])))
+    low = dict(indices=dict(zip(W4, [99, 79, 81, 82])))
+    assert diagnosis_labels(blank, [ix, ix]) == ["2E"]
+    assert diagnosis_labels(blank, [low]) == ["发育迟缓"]
+    assert not diagnosis_labels(blank, [ix, low])
+    assert not diagnosis_labels(dict(blank, low=76, high=121, lowName=W4[0], highName=W4[1]), [])
+    data = dict(answers=blank, files=[dict(kind="report", dx=True, parts=conflict)],
+                result={"types": ["谱系", "2E"]}, verifiedReports=[])
+    summary = app.teacher_summary(data)
+    assert summary["hasReports"] and not summary["diagnoses"]
+    data["result"]["steps"] = {"attentionSourceFile": "confirmed"}
+    assert not app.teacher_summary(data)["diagnoses"]
+    data["files"][0]["id"] = "confirmed"
+    assert app.teacher_summary(data)["diagnoses"] == ["ADHD"]
+    data["verifiedReports"] = [dict(flags=[FLAGS[0]])]
+    assert app.teacher_summary(data)["diagnoses"] == ["非 ADHD"]
+    for text in ("诊断：疑似对立违抗", "发育迟缓", "家族史：诊断为冲动多动", "未确诊2E",
+                 "诊断：排除发育迟缓、对立违抗", "诊断：多动冲动待查", "注意力不集中、冲动多动"):
+        assert not preview_findings(text)
+
+
+def test_new_diagnoses_saved_listed_and_private(monkeypatch):
+    monkeypatch.setattr(advice, "chat", lambda *_: {})
+    parent, teacher = client(), client()
+    phone = "19900007610"
+    parent.headers["X-Profile-IP"] = "192.0.2.197"
+    post(parent, "enter", dict(phone=phone, nickname="勾选测试"))
+    a = diagnosis_form("冲动多动", "谱系/ASD", "对立违抗")
+    ref = post(parent, "submit", dict(requestId=uuid.uuid4().hex, answers=a, files=[]))
+    try:
+        assert post(parent, "read", ref)["answers"]["diagnoses"] == a["diagnoses"]
+        assert all("diagnoses" not in r for r in post(parent, "history")["rows"])
+        post(parent, "history", dict(teacher=True, recent=True), 401)
+        staff = dict(name="教师", login="教师", epoch=1, browser="test")
+        monkeypatch.setattr(app, "verify_teacher", lambda *_: ("staff", staff))
+        post(teacher, "teacher", {"login": "教师"})
+        for scope in (dict(recent=True), dict(phone=phone)):
+            found = post(teacher, "history", dict(teacher=True, **scope))
+            row = next(r for r in found["rows"] if r["id"] == ref["id"])
+            assert row["diagnoses"] == ["冲动多动", "谱系/ASD", "对立违抗"]
+            assert row["types"] == ["谱系"] and not row["hasReports"]
+    finally:
+        post(parent, "remove", ref)

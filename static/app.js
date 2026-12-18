@@ -21,13 +21,37 @@ const button=(title,act,cls='plain',value='')=>`<button type="button" class="${c
 const box=(name,title,checked=false)=>`<label class="check"><input type="checkbox" name="${name}" ${checked?'checked':''}><span>${title}</span></label>`;
 const chips=types=>types.map(t=>`<span class="chip">${esc(dual(t))}</span>`).join(' ')||'待补充观察';
 const titles=['基本信息与学习情况','学习与日常表现','家庭期望','评估与材料','核对并提交'];
+const familyURL=new URL('/learning-profile/',location.origin).href;
+async function copyFamilyURL(){
+  try{
+    await navigator.clipboard.writeText(familyURL)
+  }catch{
+    const field=document.createElement('textarea');
+    field.value=familyURL;
+    field.className='copyField';
+    const previous=document.activeElement;
+    let ok=false;
+    document.body.append(field);
+    try{
+      field.focus();field.select();field.setSelectionRange(0,field.value.length);
+      ok=document.execCommand('copy')
+    }catch{}finally{
+      field.remove();previous?.focus({preventScroll:true})
+    }
+    if(!ok){window.prompt('请复制家长页面链接',familyURL);return}
+  }
+  clearTimeout(window.liveTimer);message('已复制家长页面链接');
+  live.className='shareNotice';
+  window.liveTimer=setTimeout(()=>{if(live.textContent==='已复制家长页面链接')message('')},2000)
+}
 function draw(html){
   onLeave?.();onLeave=null;
   stopMotion?.();stopMotion=null;
   $('header').hidden=!user;
   main.classList.toggle('landing',!user);
   nav.innerHTML=user?`<span class="name">${esc(user)}</span>`+
-    (staff?button('查记录','home')+button('家长问答','faq')+button('分型说明','guide'):'')+button('退出','exit','signout'):'';
+    (staff?button('查记录','home')+button('家长问答','faq')+button('分型说明','guide')+
+      `<a href="${familyURL}" data-action="share">分享家长页面</a>`:'')+button('退出','exit','signout'):'';
   if(staff&&user&&current?.familyPreview){
     nav.innerHTML=button('← 返回列表','closeFamily')+button('退出','exit','signout')
   }
@@ -166,21 +190,21 @@ function familyRows(list,action='read'){
 function rows(){
   if(!historyRows.length)return '<p>未找到对应评测，请核对手机号或编号。</p>';
   if(!staff)return familyRows(historyRows);
-  const columns=['昵称或编号','手机号','出生日期','年级','学校类型','诊断报告','智商评测','评测时间','教学方向'];
+  const columns=['昵称或编号','手机号','出生日期','年级','学校类型','诊断','评测时间','教学方向'];
   function cell(title,value){
     return `<span class="datum"><small>${title}</small><span>${value||'—'}</span></span>`
   }
-  function state(r,key){
-    const v=key==="dx"?r.diagnosis:r.iq;
-    const label=esc(v);
-    return v==='有原件'?`<button type="button" class="present" data-action="openPaper" data-field="${key}" data-value="${esc(r.id)}" aria-label="查看${esc(r.name)}的${key==='dx'?'诊断报告':'智商评测'}原件">${label}</button>`:`<span class="muted">${label}</span>`
+  function diagnoses(r){
+    const labels=(r.diagnoses||[]).map(x=>`<span>${esc(x)}</span>`).join('、<wbr>');
+    const key=r.diagnosis==='有原件'?'dx':r.iq==='有原件'?'iq':'';
+    if(!r.hasReports&&!key)return labels?`<span class="diagnoses">${labels}</span>`:'';
+    return `<button type="button" class="present diagnoses" data-action="openPaper" data-field="${key}" data-value="${esc(r.id)}" aria-label="${esc((r.diagnoses||[]).join('、'))} 查看${esc(r.name)}的报告">${labels||'查看报告'}</button>`
   }
   return `<div class="rows roster"><div class="row muted">${columns.map(n=>`<span>${n}</span>`).join('')}<span></span></div>
     ${historyRows.map(r=>`<div class="row"><b>${esc(r.name)}${r.simulated?'<small class="simMark">模拟填写</small>':''}</b>
       ${cell(columns[1],esc(r.phone))}${cell(columns[2],esc(birthText(r.dob,r.at)))}
       ${cell(columns[3],esc(r.grade))}${cell(columns[4],esc(r.schoolType))}
-      ${cell(columns[5],state(r,'dx'))}${cell(columns[6],state(r,'iq'))}
-      ${cell(columns[7],dt(r.at))}${cell(columns[8],chips(r.types))}
+      ${cell(columns[5],diagnoses(r))}${cell(columns[6],dt(r.at))}${cell(columns[7],chips(r.types))}
       <div class="rowActions">${button('查看记录','read','outline',r.id)}
       <button type="button" data-action="familyView" data-value="${esc(r.id)}" aria-label="查看${esc(r.name)}的家长视图">家长视图</button></div></div>`).join('')}</div>`
 }
@@ -243,7 +267,7 @@ function library(filter='全部'){
   })
 }
 function newForm(){
-  answers={scale:'four-v2',scores:{},detail:{},goals:[],sources:[]};
+  answers={scale:'four-v2',scores:{},detail:{},goals:[],diagnoses:[]};
   started=true;files=[];verified.clear();requestId=crypto.randomUUID();step=0;edit()
 }
 const input=(key,title,type='text',props='')=>`<label>${title}<input name="${key}" type="${type}" value="${esc(answers[key])}" ${props}></label>`;
@@ -357,7 +381,7 @@ function ratings(){
 function counter(){if($('#count'))$('#count').textContent='已答 '+Object.keys(answers.scores).length+' / '+items.length}
 function drop(k,title){return `<label class="drop" data-kind="${k}"><b>${title}</b><span>点击选择或拖入文件</span><input aria-label="${title}" type="file" data-kind="${k}" accept="image/*,.pdf,.doc,.docx,.zip" ${k==='report'?'multiple':''}></label><div id="${k}List"></div>`}
 function attachments(){
-  return `${chapter('已有评估',`${choice('sources','已有的诊断或评估（可多选）',opts.sources,true)}
+  return `${chapter('已有评估',`${choice('diagnoses','已有的诊断或评估（可多选）',opts.diagnoses,true)}
   ${choice('attention','医院对注意缺陷多动障碍（ADHD）的评估，以最近一份为准')}
   ${input('med','用药名称或固定干预项目（选填）','text','maxlength="200"')}
   `,'report')}
@@ -387,7 +411,7 @@ function fileList(){
   }
 }
 function summary(d){
-  const fields={dob:'出生日期',sex:'性别',grade:'年级',hand:'惯用手',schoolType:'学校类型',schoolLevel:'学校水平',minutes:'工作日课后学习时长',math:'数学',chinese:'语文',quiz:'数学小测',goals:'家庭期望',sources:'已有评估',attention:'医院 ADHD 评估',med:'用药或干预',age:'测评年龄',iq:'总智商',lowName:'最低项',low:'最低分',highName:'最高项',high:'最高分',solo:'作品完成方式',artTime:'作品用时（分钟）'};
+  const fields={dob:'出生日期',sex:'性别',grade:'年级',hand:'惯用手',schoolType:'学校类型',schoolLevel:'学校水平',minutes:'工作日课后学习时长',math:'数学',chinese:'语文',quiz:'数学小测',goals:'家庭期望',diagnoses:'已有诊断',attention:'医院 ADHD 评估',med:'用药或干预',age:'测评年龄',iq:'总智商',lowName:'最低项',low:'最低分',highName:'最高项',high:'最高分',solo:'作品完成方式',artTime:'作品用时（分钟）'};
   return `<dl>${Object.entries(fields).map(([k,t])=>{
     let val=k==='minutes'&&d[k]?d[k]/60+' 小时':d[k]; if(!val&&val!==0||Array.isArray(val)&&!val.length)return '';
     if(val===opts.grades[5])val=d[k+'Score']+' / '+d[k+'Full'];
@@ -440,7 +464,6 @@ function next(){
      missing('opt_'+x.id,x.task?'请选择学习任务、生活任务或两项都选。':'请至少勾选一项符合的表现。')
  }
  if(step===2&&!(answers.goals.length>=1&&answers.goals.length<=2))missing('goals','请选择 1～2 项家庭期望。');
- if(step===3&&!answers.sources.length)missing('sources','请选择已有评估，未做过可选“未评估或不清楚”。');
  if(step===3&&!answers.attention)missing('attention','请按最近一次评估选择，未评估可以选“不清楚”。');
  if(step===3&&!answers.accept)missing('accept','请确认是否同意保存答卷和材料。');
  if(step<4){step++;edit();return}
@@ -479,11 +502,7 @@ main.addEventListener('input',e=>{
   counter()
  }else if(k.startsWith('proof_')){
   if(el.checked)verified.add(k.slice(6));else verified.delete(k.slice(6))
- }else if(k.startsWith('opt_')||['goals','sources'].includes(k)){
-  if(k==='sources'&&el.checked){
-    const none=opts.sources.at(-1);
-    for(const item of $$('[name="sources"]'))if((item.value===none)!==(el.value===none))item.checked=false
-  }
+ }else if(k.startsWith('opt_')||['goals','diagnoses'].includes(k)){
   const list=$$('input[name="'+k+'"]:checked').map(x=>x.value)
   if(k.startsWith('opt_'))answers.detail[k.slice(4)]=list;else answers[k]=list;
   if(k==='goals')limitGoals()
@@ -580,7 +599,7 @@ function fullForm(c){
  return ` <h3>基本信息与学习情况</h3>${fields([['dob','出生日期',teacherMode?birthText(a.dob||c.archive?.dob,c.at):a.dob],['sex','性别'],['grade','年级'],['hand','惯用手'],['schoolType','学校类型'],['schoolLevel','学校水平'],...(a.hours!=null?[['hours','校内学习（小时）']]:[]),['minutes','工作日课后学习时长',a.minutes==null?'未填写':a.minutes%60?a.minutes+' 分钟':a.minutes/60+' 小时'],['math','数学成绩',grade('math')],['chinese','语文成绩',grade('chinese')],['quiz','数学课堂小测']])}
 ${ratings}
  <h3>家庭期望</h3>${fields([['goals','希望孩子有进步的方面']])}
- <h3>已有评估</h3>${fields([['sources','已有评估'],['attention','医院 ADHD 评估'],['med','用药或固定干预'],
+ <h3>已有评估</h3>${fields([a.diagnoses?['diagnoses','已有诊断']:['sources','已有评估'],['attention','医院 ADHD 评估'],['med','用药或固定干预'],
  ...(teacherMode||['age','iq','low','high','lowName','highName'].some(k=>a[k])?[['age','测评时年龄'],['iq','总智商'],['lowName','最低项'],['low','最低分'],['highName','最高项'],['high','最高分']]:[]),
  ...[['solo','作品完成方式'],['artTime','作品用时（分钟）']].filter(([k])=>a[k]!=null&&a[k]!=='')])}`
 }
@@ -923,6 +942,7 @@ document.addEventListener('submit',e=>{
 document.addEventListener('click',e=>{
  const btn=e.target.closest('[data-action]');if(!btn)return;
  const {action:k,value:v}=btn.dataset;
+ if(k==='share'&&staff&&user){e.preventDefault();void copyFamilyURL();return}
  run(async()=>{
   if(k==='jumpRole'&&staff&&user){
    const role=$('#guide-'+Number(v));role.scrollIntoView({block:'start'});requestAnimationFrame(()=>role.focus({preventScroll:true}))

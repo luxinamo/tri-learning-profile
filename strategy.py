@@ -4,6 +4,7 @@ import re
 
 from patterns import differences, effective, select
 from rules import (
+    ADHD_DX, BORDERLINE_DX, DELAY_DX, IMPULSE_DX, ODD_DX, TWICE_DX, stated_diagnoses,
     FLAGS,
     ITEMS,
     NAMES,
@@ -234,7 +235,7 @@ def render_prompt(template, item):
                     "边缘需计算概念应用题表达听后遗忘全有且非仅遗失，读或写有，逻辑兴趣无，语文0或1且数学0或1或小测一半。"
                 )
         if "确诊 ASD／谱系" in item:
-            text.append("谱系已有报告。")
+            text.append("谱系已有明确结论。")
         if "作品复杂和细节" in item:
             text.append("作品任一页结构或细节达到8分也支持谱系。")
         if any(k in item for k in ("书写", "兴趣专注", "勾选坚持原样")):
@@ -360,6 +361,35 @@ def complete(ix):
     return set(ix) in (set(W4), set(W5))
 
 
+def index_signals(ix):
+    """One comparable block only. A broad low profile requires complete indices."""
+    high = max(ix.values())
+    return high - min(ix.values()) >= 20, (
+        complete(ix) and high < 100 and sum(ix.values()) < 90 * len(ix)
+    )
+
+
+def diagnosis_labels(answers, verified, *, reviewed_adhd=False):
+    facts = stated_diagnoses(answers, verified)
+    if reviewed_adhd and FLAGS[0] not in facts:
+        facts.add(ADHD_DX)
+    # Never promote a behaviour-based teaching direction, a filename, or a
+    # parent's unverified manual score pair to a report finding.
+    _, blocks = report_fields(verified)
+    twice, borderline = index_signals(blocks[0]) if len(blocks) == 1 else (False, False)
+    borderline = borderline or BORDERLINE_DX in facts
+    labels = (
+        ("ADHD", ADHD_DX in facts),
+        ("非 ADHD", FLAGS[0] in facts),
+        ("冲动多动", IMPULSE_DX in facts and ADHD_DX not in facts),
+        ("谱系/ASD", FLAGS[1] in facts),
+        ("发育迟缓", DELAY_DX in facts or borderline),
+        ("对立违抗", ODD_DX in facts),
+        ("2E", not borderline and (twice or TWICE_DX in facts)),
+    )
+    return [label for label, present in labels if present]
+
+
 def packet(answers, reports=(), works=(), legacy=None):
     form = answers
     answers = analysis_fields(answers)
@@ -401,7 +431,10 @@ def packet(answers, reports=(), works=(), legacy=None):
                     if value in (3, 4):
                         selected = form["detail"][key]
                         out["勾选" + label] = [v for v in CONTEXTS if v in selected]
-        if answers.get("attention") == "明确诊断":
+        stated = stated_diagnoses(answers, reports if joined else ())
+        if FLAGS[1] in stated:
+            flags.add(FLAGS[1])
+        if ADHD_DX in stated:
             out["已核注意诊断"] = 1
         diff = differences(effective(s), joined=joined)
     else:

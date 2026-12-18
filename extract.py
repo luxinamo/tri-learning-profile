@@ -18,7 +18,10 @@ from defusedxml.ElementTree import fromstring
 from PIL import Image, ImageChops, ImageFilter, ImageOps
 from pillow_heif import register_heif_opener
 
-from rules import ADHD_DX, ATTENTION_PROBLEM, INTEREST_FOCUS, FLAGS, W4, W5
+from rules import (
+    ADHD_DX, ATTENTION_PROBLEM, BORDERLINE_DX, DELAY_DX, FLAGS, IMPULSE_DX,
+    INTEREST_FOCUS, ODD_DX, REPORT_FLAGS, TWICE_DX, W4, W5,
+)
 
 M = 1024 * 1024
 register_heif_opener()
@@ -639,6 +642,14 @@ _EXCLUDE = re.compile(
 _ASD = re.compile(
     r"(?:ASD|谱系障碍|孤独症谱系障碍|自闭症谱系障碍|儿童孤独症|孤独症|自闭症)(?:\(ASD\))?"
 )
+_DIAGNOSES = {
+    "谱系/ASD": FLAGS[1], "ASD/谱系": FLAGS[1], "谱系": FLAGS[1],
+    "冲动多动": IMPULSE_DX, "多动冲动": IMPULSE_DX,
+    "发育迟缓": DELAY_DX, "全面发育迟缓": DELAY_DX, "全面性发育迟缓": DELAY_DX,
+    "边缘智力": BORDERLINE_DX, "边缘性智力": BORDERLINE_DX, "边缘智力功能": BORDERLINE_DX,
+    "对立违抗": ODD_DX, "对立违抗障碍": ODD_DX, "对立违抗障碍(ODD)": ODD_DX, "ODD": ODD_DX,
+    "2E": TWICE_DX, "双重特殊(2E)": TWICE_DX,
+}
 _ENGLISH = dict(
     zip(
         [
@@ -719,6 +730,8 @@ def _flags(lines, *, include_attention=False):
                     flags.add(FLAGS[1])
                 elif include_attention and re.fullmatch(_ADHD, term):
                     flags.add(ADHD_DX)
+                elif include_attention and term in _DIAGNOSES:
+                    flags.add(_DIAGNOSES[term])
                 elif include_attention and term in (
                     "注意力问题", "注意力不集中", "注意力障碍", "注意力缺陷", "注意缺陷"
                 ):
@@ -1175,7 +1188,7 @@ def preview_findings(text):
 def current_report(text, item):
     """Keep report observations separate from diagnoses and from form answers."""
     findings = set(preview_findings(text))
-    item["flags"] = sorted(set(item["flags"]) | (findings & {*FLAGS, ADHD_DX}))
+    item["flags"] = sorted(set(item["flags"]) | (findings & REPORT_FLAGS))
     observations = findings & {ATTENTION_PROBLEM}
     lines = "\n".join(_compact(line) for line in text.splitlines())
     clauses = [x for x in re.split(r"[。;!\n]", lines) if x]

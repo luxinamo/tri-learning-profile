@@ -4,6 +4,9 @@ from dataclasses import dataclass
 from evidence import Evidence
 from rules import (
     ADHD_DX,
+    DELAY_DX,
+    BORDERLINE_DX,
+    stated_diagnoses,
     ATTENTION_PROBLEM,
     INTEREST_FOCUS,
     COMPULSION,
@@ -102,6 +105,8 @@ class Review(Evidence):
             validate(answers)
         if answers.get("scale") == "four-v2":
             self.version = "2026.12.18.four.3" if project_v1 else "2026.12.18.four.4"
+            if "diagnoses" in answers:
+                self.version = "2026.12.18.four.5"
             answers = analysis_fields(answers)
         if not isinstance(observed, Observations) or minimum not in (3, 7, None):
             raise ValueError("请核对观察记录和对照条件")
@@ -114,7 +119,9 @@ class Review(Evidence):
         verified = reports if self.joined else ()
         if any(ADHD_DX in p.get("flags", ()) for p in verified):
             self.flags.add(ADHD_DX)
-        self.dx = observed.diagnosed or answers["attention"] == "明确诊断" or ADHD_DX in self.flags
+        stated = stated_diagnoses(answers, verified)
+        self.dx = observed.diagnosed or ADHD_DX in stated
+        self.delay = bool(stated & {DELAY_DX, BORDERLINE_DX})
         self.report_attention = any(
             ATTENTION_PROBLEM in p.get("observations", ()) for p in verified
         )
@@ -166,9 +173,22 @@ class Review(Evidence):
                 why = "已核报告明确记录注意力困难。" + (why if candidate else "")
                 candidate = True
         if self.dx and not self.excluded:
+            if "ADHD" in self.d.get("diagnoses", ()):
+                self.cite(A, "家长填写 ADHD", other=["diagnoses"])
+                return True, "家长在已有诊断中选择了 ADHD。" + (why if candidate else "")
             self.cite(A, "已核明确诊断", other=["attentionDiagnosis"])
             return True, "已核明确 ADHD 诊断。" + (why if candidate else "")
         return candidate, why
+
+    def ability(self):
+        twice, (matched, reason) = super().ability()
+        if self.delay:
+            parent = "发育迟缓" in self.d.get("diagnoses", ())
+            note = "家长填写了发育迟缓" if parent else "已核报告记载发育迟缓或边缘智力"
+            if matched:
+                self.cite(B, note + "（辅助）", other=["diagnoses" if parent else "report"])
+            reason += note + "，仅作辅助，仍按能力条件判断。"
+        return twice, (matched, reason)
 
     def spectrum(self):
         previous, why = super().spectrum()

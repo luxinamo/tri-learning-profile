@@ -27,6 +27,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from advice import QA, artwork, credential, recommend
 from roles import ROLES, cards, guide, names
 from rules import FORM, ROOT, classify, need, validate
+from strategy import diagnosis_labels
 
 BASE = "/learning-profile/"
 API = BASE + "api/"
@@ -879,6 +880,12 @@ def teacher_summary(data):
     a = data.get("answers", {})
     papers = [f for f in data.get("files", []) if f["kind"] == "report"]
     verified = data.get("verifiedReports", [])
+    # Earlier reviews cite a separately verified ADHD report by file id.
+    # A generic dx marker or a teaching direction alone proves no diagnosis.
+    source = data["result"].get("steps", {}).get("attentionSourceFile")
+    reviewed_adhd = bool(source) and any(
+        f.get("id") == source and f.get("dx") is True for f in papers
+    )
     archived = data.get("archive", {})
     dob = a.get("dob") or archived.get("dob")
 
@@ -900,10 +907,12 @@ def teacher_summary(data):
         dob=dob,
         grade=a.get("grade"),
         schoolType=a.get("schoolType"),
+        diagnoses=diagnosis_labels(a, verified, reviewed_adhd=reviewed_adhd),
+        hasReports=bool(papers),
         diagnosis=status(
             "dx",
             "flags",
-            "正式诊断" in a.get("sources", [])
+            bool(a.get("diagnoses")) or "正式诊断" in a.get("sources", [])
             or a.get("attention") in ("明确诊断", "明确排除"),
         ),
         iq=status("iq", "indices", a.get("iq") or a.get("low") or a.get("high")),

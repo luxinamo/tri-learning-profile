@@ -2,7 +2,7 @@
 
 from patterns import effective, EXEC, MEMORY, ORDER, differences, joint, select
 from rules import FLAGS, NAMES, A, B, E, G, R, S, grade, need, quiz_level, labels_for
-from strategy import LEGACY, complete, manual_pair, model_types, report_fields
+from strategy import LEGACY, complete, index_signals, manual_pair, model_types, report_fields
 
 
 def artwork_signals(page):
@@ -191,10 +191,8 @@ class Evidence:
                 self.notes.append("最高和最低两项来自家长手填，未核原报告。")
             self.cite(E, "同份韦氏差值", other=[self.source])
             self.cite(B, "全部主指数", other=[self.source])
-            return (gap >= 20, e), (
-                valid and high < 100 and sum(ix.values()) < 90 * len(ix),
-                b,
-            )
+            twice, borderline = index_signals(ix)
+            return (twice, e), (borderline, b)
         material_only = bool(self.choices.get("forget")) and not self.has(
             "forget", "常忘记所学"
         )
@@ -339,6 +337,9 @@ class Evidence:
         if FLAGS[1] in self.flags:
             self.cite(S, "已确认的谱系结论", other=["report"])
             clues.append(("report", "已确认的报告明确记载谱系结论。"))
+        elif "谱系/ASD" in self.d.get("diagnoses", ()):
+            self.cite(S, "家长填写谱系/ASD", other=["diagnoses"])
+            clues.append(("parent", "家长在已有诊断中选择了谱系/ASD。"))
         if art:
             rule, reason, sources = art
             self.cite(S, rule, other=sources)

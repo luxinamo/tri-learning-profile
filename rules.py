@@ -8,7 +8,10 @@ ROOT = Path(__file__).parent
 FORM = json.loads((ROOT / "static/form.json").read_text())
 ITEMS = {i["id"]: i for i in FORM["items"]}
 COMPULSION = "反复检查或重做，自己也很难停下来"
-OPT = FORM["options"]
+# Existing answers and forms already open before the upgrade use sources.
+OPT = dict(FORM["options"], sources=[
+    "正式诊断", "医院评估", "机构评估", "学校评估", "未评估或不清楚"
+])
 TYPES = ["2E", "边缘智力", "ADHD", "谱系", "读写障碍", "天赋"]
 E, B, A, S, R, G = TYPES
 W4 = ["言语理解", "知觉推理", "工作记忆", "加工速度"]
@@ -16,6 +19,34 @@ W5 = ["言语理解", "视觉空间", "流体推理", "工作记忆", "加工速
 FLAGS = ["明确排除 ADHD", "确诊 ASD／谱系", "确诊书写障碍"]
 # Keep the three legacy flags stable. Only confirmed current reports can add these.
 ADHD_DX = "明确诊断 ADHD"
+IMPULSE_DX = "确诊冲动多动"
+DELAY_DX = "确诊发育迟缓"
+BORDERLINE_DX = "确诊边缘智力"
+ODD_DX = "确诊对立违抗"
+TWICE_DX = "明确 2E"
+PARENT_FLAGS = {
+    "ADHD": ADHD_DX,
+    "谱系/ASD": FLAGS[1],
+    "冲动多动": IMPULSE_DX,
+    "发育迟缓": DELAY_DX,
+    "对立违抗": ODD_DX,
+}
+REPORT_FLAGS = frozenset((*FLAGS, *PARENT_FLAGS.values(), BORDERLINE_DX, TWICE_DX))
+
+
+def stated_diagnoses(answers, reports):
+    """Normalize explicit findings without manufacturing an attachment or a report."""
+    facts = {f for p in reports for f in p.get("flags", ()) if f in REPORT_FLAGS}
+    facts.update(PARENT_FLAGS[v] for v in answers.get("diagnoses", ()) if v in PARENT_FLAGS)
+    if answers.get("attention") == "明确诊断":
+        facts.add(ADHD_DX)
+    if answers.get("attention") == "明确排除":
+        facts.add(FLAGS[0])
+    if FLAGS[0] in facts:
+        facts.discard(ADHD_DX)
+    return facts
+
+
 ATTENTION_PROBLEM = "报告记录注意力困难"
 INTEREST_FOCUS = "报告记录对感兴趣的事高度专注"
 NAMES = dict(
@@ -103,7 +134,7 @@ def validate(d):
     }
     need(set(d) <= known, "问卷版本有更新，请刷新。")
     for k, v in d.items():
-        if k not in ("scores", "detail", "goals", "sources"):
+        if k not in ("scores", "detail", "goals", "sources", "diagnoses"):
             need(
                 type(v) in (str, int, float, bool) and len(str(v)) <= 200,
                 "请缩短输入内容。",
@@ -117,7 +148,7 @@ def validate(d):
         )
     for k in ("hand", "schoolType", "schoolLevel", "quiz", "attention"):
         need(d.get(k) in OPT[k], "请补全选项。")
-    for k in ("goals", "sources"):
+    for k in ("goals", "sources", "diagnoses"):
         a = d.get(k, [])
         need(
             type(a) is list and all(y in OPT[k] for y in a) and len(a) == len(set(a)),
@@ -157,12 +188,16 @@ def validate(d):
             "请补全基本信息和学习时长。",
         )
         need(1 <= len(d.get("goals", [])) <= 2, "家庭期望请选择 1～2 项。")
-        sources = d.get("sources", [])
-        need(
-            sources and (OPT["sources"][-1] not in sources or len(sources) == 1),
-            "请核对已有评估。",
-        )
+        if "diagnoses" in d:
+            need("sources" not in d, "请核对已有诊断。")
+        else:
+            sources = d.get("sources", [])
+            need(
+                sources and (OPT["sources"][-1] not in sources or len(sources) == 1),
+                "请核对已有评估。",
+            )
     else:
+        need("diagnoses" not in d, "问卷版本有更新，请刷新。")
         need(
             d.get("accept") is True
             and type(d.get("ai")) is bool
