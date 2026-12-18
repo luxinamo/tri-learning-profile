@@ -517,7 +517,7 @@ const symbols={
 const chapter=(title,body,icon='')=>`<section class="chapter"><h2>${icon?`<span class="iconWell" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${symbols[icon]}"/></svg></span>`:''}${title}</h2>${body}</section>`;
 function choice(key,title,options=opts[key],multi=false){
   const v=answers[key];
-  return `<fieldset class="question q-${key}"><legend>${title}</legend><div class="options n${options.length}">${options.map(t=>`<label><input type="${multi?'checkbox':'radio'}" name="${key}" value="${esc(t)}" ${(multi?v?.includes(t):v===t)?'checked':''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>`
+  return `<fieldset class="question q-${key}"><legend>${title}</legend><div class="options n${options.length}${multi?' multi':' seg'}">${options.map(t=>`<label><input type="${multi?'checkbox':'radio'}" name="${key}" value="${esc(t)}" ${(multi?v?.includes(t):v===t)?'checked':''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>`
 }
 function pick(list,selected,placeholder,suffix=''){
   return '<option value="">'+placeholder+'</option>'+list.map(v=>'<option value="'+esc(v)+'"'+
@@ -566,7 +566,7 @@ function syncBirthday(){
   else delete answers.dob
 }
 function studyTime(){
-  return '<fieldset class="studyTime"><legend>工作日课后学习时长</legend><div class="options">'+
+  return '<fieldset class="studyTime"><legend>工作日课后学习时长</legend><div class="options seg n6">'+
     form.identity.afterHours.map(h=>'<label><input name="minutes" type="radio" value="'+(h*60)+'"'+
       (answers.minutes===h*60?' checked':'')+'><span>'+h+' 小时</span></label>').join('')+'</div></fieldset>'
 }
@@ -646,13 +646,38 @@ function fileList(){
       }).join('')}</div>`).join('')
   }
 }
+function severityLevel(d,n){
+  if(n==null)return 0;
+  if(four(d))return Math.min(4,Math.max(1,Number(n)));
+  return n<=2?1:n<=5?2:n<=7?3:4;
+}
+function renderDiagCard(a,x,i,teacherMode){
+  const n=a.scores[x.id],lv=severityLevel(a,n),pos=POSITIVE_ITEMS.has(x.id)?1:0;
+  const v=a.detail?.[x.id]||[],label=ratingLabel(a,n,x.id);
+  const showEmpty=x.choices.length&&(four(a)?n>=3:n>=6);
+  const detail=v.length
+    ?`<div class="detailTags">${v.map(t=>`<span class="detailTag">${esc(t)}</span>`).join('')}</div>`
+    :(showEmpty&&teacherMode?'<p class="detailNone">未勾选具体表现</p>':'');
+  return `<div class="scoreline diagRow" data-lv="${lv}" data-pos="${pos}">
+    <div class="diagMain">
+      <div class="diagLine"><span class="diagNo">${String(i+1).padStart(2,'0')}</span><span class="diagQ">${esc(x.text)}</span></div>
+      ${detail}
+    </div>
+    <span class="sevBadge" data-lv="${lv}" data-pos="${pos}">
+      <i class="sevMeter" aria-hidden="true"><span></span><span></span><span></span><span></span></i>
+      <strong>${esc(label)}</strong>
+    </span>
+  </div>`;
+}
 function summary(d){
-  const fields={dob:'出生日期',sex:'性别',grade:'年级',hand:'惯用手',schoolType:'学校类型',schoolLevel:'学校水平',minutes:'工作日课后学习时长',math:'数学',chinese:'语文',quiz:'数学小测',goals:'家庭期望',diagnoses:'已有诊断',attention:'医院 ADHD 评估',med:'用药或干预',age:'测评年龄',iq:'总智商',lowName:'最低项',low:'最低分',highName:'最高项',high:'最高分'};
-  return `<dl>${Object.entries(fields).map(([k,t])=>{
-    let val=k==='minutes'&&d[k]?d[k]/60+' 小时':d[k]; if(!val&&val!==0||Array.isArray(val)&&!val.length)return '';
+  const fields={dob:'出生日期',sex:'性别',grade:'年级',hand:'惯用手',schoolType:'学校类型',schoolLevel:'学校水平',minutes:'课后时长',math:'数学',chinese:'语文',quiz:'数学小测',goals:'家庭期望',diagnoses:'已有诊断',attention:'ADHD 评估',med:'用药或干预',age:'测评年龄',iq:'总智商',lowName:'最低项',low:'最低分',highName:'最高项',high:'最高分'};
+  const cells=Object.entries(fields).map(([k,t])=>{
+    let val=k==='minutes'&&d[k]?d[k]/60+' 小时':d[k];
+    if(!val&&val!==0||Array.isArray(val)&&!val.length)return '';
     if(val===opts.grades[5])val=d[k+'Score']+' / '+d[k+'Full'];
-    return `<div><dt>${t}</dt><dd>${esc(Array.isArray(val)?val.join('、'):val)}</dd></div>`
-  }).join('')}</dl><details><summary>查看 ${items.length} 项选择与细节</summary>${items.map(x=>`<div class="scoreline"><div>${esc(x.text)}<small>${esc(d.detail?.[x.id]?.join('、'))}</small></div><strong>${ratingLabel(d,d.scores[x.id],x.id)}</strong></div>`).join('')}</details>`
+    return `<div class="specCell"><dt>${t}</dt><dd>${esc(Array.isArray(val)?val.join('、'):val)}</dd></div>`;
+  }).filter(Boolean).join('');
+  return `<dl class="specBoardGrid">${cells}</dl><details class="summaryDetails"><summary>查看 ${items.length} 项选择与细节</summary><div class="diagTable">${items.map((x,i)=>renderDiagCard(d,x,i,false)).join('')}</div></details>`
 }
 function review(){
   return chapter('已填信息',summary(answers),'child')
@@ -666,7 +691,7 @@ function edit(){
     <div class="stepBand"><div class="wrap narrow">
       <nav class="progress" aria-label="填写进度">${labels.map((x,i)=>`<button type="button" aria-label="第 ${i+1} 步 ${x}" data-action="goto" data-value="${i}" ${i>step?'disabled':''} ${i===step?'aria-current="step"':''}><span>${i<step?'✓':i+1}</span><b>${x}</b></button>`).join('')}</nav>
     </div><div class="progressRail" data-step="${step+1}" aria-hidden="true"><i></i></div></div>
-    <div class="pageBody"><div class="wrap narrow"><form id="survey" class="surveySheet"><div class="line surveyHead"><h1>${titles[step]}</h1><small>第 ${step+1} 步 · 共 5 步</small></div>${body[step]()}
+    <div class="pageBody"><div class="wrap narrow"><form id="survey" class="surveySheet"><div class="surveyHead"><h1>${titles[step]}</h1></div>${body[step]()}
     <div class="actions">${button(step?'上一步':'返回','prev','outline')}<button type="submit" class="primary">${step===4?'提交评测':'下一步'}</button></div></form></div></div>
   </div>`);
   if(step===0)syncBirthday();
@@ -756,7 +781,7 @@ main.addEventListener('input',e=>{
  }
 })
 
-let current,recordTab='answers';
+let current,recordTab='answers',answerFilter='all';
 const readPayload=id=>({id,teacher:staff,...(staff?queryScope(phone):{})});
 const filePayload=c=>({...readPayload(c.id),...(c.familyPreview?{familyPreview:true}:{})});
 let previewOrigin;
@@ -790,17 +815,20 @@ async function closeFamilyView(){
 async function readRecord(id,section,documentType){
   current=await api('read',readPayload(id));
   recordTab=staff?(section||'result'):'answers';
+  answerFilter='all';
   await displayRecord(documentType)
 }
 function stepList(steps,types){
   if(!staff||!Array.isArray(steps?.checks))return '';
   const rank=x=>x.kept?types.indexOf(x.name):types.length;
   const rows=[...steps.checks].sort((a,b)=>rank(a)-rank(b)).map(item=>{
-    const status=item.kept?'已列入':!item.matched?'未列入':
-      '符合条件，按顺序未保留';
-    return `<li><b>${esc(dual(item.name))}</b><span class="${item.kept?'kept':''}">${status}</span><p>${esc(displayReason(item.reason))}</p></li>`;
+    const status=item.kept?'已列入':!item.matched?'未列入':'符合条件，按顺序未保留';
+    return `<li class="stepCard${item.kept?' isKept':''}" data-type="${esc(item.name)}">
+      <div class="stepCardTop"><b>${esc(dual(item.name))}</b><span class="${item.kept?'kept':''}">${status}</span></div>
+      <p>${esc(displayReason(item.reason))}</p>
+    </li>`;
   });
-  return `<section class="checkSteps"><h2>分型依据</h2><ol>${rows.join('')}</ol></section>`;
+  return `<section class="checkSteps"><h2>分型依据</h2><ol class="stepCards">${rows.join('')}</ol></section>`;
 }
 function renderStudentScriptInner(script){
   if(!script||!script.supported)return '';
@@ -866,12 +894,17 @@ function resultBody(c){
     const bar=v>0?`<span class="barFill pos" data-w="${w}"></span>`:v<0?`<span class="barFill neg" data-w="${w}"></span>`:'';
     return `<div class="diffRow"><dt>${esc(k)}</dt><span class="diffTrack" aria-hidden="true">${bar}<i></i></span><dd class="${cls}">${v>0?'+':''}${v}</dd></div>`;
   }).join('');
-  return `<div class="reviewGrid"><div>${stepList(r.steps,r.types)}</div><div class="notes">
-  ${r.facts.length?'<h3>这次较明显的表现</h3>'+r.facts.map(f=>`<p>${esc(displayReason(f).replace(/^(.+?) (\d+) 分（\1）$/,'$1 $2 分'))}</p>`).join(''):''}
-  ${r.flags.map(t=>`<p class="note">${esc(t)}</p>`).join('')}
-  ${r.plan?`<h3>可以这样试一次</h3>${r.comparison.length?'<small>'+esc(r.comparison.map(displayReason).join(' / '))+'</small>':''}<p>${esc(r.plan)}</p><p>${esc(r.observe)}</p>`:''}
-  </div></div><section class="diffTable"><h3>${four(c.answers)?'项间档差':'项间分差'}</h3><dl>${diffRows}</dl>
-  <p class="muted">${four(c.answers)?'前两档合并为一档，第三、四档依次升高。正值表示前一项更明显。':'正值表示前项评分较高。'}执行项取书写、读题、学习分心、遗忘中第二高分。理解项取计算、表达、听后处理的中位数。缺项不计算。</p></section>
+  const hasFacts=r.facts.length||r.flags.length;
+  const factsCard=hasFacts?`<section class="insightCard"><h3>这次较明显的表现</h3>
+    ${r.facts.length?`<ul class="factList">${r.facts.map(f=>`<li>${esc(displayReason(f).replace(/^(.+?) (\d+) 分（\1）$/,'$1 $2 分'))}</li>`).join('')}</ul>`:''}
+    ${r.flags.map(t=>`<p class="note">${esc(t)}</p>`).join('')}</section>`:'';
+  const planCard=r.plan?`<section class="insightCard planCard"><h3>可以这样试一次</h3>
+    ${r.comparison.length?`<div class="planTags">${r.comparison.map(x=>`<span>${esc(displayReason(x))}</span>`).join('')}</div>`:''}
+    <p class="planMain">${esc(r.plan)}</p>
+    ${r.observe?`<div class="planObserve"><small>观察要点</small><p>${esc(r.observe)}</p></div>`:''}</section>`:'';
+  const insightDeck=(factsCard||planCard)?`<div class="insightDeck${factsCard&&planCard?'':' single'}">${factsCard}${planCard}</div>`:'';
+  return `${stepList(r.steps,r.types)}${insightDeck}
+  <section class="diffTable"><div class="diffHead"><h3>${four(c.answers)?'项间档差':'项间分差'}</h3><p class="muted">${four(c.answers)?'前两档合并为一档，第三、四档依次升高。正值表示前一项更明显。':'正值表示前项评分较高。'}执行项取书写、读题、学习分心、遗忘中第二高分；理解项取计算、表达、听后处理的中位数；缺项不计算。</p></div><dl class="diffGrid">${diffRows}</dl></section>
   ${part1}${part2}
   `
 }
@@ -879,27 +912,102 @@ function fullForm(c){
  const teacherMode=staff&&!c.familyPreview;
  const a=c.answers;
  const list=a.scale==='four-v2'?items:form.items;
- const ratings=` <h3>学习与日常表现 <small>${Object.values(a.scores).filter(n=>n!=null).length} / ${list.length} 项有记录</small></h3>
- ${grouped(({id,text,choices},i)=>{
-   const n=a.scores[id], v=a.detail?.[id]||[];
-   return `<div class="scoreline"><div><span class="ordinal">${i+1}.</span>${esc(text)}
-     ${choices.length&&(teacherMode|| (four(a)?n>=3:n))?`<small>${v.length?'已选　'+esc(v.join('、')):'未勾选具体表现'}</small>`:''}</div>
-     <strong>${ratingLabel(a,n,id)}</strong></div>`
- },list)}
-`
- if(c.scaleOnly)return ratings
+ const isFour=four(a);
+ const sections={calc:'数学学习',read:'读写、理解与记忆',mood:'情绪与日常规则',start:'开始、专注与完成',absorb:'兴趣与投入',talk:'同伴互动'};
+ const domains=[];
+ const counts={4:0,3:0,2:0,1:0,0:0};
+ let highTotal=0;
+ list.forEach((x,i)=>{
+   if(sections[x.id])domains.push({title:sections[x.id],items:[]});
+   const n=a.scores[x.id],lv=severityLevel(a,n),pos=POSITIVE_ITEMS.has(x.id)?1:0;
+   counts[lv]=(counts[lv]||0)+1;
+   if(lv>=3&&!pos)highTotal++;
+   domains.at(-1).items.push({x,i,lv,pos});
+ });
+ const answered=Object.values(a.scores).filter(n=>n!=null).length;
+ const onlyHigh=answerFilter==='high';
+ const distHtml=isFour
+   ?`<div class="distPills">
+      ${counts[4]?`<span class="distPill" data-lv="4"><i></i>严重 <b>${counts[4]}</b></span>`:''}
+      ${counts[3]?`<span class="distPill" data-lv="3"><i></i>经常 <b>${counts[3]}</b></span>`:''}
+      ${counts[2]?`<span class="distPill" data-lv="2"><i></i>偶尔 <b>${counts[2]}</b></span>`:''}
+      ${counts[1]?`<span class="distPill" data-lv="1"><i></i>没有 <b>${counts[1]}</b></span>`:''}
+    </div>`
+   :`<div class="distPills">
+      ${counts[4]?`<span class="distPill" data-lv="4"><i></i>8–10 分 <b>${counts[4]}</b></span>`:''}
+      ${counts[3]?`<span class="distPill" data-lv="3"><i></i>6–7 分 <b>${counts[3]}</b></span>`:''}
+    </div>`;
+ const filterHtml=highTotal?`<div class="diagFilter" role="group" aria-label="筛选答卷表现">
+   <button type="button" class="${!onlyHigh?'primary':'outline'}" data-action="ansFilter" data-value="all" aria-pressed="${!onlyHigh}">全部 ${list.length}</button>
+   <button type="button" class="${onlyHigh?'primary':'outline'}" data-action="ansFilter" data-value="high" aria-pressed="${onlyHigh}">突出项 ${highTotal}</button>
+ </div>`:'';
+ const domainHtml=domains.map((g,idx)=>{
+   const visible=onlyHigh?g.items.filter(it=>it.lv>=3&&!it.pos):g.items;
+   if(!visible.length)return '';
+   const highInGroup=g.items.filter(it=>it.lv>=3&&!it.pos).length;
+   return `<section class="domainBlock">
+     <div class="domainHead">
+       <span class="domainIdx">${String(idx+1).padStart(2,'0')}</span>
+       <h3>${esc(g.title)}</h3>
+       <span class="domainStat${highInGroup?' hasAlert':''}">${highInGroup?highInGroup+' 项突出':'平稳'}</span>
+     </div>
+     <div class="diagTable">${visible.map(it=>renderDiagCard(a,it.x,it.i,teacherMode)).join('')}${visible.length%2?'<div class="diagPad" aria-hidden="true"></div>':''}</div>
+   </section>`;
+ }).join('');
+ const ratings=`<section class="diagBoard">
+   <div class="diagToolbar">
+     <div class="diagTitleRow"><h2>学习与日常表现</h2><span class="diagRatio">${answered} / ${list.length}</span>${distHtml}</div>
+     ${filterHtml}
+   </div>
+   ${domainHtml||'<p class="muted emptyState">当前筛选下没有突出表现项。</p>'}
+ </section>`;
+ if(c.scaleOnly)return ratings;
  const grade=k=>a[k]===opts.grades[5]?a[k+'Score']+' / '+a[k+'Full']:a[k];
- const fields=rows=>'<dl class="responses">'+rows.map(([k,title,val=a[k]])=>{
+ const cell=(title,val,hi=false,span=false)=>{
    const value=Array.isArray(val)?val.join('、'):val;
-   const show=value===0?0:value||'未填写';
-   return `<div><dt>${title}</dt><dd>${esc(show)}</dd></div>`
- }).join('')+'</dl>';
- return ` <h3>基本信息与学习情况</h3>${fields([['dob','出生日期',teacherMode?birthText(a.dob||c.archive?.dob,c.at):a.dob],['sex','性别'],['grade','年级'],['hand','惯用手'],['schoolType','学校类型'],['schoolLevel','学校水平'],...(a.hours!=null?[['hours','校内学习（小时）']]:[]),['minutes','工作日课后学习时长',a.minutes==null?'未填写':a.minutes%60?a.minutes+' 分钟':a.minutes/60+' 小时'],['math','数学成绩',grade('math')],['chinese','语文成绩',grade('chinese')],['quiz','数学课堂小测']])}
-${ratings}
- <h3>家庭期望</h3>${fields([['goals','希望孩子有进步的方面']])}
- <h3>已有评估</h3>${fields([a.diagnoses?['diagnoses','已有诊断']:['sources','已有评估'],['attention','医院 ADHD 评估'],['med','用药或固定干预'],
- ...(teacherMode||['age','iq','low','high','lowName','highName'].some(k=>a[k])?[['age','测评时年龄'],['iq','总智商'],['lowName','最低项'],['low','最低分'],['highName','最高项'],['high','最高分']]:[]),
- ...[['solo','作品完成方式'],['artTime','作品用时（分钟）']].filter(([k])=>a[k]!=null&&a[k]!=='')])}`
+   const empty=value===''||value==null;
+   const show=value===0?'0':(empty?'—':value);
+   return `<div class="specCell${empty?' isEmpty':''}${hi?' isKpi':''}${span?' span2':''}"><dt>${esc(title)}</dt><dd>${esc(show)}</dd></div>`;
+ };
+ const afterMin=a.minutes==null?null:(a.minutes%60?a.minutes+' 分钟':a.minutes/60+' 小时');
+ const coreCells=[
+   cell('出生日期',teacherMode?birthText(a.dob||c.archive?.dob,c.at):a.dob),
+   cell('性别',a.sex),
+   cell('年级',a.grade),
+   cell('惯用手',a.hand),
+   cell('学校类型',a.schoolType),
+   cell('学校水平',a.schoolLevel),
+   cell('数学成绩',grade('math'),true),
+   cell('语文成绩',grade('chinese'),true),
+   cell('数学课堂小测',a.quiz,false,a.hours==null),
+   ...(a.hours!=null?[cell('校内学习（小时）',a.hours)]:[]),
+   cell('课后学习时长',afterMin),
+   cell('医院 ADHD 评估',a.attention),
+ ].join('');
+ const goalsList=Array.isArray(a.goals)?a.goals:(a.goals?[a.goals]:[]);
+ const dxRaw=a.diagnoses?a.diagnoses:a.sources;
+ const dxList=Array.isArray(dxRaw)?dxRaw:(dxRaw?[dxRaw]:[]);
+ const extraTokens=[];
+ if(a.med)extraTokens.push(['用药/干预',a.med]);
+ if(teacherMode||['age','iq','low','high','lowName','highName'].some(k=>a[k])){
+   if(a.age!=null&&a.age!=='')extraTokens.push(['测评年龄',a.age]);
+   if(a.iq!=null&&a.iq!=='')extraTokens.push(['总智商',a.iq]);
+   if(a.highName||a.high!=null)extraTokens.push(['最高项',[a.highName,a.high].filter(x=>x!=null&&x!=='').join(' ')]);
+   if(a.lowName||a.low!=null)extraTokens.push(['最低项',[a.lowName,a.low].filter(x=>x!=null&&x!=='').join(' ')]);
+ }
+ if(a.solo)extraTokens.push(['作品方式',a.solo]);
+ if(a.artTime!=null&&a.artTime!=='')extraTokens.push(['作品用时',a.artTime+' 分钟']);
+ const hasStrip=goalsList.length||dxList.length||extraTokens.length;
+ const stripHtml=hasStrip?`<div class="specMetaStrip">
+   ${goalsList.length?`<div class="stripGroup"><span class="stripLabel">家庭期望</span><div class="goalTags">${goalsList.map(g=>`<span class="goalTag">${esc(g)}</span>`).join('')}</div></div>`:''}
+   ${dxList.length?`<div class="stripGroup"><span class="stripLabel">${a.diagnoses?'已有诊断':'已有评估'}</span><div class="dxTags">${dxList.map(d=>`<span class="dxTag">${esc(d)}</span>`).join('')}</div></div>`:''}
+   ${extraTokens.length?`<div class="stripGroup"><span class="stripLabel">补充指标</span><div class="inlineTokens">${extraTokens.map(([k,v])=>`<span class="inlineToken"><em>${esc(k)}</em><b>${esc(v)}</b></span>`).join('')}</div></div>`:''}
+ </div>`:'';
+ const specBoard=`<section class="specBoard" aria-label="基本信息与学习情况">
+   <dl class="specBoardGrid">${coreCells}</dl>
+   ${stripHtml}
+ </section>`;
+ return `${specBoard}${ratings}`;
 }
 function scoreReason(c,indices){
   const scores=Object.entries(indices||{}).sort((a,b)=>b[1]-a[1]);
@@ -1176,40 +1284,32 @@ async function loadDocuments(c){
 async function displayRecord(documentType){
  const c=current,teacherMode=staff&&!c.familyPreview,sections=c.scaleOnly?{answers:'历史量表'}:{...(teacherMode?{result:'评测结果'}:{}),answers:'完整答卷',files:'作品与报告'};
  if(!Object.hasOwn(sections,recordTab))recordTab='answers';
- const back=c.familyPreview?button('← 返回家长视图','familyView','plain',c.id):button('← 返回记录','home',teacherMode?'heroBack':'plain');
+ const back=c.familyPreview?button('← 返回家长视图','familyView','heroBack',c.id):button('← 返回记录','home','heroBack');
  const imported=teacherMode&&(c.materialGallery||c.archive);
  const amount=c.files.length;
  const r=c.result;
  const extraEvidence=teacherMode&&r?r.evidence.filter(t=>!r.steps?.checks?.some(x=>x.reason===t)):[];
- if(teacherMode){
-   draw(`<section class="report teacherRecord">
-     <div class="heroBand recordHero"><div class="wrap">
-       ${back}
-       <div class="recordHeroMain">
-         <div>
-           <div class="line recordTitle"><h1>${esc(c.name)}的评测</h1></div>
-           <p class="recordMeta"><span>评测时间 ${dt(c.at)}</span><span>${amount} 份材料</span></p>
+ const roleBadges=teacherMode
+   ?(r.types.map(x=>`<span class="resultRole" data-type="${esc(x)}">${esc(dual(x))}</span>`).join('')||'<span class="resultRole">再观察几个具体情境</span>')
+   :(c.roles?.map(x=>`<span class="resultRole" data-role="${esc(x.scene)}">${esc(x.name)}</span>`).join('')||'');
+ draw(`<section class="report ${teacherMode?'teacherRecord':'familyReport'}">
+   <div class="heroBand recordHero"><div class="wrap">
+     <div class="recordHeroBar">
+       <div class="recordHeroLeft">
+         ${back}
+         <div class="recordTitleLine">
+           <h1>${esc(c.name)}的评测</h1>
+           <p class="recordMeta"><span>评测时间 ${dt(c.at)}</span>${c.scaleOnly?'':`<span>${amount} 份材料</span>`}</p>
          </div>
-         <div class="heroRoles">${r.types.map(x=>`<span class="resultRole" data-type="${esc(x)}">${esc(dual(x))}</span>`).join('')||'<span class="resultRole">再观察几个具体情境</span>'}</div>
        </div>
-       ${extraEvidence.length?`<div class="heroEvidence">${extraEvidence.map(t=>`<p>${esc(displayReason(t))}</p>`).join('')}</div>`:''}
-       <div class="recordNav darkTabs">${Object.entries(sections).map(([k,title])=>`<button data-action="section" data-value="${k}" aria-pressed="${k===recordTab}">${title}</button>`).join('')}</div>
-     </div></div>
-     <div class="pageBody"><div class="wrap"><div id="pane">${recordTab==='answers'?fullForm(c):recordTab==='files'?documents(c):resultBody(c)}</div></div></div>
-   </section>`);
- }else{
-   draw(`<section class="report familyReport">
-     <div class="cmdBand"><div class="wrap narrow">
-       ${back}
-       <div class="line recordTitle"><h1>${esc(c.name)}的评测</h1></div>
-       <p class="muted recordMeta"><span>评测时间 ${dt(c.at)}</span>${c.scaleOnly?'':`<span>${amount} 份材料</span>`}</p>
-       ${c.roles?.length?`<div class="recordRoles">${c.roles.map(x=>`<span class="chip">${esc(x.name)}</span>`).join(' ')}</div>`:''}
-       <div class="recordNav" ${c.scaleOnly?'hidden':''}>${Object.entries(sections).map(([k,title])=>`<button data-action="section" data-value="${k}" aria-pressed="${k===recordTab}">${title}</button>`).join('')}</div>
-     </div></div>
-     <div class="pageBody"><div class="wrap narrow"><div id="pane">${recordTab==='answers'?fullForm(c):documents(c)}</div>
-     ${!staff&&!c.scaleOnly?button('删除本次记录及附件','remove','danger',c.id):''}</div></div>
-   </section>`);
- }
+       ${roleBadges?`<div class="heroRoles">${roleBadges}</div>`:''}
+     </div>
+     ${extraEvidence.length?`<div class="heroEvidence">${extraEvidence.map(t=>`<p>${esc(displayReason(t))}</p>`).join('')}</div>`:''}
+     <div class="recordNav darkTabs" ${c.scaleOnly?'hidden':''}>${Object.entries(sections).map(([k,title])=>`<button data-action="section" data-value="${k}" aria-pressed="${k===recordTab}">${title}</button>`).join('')}</div>
+   </div></div>
+   <div class="pageBody"><div class="wrap"><div id="pane">${recordTab==='answers'?fullForm(c):recordTab==='files'?documents(c):resultBody(c)}</div>
+   ${!teacherMode&&!staff&&!c.scaleOnly?button('删除本次记录及附件','remove','danger',c.id):''}</div></div>
+ </section>`);
  if(recordTab==='result'&&teacherMode&&c.studentScriptPending)void loadStudentScript(c,false);
  if(recordTab==='files'&&!imported)loadDocuments(c);
  if(recordTab==='files'&&imported&&amount)loadOriginals(c,documentType)
@@ -1299,6 +1399,11 @@ document.addEventListener('click',e=>{
  const {action:k,value:v}=btn.dataset;
  if(k==='share'&&staff&&user){e.preventDefault();void copyFamilyURL();return}
  if(k==='vote'&&staff&&user){void handleVote(btn);return}
+ if(k==='ansFilter'&&current){
+   answerFilter=v==='high'?'high':'all';
+   const pane=$('#pane');if(pane)pane.innerHTML=fullForm(current);
+   return;
+ }
  if(k==='retryScript'&&staff&&user&&current&&!current.familyPreview){void loadStudentScript(current,false);return}
  if(k==='regenScript'&&staff&&user&&current&&!current.familyPreview){void loadStudentScript(current,true);return}
  if(staff&&user&&$('.speechCatalog')&&['spType','spKind','spSort','spTag','spClear'].includes(k)){
