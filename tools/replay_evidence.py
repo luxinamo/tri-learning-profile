@@ -18,7 +18,7 @@ from evidence import artwork_signals
 from patterns import ORDER
 from profile_review import Observations, Review, project_archive
 from rules import FLAGS, W4, W5, B, E, R, CONTEXTS, TASKS, ITEMS, CURRENT
-from strategy import report_fields
+from strategy import report_fields, complete
 from tools.import_assessments import ImportReview
 
 SHA = {
@@ -276,7 +276,36 @@ def without_simulation(form, source, only=None):
     return dict(form, scores=scores, detail={k: v for k, v in options.items() if v})
 
 
-def replay(base):
+PAGE_CHECKS = {
+    "report-checked-20261218/indices.json": "58c9c3aec980347615b896a1b67a891a56b1f2342d9561b8cba274fa84c5e545"
+}
+
+
+def page_indices(original, check):
+    require(
+        check.keys() == {"original", "indices", "note"}
+        and check["original"] == original,
+        "指标与原件不符",
+    )
+    ix = check["indices"]
+    require(
+        isinstance(ix, dict) and (not ix or complete(ix)),
+        "复核只能使用完整主指数表或明确排除",
+    )
+    report_fields([{"indices": ix}])
+    return ix
+
+
+def replay(base, *, reviewed=False):
+    verified = (
+        json.loads(
+            checked(base, next(iter(PAGE_CHECKS)), PAGE_CHECKS),
+            object_pairs_hook=unique_fields,
+        )
+        if reviewed
+        else {}
+    )
+
     counts = Counter()
     files = load_sealed(base, counts)
     batch = json.loads(checked(base, "intake-20261218/batch.json"))
@@ -324,13 +353,19 @@ def replay(base):
                             repeated |= "重复单元" in w["features"]
                 else:
                     rx, positive = report_pair(raw, again)
+                    check = verified.pop(f"{f['fid']}-{number:03}", None)
+                    if check:
+                        rx["indices"] = page_indices(f["raw"], check)
+                        local["reviewed"] += 1
                     dx |= positive
                     any_ix = any(p.get("indices") for p in (raw, again or {}))
                     any_flag = any(p.get("flags") for p in (raw, again or {}))
                     picked = bool(positive or rx["flags"])
                     local["ix"] += bool(rx["indices"])
                     local["flag"] += picked
-                    local["ixPending"] += any_ix and not rx["indices"]
+                    local["ixPending"] += bool(
+                        any_ix and not rx["indices"] and not check
+                    )
                     local["flagPending"] += any_flag and not picked
                     if rx["indices"] or rx["flags"]:
                         reports.append(rx)
@@ -343,6 +378,8 @@ def replay(base):
                         if any_ix
                         else ""
                     )
+                    if check:
+                        state = "核对原页，" + check["note"]
                     state += " 结论一致" if picked else " 结论待核" if any_flag else ""
                     state = state.strip() or "无可取分项或结论"
                 log.append((code, location, state))
@@ -422,6 +459,7 @@ def replay(base):
             "refs": refs,
         }
     require(counts["priorDx"] == len(old_dx) == 1 and len(log) == 2028, "校验未通过")
+    require(not verified, "原页复核清单有未用项")
     return results, log, counts
 
 
@@ -543,8 +581,8 @@ def tally(base, results):
     return rows
 
 
-def execute(base, out):
-    results, log, counts = replay(base)
+def execute(base, out, *, reviewed=False):
+    results, log, counts = replay(base, reviewed=reviewed)
     out.mkdir(mode=0o700, parents=False, exist_ok=False)
     sealed = out / "规则输出.json"
     sealed.write_bytes(encoded(results))
@@ -555,7 +593,7 @@ def execute(base, out):
         "counts": dict(counts),
         "metrics": metrics,
         "evidenceHash": digest(saved),
-        "inputs": SHA,
+        "inputs": SHA | PAGE_CHECKS if reviewed else SHA,
     }
     (out / "汇总.json").write_bytes(encoded(summary))
     save_csv(
@@ -646,6 +684,11 @@ def execute(base, out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="新的私有目录")
+    parser.add_argument(
+        "--reviewed",
+        action="store_true",
+        help="采用已对照完整原页的分数，保留模型原始回包",
+    )
     args = parser.parse_args()
     os.umask(0o077)
-    execute(ROOT / "data", args.output)
+    execute(ROOT / "data", args.output, reviewed=args.reviewed)

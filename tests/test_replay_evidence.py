@@ -209,3 +209,20 @@ def test_repeated_pattern_contributes_only_when_direction_is_kept():
         for group in result["steps"]["support"].values()
         for w in group
     )
+
+
+def test_local_page_review_is_bound_to_complete_source_and_has_no_type_labels():
+    from tools.replay_evidence import page_indices
+
+    scores = dict(言语理解=105, 知觉推理=102, 工作记忆=90, 加工速度=93)
+    checked_page = dict(original="a", indices=scores, note="查看转换表")
+    assert page_indices("a", checked_page) == scores
+    assert not page_indices("a", dict(checked_page, indices={}))
+    for bad in [
+        dict(checked_page, original="b"),
+        dict(checked_page, indices={"知觉推理": 102}),
+        dict(checked_page, indices=dict(scores, 知觉推理=False)),
+        dict(checked_page, types=["2E"]),
+    ]:
+        with pytest.raises(ValueError):
+            page_indices("a", bad)
