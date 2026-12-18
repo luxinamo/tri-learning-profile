@@ -395,7 +395,7 @@ function renderSpeechList(){
     const pills=[];
     if(speechFilter.type!=='全部')pills.push(`<span class="activePill">分型：${esc(dual(speechFilter.type))}</span>`);
     if(speechFilter.kind!=='全部'){
-      const kmap={core:'分型核心话术',standalone:'独立母条',cross:'交叉话术'};
+      const kmap={core:'分型核心话术',standalone:'独立话术',cross:'交叉话术'};
       pills.push(`<span class="activePill">类型：${kmap[speechFilter.kind]}</span>`);
     }
     for(const tid of speechFilter.tags){
@@ -422,7 +422,7 @@ function renderSpeechList(){
       <div class="speechCardHead">
         <div class="speechCardMeta">
           <span class="entryCode">${esc(e.id)}</span>
-          <span class="kindTag ${e.kind}">${e.kind==='cross'?'交叉话术':'独立母条'}</span>
+          <span class="kindTag ${e.kind}">${e.kind==='cross'?'交叉话术':'独立话术'}</span>
           ${e.coreTypes.length?`<span class="kindTag core">分型核心 · ${esc(e.coreTypes.map(dual).join(' / '))}</span>`:''}
         </div>
         <h3>${esc(e.title)}</h3>
@@ -462,8 +462,8 @@ async function openSpeeches(focusParaId=''){
     speechFilter.tags.clear();speechFilter.query='';
   }
   const typeBtns=['全部',...catalogData.types].map(t=>`<button type="button" class="${t===speechFilter.type?'primary':'outline'}${t==='全部'?'':' roleJump'}" data-action="spType" data-value="${esc(t)}"${t==='全部'?'':` data-type="${esc(t)}"`} aria-pressed="${t===speechFilter.type}">${esc(t==='全部'?'全部分型':dual(t))}</button>`).join('');
-  const kindBtns=[['全部','全部条目'],['core','分型核心话术'],['standalone','独立母条'],['cross','交叉话术']].map(([k,lbl])=>`<button type="button" class="${k===speechFilter.kind?'primary':'outline'}" data-action="spKind" data-value="${k}" aria-pressed="${k===speechFilter.kind}">${lbl}</button>`).join('');
-  const sortBtns=[['default','按原库顺序'],['up','按有用次数'],['down','按没用次数'],['total','按总点击']].map(([k,lbl])=>`<button type="button" class="${k===speechFilter.sort?'primary':'outline'}" data-action="spSort" data-value="${k}" aria-pressed="${k===speechFilter.sort}">${lbl}</button>`).join('');
+  const kindBtns=[['全部','全部条目'],['core','分型核心话术'],['standalone','独立话术'],['cross','交叉话术']].map(([k,lbl])=>`<button type="button" class="${k===speechFilter.kind?'primary':'outline'}" data-action="spKind" data-value="${k}" aria-pressed="${k===speechFilter.kind}">${lbl}</button>`).join('');
+  const sortBtns=[['default','默认顺序'],['up','按有用次数'],['down','按没用次数'],['total','按总点击']].map(([k,lbl])=>`<button type="button" class="${k===speechFilter.sort?'primary':'outline'}" data-action="spSort" data-value="${k}" aria-pressed="${k===speechFilter.sort}">${lbl}</button>`).join('');
   const catGroups=['trait','goal','advice','stage'].map(cat=>{
     const list=catalogData.tags.filter(t=>t.category===cat);
     if(!list.length)return '';
@@ -471,7 +471,6 @@ async function openSpeeches(focusParaId=''){
   }).join('');
   draw(`<section class="paper speechCatalog">${button('← 返回','back')}
     <div class="line catalogTop"><h1>话术清单</h1><div id="catalogSummary" class="catalogSummary"></div></div>
-    <p class="muted">共 ${catalogData.entries.length} 条话术，${catalogData.canonicalCount} 段。</p>
     <div class="catalogControls">
       <input id="speechSearch" type="search" aria-label="搜索话术清单" placeholder="搜索主题、段落正文、标签或编号（如 C026）" autocomplete="off" value="${esc(speechFilter.query)}">
       <div class="controlRow"><span class="controlLabel">排序</span><div class="segGroup" role="group" aria-label="排序方式">${sortBtns}</div></div>
@@ -807,7 +806,7 @@ function renderStudentScriptInner(script){
     </article>`).join('')
     :'<p class="muted">暂无专属话术。</p>';
   return `<div class="line scriptHeader">
-    <div><h3>本生专属话术</h3><small>共 ${items.length} 组 / ${paraTotal} 段原文${script.generatedAt?' · 生成于 '+dt(script.generatedAt):''}</small></div>
+    <div><h3>本生专属话术</h3><small>共 ${items.length} 组 / ${paraTotal} 段</small></div>
     ${button('重新生成','regenScript','outline')}
   </div>
   ${tags.length?`<details class="matchedTagsDrawer"><summary>本次参与评估的标签（${tags.length} 项）</summary><div class="tagRow">${tags.map(t=>`<span class="miniTag static ${t.highlighted?'hi':''}" title="${esc((t.signals||[]).join('；'))}">${esc(t.label)}</span>`).join('')}</div></details>`:''}
