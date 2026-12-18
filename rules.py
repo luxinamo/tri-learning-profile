@@ -8,10 +8,7 @@ ROOT = Path(__file__).parent
 FORM = json.loads((ROOT / "static/form.json").read_text())
 ITEMS = {i["id"]: i for i in FORM["items"]}
 COMPULSION = "反复检查或重做，自己也很难停下来"
-# Existing answers and forms already open before the upgrade use sources.
-OPT = dict(FORM["options"], sources=[
-    "正式诊断", "医院评估", "机构评估", "学校评估", "未评估或不清楚"
-])
+OPT = FORM["options"]
 TYPES = ["2E", "边缘智力", "ADHD", "谱系", "读写障碍", "天赋"]
 E, B, A, S, R, G = TYPES
 W4 = ["言语理解", "知觉推理", "工作记忆", "加工速度"]

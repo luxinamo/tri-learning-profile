@@ -1438,7 +1438,12 @@ def diagnosis_form(*labels):
 def test_diagnosis_choices_and_old_form_are_disjoint():
     choices = ["ADHD", "谱系/ASD", "冲动多动", "发育迟缓", "对立违抗"]
     assert app.FORM["options"]["diagnoses"] == choices
-    assert "sources" not in app.FORM["options"]
+    # A browser can load the previous script just before receiving the new form.
+    assert app.FORM["options"]["sources"] == [
+        "正式诊断", "医院评估", "机构评估", "学校评估", "未评估或不清楚"
+    ]
+    script = (app.ROOT / "static/app.js").read_text()
+    assert "choice('diagnoses'" in script and "choice('sources'" not in script
     validate(diagnosis_form())
     validate(diagnosis_form(*choices))
     for invalid in ("ADHD", ["ADHD", "ADHD"], ["医院评估"], ["2E"], ["非 ADHD"], [None]):

@@ -996,5 +996,7 @@ for(const k of ['dragover','dragleave','drop'])document.addEventListener(k,e=>{
 window.addEventListener('beforeunload',e=>{if(started){e.preventDefault();e.returnValue=''}});
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 fetch('assets/form.json').then(r=>r.json()).then(data=>{
+ // During a rollback, catch a mismatched form before the user starts filling it.
+ if(!Array.isArray(data.options.diagnoses))throw Error();
  form=data;opts=form.options;items=currentItems();login()
 }).catch(()=>message('问卷未加载，请刷新页面重试。',true))
