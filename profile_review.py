@@ -3,6 +3,9 @@
 from dataclasses import dataclass
 from evidence import Evidence
 from rules import (
+    ADHD_DX,
+    ATTENTION_PROBLEM,
+    INTEREST_FOCUS,
     COMPULSION,
     FLAGS,
     A,
@@ -98,7 +101,7 @@ class Review(Evidence):
         else:
             validate(answers)
         if answers.get("scale") == "four-v2":
-            self.version = "2026.12.18.four.3"
+            self.version = "2026.12.18.four.3" if project_v1 else "2026.12.18.four.4"
             answers = analysis_fields(answers)
         if not isinstance(observed, Observations) or minimum not in (3, 7, None):
             raise ValueError("请核对观察记录和对照条件")
@@ -108,13 +111,22 @@ class Review(Evidence):
         self.obs = observed
         self.minimum = minimum
         self.excluded = FLAGS[0] in self.flags or answers["attention"] == "明确排除"
-        self.dx = observed.diagnosed or answers["attention"] == "明确诊断"
+        verified = reports if self.joined else ()
+        if any(ADHD_DX in p.get("flags", ()) for p in verified):
+            self.flags.add(ADHD_DX)
+        self.dx = observed.diagnosed or answers["attention"] == "明确诊断" or ADHD_DX in self.flags
+        self.report_attention = any(
+            ATTENTION_PROBLEM in p.get("observations", ()) for p in verified
+        )
+        self.report_interest = any(
+            INTEREST_FOCUS in p.get("observations", ()) for p in verified
+        )
         self.focal = [
             k
             for k in ("focus", "focusLife")
             if minimum is not None and self.high(k, minimum)
         ]
-        self.clear = not self.excluded and bool(self.dx or self.focal)
+        self.clear = not self.excluded and bool(self.dx or self.focal or self.report_attention)
         self.audit["explicitAttention"] = self.clear
 
     def describe(self, *keys):
@@ -132,7 +144,7 @@ class Review(Evidence):
         candidate, why = super().attention()
         if self.four:
             focus = [k for k in ("focus", "focusLife") if self.s[k] is not None]
-            self.no_attention = len(focus) == 2 and not self.focal
+            self.no_attention = len(focus) == 2 and not self.focal and not self.clear
             if self.excluded:
                 return False, why
             if not self.clear:
@@ -146,7 +158,13 @@ class Review(Evidence):
             if not self.focal:
                 self.support[A] = []
                 candidate = False
-            self.audit["attention"] = "diagnosis" if self.dx else "reported"
+            self.audit["attention"] = (
+                "diagnosis" if self.dx else "report" if self.report_attention else "reported"
+            )
+            if self.report_attention:
+                self.cite(A, "报告明确记录注意力困难", other=["attentionProblem"])
+                why = "已核报告明确记录注意力困难。" + (why if candidate else "")
+                candidate = True
         if self.dx and not self.excluded:
             self.cite(A, "已核明确诊断", other=["attentionDiagnosis"])
             return True, "已核明确 ADHD 诊断。" + (why if candidate else "")
@@ -155,8 +173,12 @@ class Review(Evidence):
     def spectrum(self):
         previous, why = super().spectrum()
         witnesses = []
-        if self.high("absorb", 8):
-            witnesses.append(("兴趣专注", ["absorb"], []))
+        if self.high("absorb", 8) or self.report_interest:
+            witnesses.append((
+                "兴趣专注",
+                ["absorb"] if self.high("absorb", 8) else [],
+                ["reportInterest"] if self.report_interest else [],
+            ))
         elif self.obs.sustained:
             witnesses.append(("有持续投入记录", [], ["sustained"]))
         if (
@@ -194,17 +216,22 @@ class Review(Evidence):
             return previous, why
         if not previous:
             self.audit["spectrum"] = "contrast"
+        sources = (["attentionDiagnosis"] if self.dx else []) + (
+            ["attentionProblem"] if self.report_attention else []
+        )
         for title, scores, other in witnesses:
             self.cite(
                 S,
                 "注意证据与" + title,
                 [*self.focal, *scores],
                 options=[("rigid", COMPULSION)] if "rigid" in scores else [],
-                other=(["attentionDiagnosis"] if self.dx else []) + other,
+                other=sources + other,
             )
         cited = []
         if self.dx:
             cited.append("明确 ADHD 诊断记录")
+        if self.report_attention:
+            cited.append("报告明确记录注意力困难")
         if self.focal:
             cited.append(self.describe(*self.focal))
         return True, (why if previous else "") + "、".join(

@@ -18,7 +18,7 @@ from defusedxml.ElementTree import fromstring
 from PIL import Image, ImageChops, ImageFilter, ImageOps
 from pillow_heif import register_heif_opener
 
-from rules import FLAGS, W4, W5
+from rules import ADHD_DX, ATTENTION_PROBLEM, INTEREST_FOCUS, FLAGS, W4, W5
 
 M = 1024 * 1024
 register_heif_opener()
@@ -718,7 +718,11 @@ def _flags(lines, *, include_attention=False):
                 if _ASD.fullmatch(term):
                     flags.add(FLAGS[1])
                 elif include_attention and re.fullmatch(_ADHD, term):
-                    flags.add("明确诊断 ADHD")
+                    flags.add(ADHD_DX)
+                elif include_attention and term in (
+                    "注意力问题", "注意力不集中", "注意力障碍", "注意力缺陷", "注意缺陷"
+                ):
+                    flags.add(ATTENTION_PROBLEM)
                 elif term in ("书写障碍", "书写表达障碍"):
                     flags.add(FLAGS[2])
     return sorted(flags)
@@ -1137,22 +1141,68 @@ def select(text, *, checked_table=False):
 
 
 def preview_findings(text):
-    """Display-only findings. Keep ADHD inclusion out of the original score parser."""
+    """Recognize explicit conclusions independently of questionnaire scores."""
     lines = [_compact(line) for line in text.splitlines()]
     # Some hospital forms put an enumerated diagnosis below the heading.
     clean = []
+    numbered = False
     for line in lines:
-        line = re.sub(r"^(临床诊断|诊断|最终诊断|诊断信息|疾病诊断):", "诊断:", line)
-        line = re.sub(r"^(诊断:)1[.、]", r"\g<1>", line)
-        if clean and clean[-1] == "诊断:":
-            line = re.sub(r"^1[.、]", "", line)
-        line = re.sub(r";2[.、];?$", "", line)
+        if not line:
+            continue
+        line = re.sub(
+            r"^(临床诊断|门诊诊断|诊断结论|出院诊断|最终诊断|诊断信息|疾病诊断):",
+            "诊断:", line,
+        )
+        if line.startswith("诊断:") or (clean and clean[-1] == "诊断:"):
+            numbered = bool(re.match(r"^(诊断:)?1[.、]", line))
+            line = re.sub(r"^(诊断:)?1[.、]", r"\g<1>", line)
+        elif numbered and re.match(r"^[2-9][.、]", line):
+            # Keep attribution such as 家族史 above the whole numbered block.
+            line = clean.pop() + ";诊断:" + line[2:]
+        else:
+            numbered = False
+        if numbered:
+            # Only expand numbered findings under a diagnosis heading.
+            line = re.sub(r";[2-9][.、]", ";诊断:", line)
         clean.append(
             line.replace("注意缺陷与多动障碍", "注意缺陷多动障碍").replace(
                 "注意缺陷和多动障碍", "注意缺陷多动障碍"
             )
         )
     return _flags(clean, include_attention=True)
+
+
+def current_report(text, item):
+    """Keep report observations separate from diagnoses and from form answers."""
+    findings = set(preview_findings(text))
+    item["flags"] = sorted(set(item["flags"]) | (findings & {*FLAGS, ADHD_DX}))
+    observations = findings & {ATTENTION_PROBLEM}
+    lines = "\n".join(_compact(line) for line in text.splitlines())
+    clauses = [x for x in re.split(r"[。;!\n]", lines) if x]
+    for i, clause in enumerate(clauses):
+        # OCR may break a negation or qualification onto the adjoining line.
+        if i and re.search(
+            r"(?:未见|未发现|不支持|没有|否认|并非|疑似|可能|建议|待查|假如|是否|家族史|既往史):?$",
+            clauses[i - 1],
+        ):
+            continue
+        if i + 1 < len(clauses) and re.match(r"^(?:可能|疑似|待查|待确认|[?？])", clauses[i + 1]):
+            continue
+        if re.fullmatch(
+            r"(?:辅助检查:|检测分析:|测评结果:|检查结论:)?综合注意力?(?:中度|重度)异常"
+            r"|(?:老师|教师)(?:反映|反馈):?(?:上课时?)?(?:经常|明显|持续)注意力不集中",
+            clause,
+        ):
+            observations.add(ATTENTION_PROBLEM)
+        if re.fullmatch(
+            r"(?:现病史:|老师反映:?)?(?:对|做|进行)?(?:自己)?(?:喜爱|喜欢|感兴趣)的?"
+            r"(?:事|事情|活动|项目)(?:时|的时候)?(?:注意力)?(?:非常|很|特别|高度)(?:专注|集中)",
+            clause,
+        ):
+            observations.add(INTEREST_FOCUS)
+    if observations:
+        item["observations"] = sorted(observations)
+    return item
 
 
 def preview_image(image):
@@ -1163,10 +1213,10 @@ def preview_image(image):
 
 
 def preview_page(data, ext, number, media, part, item, nested):
-    flags = preview_findings(part)
-    if not (item["indices"] or flags):
+    findings = current_report(part, {"flags": item["flags"]})
+    if not (item["indices"] or findings["flags"] or findings.get("observations")):
         return None
-    record = dict(page=number + 1, indices=item["indices"], flags=flags)
+    record = dict(page=number + 1, indices=item["indices"], **findings)
     if nested:
         record["member"] = count
     if ext == "pdf":
@@ -1185,7 +1235,7 @@ def preview_page(data, ext, number, media, part, item, nested):
         record["page"] = None
         lines = part.splitlines()
         relevant = re.compile(
-            r"理解|加工速度|视觉空间|流体推理|知觉推理|工作记忆|指数|诊断|确诊|注意缺陷|多动|孤独症|自闭症|谱系|ADHD|ASD|VCI|VSI|FRI|PRI|WMI|PSI",
+            r"理解|加工速度|视觉空间|流体推理|知觉推理|工作记忆|指数|诊断|确诊|注意缺陷|注意力|专注|多动|孤独症|自闭症|谱系|ADHD|ASD|VCI|VSI|FRI|PRI|WMI|PSI",
             re.I,
         )
         matches = [i for i, line in enumerate(lines) if relevant.search(line)]
@@ -1268,7 +1318,7 @@ def word97_art(data):
         end = stop
 
 
-def scan(data, ext, art=False, nested=False, views=None, inventory=None):
+def scan(data, ext, art=False, nested=False, views=None, inventory=None, *, current=False):
     global count
     if not data or len(data) > 32 * M:
         raise ValueError
@@ -1289,6 +1339,7 @@ def scan(data, ext, art=False, nested=False, views=None, inventory=None):
                     True,
                     views,
                     inventory,
+                    current=current,
                 )
                 if art:
                     for entry in entries:
@@ -1422,6 +1473,8 @@ def scan(data, ext, art=False, nested=False, views=None, inventory=None):
             ):
                 inventory["iq"] = True
         item = select(part[:remaining])
+        if current:
+            current_report(part[:remaining], item)
         if confirmed is not None:
             item["indices"] = confirmed if len(part) <= remaining else {}
         if views is not None and sum(len(v.get("image", "")) for v in views) < 16 * M:
@@ -1431,8 +1484,16 @@ def scan(data, ext, art=False, nested=False, views=None, inventory=None):
             if view:
                 views.append(view)
         remaining -= len(part)
-        if (item["indices"] or item["flags"]) and item not in result:
-            result.append(item)
+        if item["indices"] or item["flags"] or item.get("observations"):
+            if current:
+                if ext in ("doc", "docx"):
+                    item["location"] = f"图片 {number}" if number else "正文"
+                elif ext == "pdf":
+                    item["page"] = number + 1
+                if nested:
+                    item["member"] = count
+            if item not in result:
+                result.append(item)
     return result or [{"indices": {}, "flags": []}]
 
 
@@ -1479,7 +1540,7 @@ if __name__ == "__main__":
                 ).save(buf, format="JPEG", quality=90)
                 print(json.dumps({"image": base64.b64encode(buf.getvalue()).decode()}))
             sys.exit(0)
-        inventory = {} if sys.argv[2] == "report" else None
+        inventory = {} if sys.argv[2] in ("report", "report-v2") else None
         views = [] if sys.argv[2] == "preview" else None
         result = scan(
             sys.stdin.buffer.read(32 * M + 1),
@@ -1487,6 +1548,7 @@ if __name__ == "__main__":
             sys.argv[2] == "art",
             views=views,
             inventory=inventory,
+            current=sys.argv[2] == "report-v2",
         )
         if inventory:
             result[0]["_document"] = inventory

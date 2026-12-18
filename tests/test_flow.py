@@ -1159,6 +1159,7 @@ def test_teacher_phone_column_and_legacy_login(monkeypatch):
         lambda req, login: ("teacher", dict(login=login, name=login, epoch=1, browser="test")),
     )
     parent, staff = client(), client()
+    parent.headers["X-Profile-IP"] = "192.0.2.120"
     number = "19900009731"
     entered = dict(phone="199 0000-9731", nickname="测试昵称")
     post(parent, "enter", entered)
@@ -1184,3 +1185,100 @@ def test_teacher_phone_column_and_legacy_login(monkeypatch):
     post(client(), "enter", dict(entered, phone=number))
     assert listed()["phone"] == number
     post(parent, "remove", ref)
+
+
+def test_current_report_only_uses_confirmed_material(monkeypatch):
+    from rules import ADHD_DX, ATTENTION_PROBLEM, INTEREST_FOCUS
+
+    def no_vote(prompt, data):
+        assert prompt == advice.PROMPT
+        assert "合成病历" not in str(data)
+        return {}
+
+    monkeypatch.setattr(advice, "chat", no_vote)
+    c = client()
+    c.headers["X-Profile-IP"] = "192.0.2.121"
+    post(c, "enter", dict(phone="19900009732", nickname="报告核对"))
+    answers = current_form()
+    answers["scores"].update(write=None, focus=None)
+    reports = [
+        "临床诊断：1、注意缺陷与多动障碍",
+        "老师反馈：上课经常注意力不集中。",
+        "现病史：进行喜爱活动时非常专注。",
+        "诊断：明确排除 ADHD",
+    ]
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        for i, text in enumerate(reports):
+            doc = z("word/document.xml", f"<doc><p>合成病历</p><p>{text}</p></doc>")
+            archive.writestr(f"{i}.docx", doc)
+
+    for selected, types, attention in [
+        ([], [], "unknown"),
+        ([0], ["ADHD"], "diagnosis"),
+        ([1], ["ADHD"], "report"),
+        ([2], [], "unknown"),
+        ([1, 2], ["谱系"], "report"),
+        ([0, 2, 3], [], "excluded"),
+    ]:
+        upload = c.post(
+            app.API + "file",
+            data=dict(kind="report", guardian="true", scale="four-v2"),
+            files={"file": ("test.zip", out.getvalue())},
+        )
+        assert upload.status_code == 200
+        meta = upload.json()
+        parts = meta["parts"]
+        assert [p["member"] for p in parts] == [1, 2, 3, 4]
+        assert all(p["location"] == "正文" for p in parts)
+        assert parts[0]["flags"] == [ADHD_DX]
+        assert parts[1]["observations"] == [ATTENTION_PROBLEM]
+        assert parts[2]["observations"] == [INTEREST_FOCUS]
+        body = dict(
+            requestId=uuid.uuid4().hex, answers=answers, files=[meta["id"]],
+            verified=[meta["id"] + ":" + str(i) for i in selected],
+        )
+        ref = post(c, "submit", body)
+        with app.db() as con:
+            saved = app.unseal(con.execute(
+                "SELECT payload FROM records WHERE id=?", (ref["id"],)
+            ).fetchone()[0])
+        assert saved["answers"] == answers
+        assert saved["verifiedReports"] == [parts[i] for i in selected]
+        result = saved["result"]
+        assert result["types"] == types
+        assert result["steps"]["attention"] == attention
+        assert len(result["steps"]["checks"]) == 6
+        if types == ["谱系"]:
+            evidence = result["steps"]["support"]["谱系"]
+            assert evidence[0]["other"] == ["attentionProblem", "reportInterest"]
+            assert not evidence[0]["items"]
+        family = post(c, "read", ref)
+        assert "result" not in family and "verifiedReports" not in family
+        post(c, "remove", ref)
+
+
+@pytest.mark.parametrize(
+    "structure,detail,features,expected",
+    [
+        (3, 3, ["局部重复连接"], {}),
+        (8, 9, ["分层构图", "细小变化"], {"结构复杂": 8, "细节丰富": 9}),
+        (3, 8, ["局部纹理"], {"细节丰富": 8}),
+        (8, 3, ["部件连接"], {"结构复杂": 8}),
+        (3, 5, ["手工重复图案"], {"重复图案": None}),
+    ],
+)
+def test_current_artwork_two_independent_signals(monkeypatch, structure, detail, features, expected):
+    def read_page(prompt, task, picture):
+        assert prompt == advice.ART and task == {"task": "作品结构与细节"}
+        assert picture == "test"
+        return dict(valid=True, complexity=structure, detail=detail, features=features)
+
+    monkeypatch.setattr(advice, "chat", read_page)
+    work = advice.artwork("test")
+    assert work
+    result = classify(current_form(), works=[work])
+    assert result["art"] is bool(expected)
+    assert result["types"] == (["谱系"] if expected else [])
+    if expected:
+        assert result["steps"]["artPages"][0]["scores"] == expected

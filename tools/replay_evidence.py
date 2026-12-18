@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from advice import ART, parse_artwork, unique_fields
+from advice import parse_artwork, unique_fields
 from evidence import artwork_signals
 from patterns import ORDER
 from profile_review import Observations, Review, project_archive
@@ -216,7 +216,8 @@ def new_art_pages(base, files):
 
     prompts = read("prompts.json")
     require(
-        prompts["system"] == ART
+        digest(prompts["system"].encode())
+        == "2f71db10cff0b45c8211c27dfde4ce36833c01805fdb52ad425758ff51c0c192"
         and json.loads(prompts["user"]) == {"task": "作品结构与细节"},
         "作品提示不一致",
     )
@@ -239,7 +240,7 @@ def new_art_pages(base, files):
             "作品读图回执不一致",
         )
         obj = json.loads(row["raw"], object_pairs_hook=unique_fields)
-        parsed = parse_artwork(obj)
+        parsed = parse_artwork(obj, historical=True)
         require(parsed or obj.get("valid") is False, "有作品字段需要核对 " + key)
         observations[key] = parsed
     return observations

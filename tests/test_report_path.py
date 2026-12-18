@@ -505,3 +505,36 @@ def test_report_previews_use_corresponding_original_page_only(monkeypatch):
         with Image.open(io.BytesIO(base64.b64decode(v["image"]))) as image:
             assert image.getpixel((10, 10))[channel] > 245
             assert image.getpixel((10, 10))[2 - channel] < 10
+
+
+@pytest.mark.parametrize(
+    "text,diagnosis,symptoms,interest",
+    [
+        ("门诊诊断：1.注意缺陷与多动障碍；2.广泛性发育障碍？", True, False, False),
+        ("疾病诊断：\n1、睡眠障碍\n2、ADHD", True, False, False),
+        ("临床诊断：注意力障碍", False, True, False),
+        ("诊断：\n1.注意力问题；2.多动", False, True, False),
+        ("综合注意力重度异常", False, True, False),
+        ("老师反馈：上课时经常注意力不集中。", False, True, False),
+        ("现病史：进行喜爱活动时非常专注。", False, False, True),
+        ("诊断：ADHD\n对自己喜欢的事情注意力特别集中。", True, False, True),
+        ("临床诊断：ADHD待查", False, False, False),
+        ("家族史：\n诊断：1.失眠\n2.ADHD", False, False, False),
+        ("否认：\n对自己喜欢的事情注意力特别集中。", False, False, False),
+        ("综合注意力中度异常\n待确认", False, False, False),
+        ("家族史：\n临床诊断：ADHD", False, False, False),
+        ("没有对感兴趣的事高度专注。", False, False, False),
+        ("注意力测试量表\nADHD阳性\n分心 8 分", False, False, False),
+        ("建议检查是否有注意力问题。", False, False, False),
+        ("诊断：疑似注意力问题", False, False, False),
+        ("可能在喜欢的活动中高度专注", False, False, False),
+    ],
+)
+def test_current_report_distinguishes_diagnosis_and_observations(text, diagnosis, symptoms, interest):
+    from rules import ADHD_DX, ATTENTION_PROBLEM, INTEREST_FOCUS
+
+    part = extract.current_report(text, extract.select(text))
+    assert (ADHD_DX in part["flags"]) is diagnosis
+    assert (ATTENTION_PROBLEM in part.get("observations", [])) is symptoms
+    assert (INTEREST_FOCUS in part.get("observations", [])) is interest
+    assert not set(part["flags"]) & {ATTENTION_PROBLEM, INTEREST_FOCUS}

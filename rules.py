@@ -14,6 +14,10 @@ E, B, A, S, R, G = TYPES
 W4 = ["言语理解", "知觉推理", "工作记忆", "加工速度"]
 W5 = ["言语理解", "视觉空间", "流体推理", "工作记忆", "加工速度"]
 FLAGS = ["明确排除 ADHD", "确诊 ASD／谱系", "确诊书写障碍"]
+# Keep the three legacy flags stable. Only confirmed current reports can add these.
+ADHD_DX = "明确诊断 ADHD"
+ATTENTION_PROBLEM = "报告记录注意力困难"
+INTEREST_FOCUS = "报告记录对感兴趣的事高度专注"
 NAMES = dict(
     zip(
         ITEMS,

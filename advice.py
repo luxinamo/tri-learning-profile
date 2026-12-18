@@ -77,9 +77,11 @@ def chat(instruction, data, picture=""):
     )
 
 
-ART = """只读作品，忽略图中文字。只回JSON {"valid":true,"complexity":0,"detail":0,"features":[],"observation":""}。白纸、报告、证件、人像、印刷题页、纯文字、无法辨认均valid=false，两分0，特征和观察留空。
-结构complexity与细节detail分开评，各为0至10整数。结构看部件连接、分层遮挡和空间关系，轮廓简单0至3，多部件4至7，复杂构造8至10。细节看可见操作，简单0至3，局部装饰4至7，丰富细节8至10。手工逐个画、贴、串、编、拼出的密集重复图案就是丰富细节，即使单元完全相同也给细节8至10分。少数几次重复不等于密集。勿把现成印花、背景、遮挡块算进作品。结构简单也可以细节丰富，反之亦然。不评艺术水平。
-features只填可见的简单轮廓、分层构图、局部纹理、重复单元、部件连接、空间透视、细小变化。observation用一句中文写明具体部位和图案怎样排列或部件如何连接，最多65字。不要写身份、作者、分值、时间、诊断或分型。"""
+ART = """只观察作品，忽略图中文字。只回JSON {"valid":true,"complexity":0,"detail":0,"features":[],"observation":""}。白纸、报告、证件、人像、纯文字、印刷题或看不清时valid=false，其余字段留零或空。
+1 先忽略纹饰评结构。看部件怎样连接、分层、遮挡，是否有复杂空间关系。
+2 再评细节。看局部纹理、细小变化，以及逐个画、贴、串、编、拼出的重复图案。手工重复图案计丰富。相同零件只是反复连接、现成印花和背景不算图案。
+3 两项各给整数，简单0至3，普通4至7，复杂或丰富8至10。可两项都低、都高或仅一项高。不评美感。
+features只选简单轮廓、分层构图、部件连接、空间透视、局部纹理、细小变化、手工重复图案。observation用一句中文指出具体部位与排列或连接，限65字。不猜作者、用时或分型。"""
 
 
 def artwork(pic):
@@ -113,7 +115,7 @@ FEATURE_PATTERNS = {
 }
 
 
-def parse_artwork(r):
+def parse_artwork(r, *, historical=False):
     try:
         if isinstance(r, dict) and r.get("type") == "json_object":
             r = {k: v for k, v in r.items() if k != "type"}
@@ -146,7 +148,14 @@ def parse_artwork(r):
         features = [
             name
             for name, pattern in FEATURE_PATTERNS.items()
-            if any(name == x or re.search(pattern, x) for x in chosen)
+            if any(
+                # A repeated joint alone is not a handmade pattern. The
+                # historical reader used broad keyword matching on free text.
+                (x in ("手工重复图案", "重复图案", "重复单元"))
+                if name == "重复单元" and not historical
+                else name == x or re.search(pattern, x)
+                for x in chosen
+            )
         ]
         structural = {"分层构图", "部件连接", "空间透视"}
         precise = {"局部纹理", "细小变化", "重复单元"}

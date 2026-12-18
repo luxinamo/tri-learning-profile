@@ -502,7 +502,7 @@ def on_origin(req, c, sub, payload):
     )
 
 
-def process(data, ext, kind, consent):
+def process(data, ext, kind, consent, *, current=False):
     if not pool.acquire(timeout=3):
         raise HTTPException(503, "正在处理其他材料，请稍后重试。")
     try:
@@ -512,8 +512,9 @@ def process(data, ext, kind, consent):
             "OMP_THREAD_LIMIT": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
         }
+        mode = "report-v2" if current and kind == "report" else kind
         p = subprocess.run(
-            [sys.executable, str(ROOT / "extract.py"), ext, kind],
+            [sys.executable, str(ROOT / "extract.py"), ext, mode],
             input=data,
             capture_output=True,
             env=env,
@@ -574,7 +575,7 @@ def upload(
         )
     need(scale in ("", "four-v2"), "请刷新问卷。")
     automatic = scale == "four-v2"
-    parts = process(data, ext, kind, automatic or consent)
+    parts = process(data, ext, kind, automatic or consent, current=automatic)
     inventory = {}
     if kind == "report":
         for part in parts:
@@ -718,7 +719,9 @@ def submit(req: Request, d: dict):
             files.append(meta)
             if meta["kind"] == "report":
                 for i, p in enumerate(meta["parts"]):
-                    if fid + ":" + str(i) in checked and (p["flags"] or p["indices"]):
+                    if fid + ":" + str(i) in checked and (
+                        p["flags"] or p["indices"] or p.get("observations")
+                    ):
                         reports.append(p)
             elif ans.get("scale") == "four-v2":
                 need(meta.get("scale") == "four-v2", "请重新上传这份作品。")

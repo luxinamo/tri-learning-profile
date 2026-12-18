@@ -340,13 +340,17 @@ function attachments(){
   ${chapter('近期作品（选填）',`
   ${drop('art','上传一件绘画、模型等作品')}`,'art')}`
 }
+function reportLocation(part){
+  return [part.member?'文件 '+part.member:'',part.page?'第 '+part.page+' 页':part.location].filter(Boolean).join(' · ')
+}
 function fileList(){
   for(const k of ['report','art']){
     if(!$('#'+k+'List'))return;
     $('#'+k+'List').innerHTML=files.filter(f=>f.kind===k).map(f=>`<div class="uploaded"><div class="line"><b>${esc(f.name)}</b>${button('移除','discard','plain',f.id)}</div>
       ${k==='art'?'':f.parts.map((p,i)=>{
-        const desc=[...Object.entries(p.indices).map(([key,v])=>key+' '+v),...p.flags].join('，');
-        return `<p>${f.parts.length>1?'文件 '+(i+1)+' · ':''}${esc(desc)||'没有可自动采用的项目，原件已保留给老师。'}</p>${desc?box('proof_'+f.id+':'+i,'与这份报告一致，纳入分析',verified.has(f.id+':'+i)):''}`
+        const desc=[...Object.entries(p.indices).map(([key,v])=>key+' '+v),...p.flags,...(p.observations||[])].join('，');
+        const location=reportLocation(p)||(f.parts.length>1?'文件 '+(i+1):'');
+        return `<p>${location?esc(location)+' · ':''}${esc(desc)||'没有可自动采用的项目，原件已保留给老师。'}</p>${desc?box('proof_'+f.id+':'+i,'与这份报告一致，纳入分析',verified.has(f.id+':'+i)):''}`
       }).join('')}</div>`).join('')
   }
 }
@@ -578,8 +582,8 @@ function paperNotes(c,f){
   }
   return lines+(f.parts||[]).map(p=>{
     const reason=scoreReason(c,p.indices);
-    const text=[...Object.entries(p.indices||{}).map(pair=>pair.join(' ')),...(p.flags||[])].join('　');
-    return (text?`<p class="indexValues">${esc(text)}</p>`:'')+reason
+    const text=[...Object.entries(p.indices||{}).map(pair=>pair.join(' ')),...(p.flags||[]),...(p.observations||[])].join('　');
+    return (text?`<p class="indexValues">${esc([reportLocation(p),text].filter(Boolean).join(' · '))}</p>`:'')+reason
   }).join('')
 }
 function importedMaterials(c){
@@ -772,7 +776,7 @@ function documents(c){
   return cards||'<p>这次没有上传附件。</p>'
 }
 function pagePreview(v){
-  const loc=[v.member?`文件 ${v.member}`:'',v.page?`第 ${v.page} 页`:'原文',...v.flags].filter(Boolean).join(' · ');
+  const loc=[v.member?`文件 ${v.member}`:'',v.page?`第 ${v.page} 页`:'原文',...v.flags,...(v.observations||[])].filter(Boolean).join(' · ');
   const view=v.image?`<img src="data:image/jpeg;base64,${esc(v.image)}" alt="${esc(loc)}">`:`<pre>${esc(v.excerpt)}</pre>`;
   return `<figure><figcaption>${esc(loc)}</figcaption>${view}</figure>`
 }
