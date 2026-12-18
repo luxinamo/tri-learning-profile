@@ -52,10 +52,21 @@ def strict_json(raw):
 
 
 def contrasts(row):
+    joined = row.get("四档") == 2
+    if (
+        joined
+        and "分心" in row
+        and (row["分心"] < 3 or "学习任务" in row.get("勾选分心", []))
+    ):
+        row = dict(row, 学习分心=row["分心"])
     if row.get("四档"):
         keys = {k for pair in PAIRS for k in pair} | {"遗忘", "表达", "计算"}
         row = {k: max(0, v - 2) for k, v in row.items() if k in keys}
-    d = {x + "减" + y: row[x] - row[y] for x, y in PAIRS if x in row and y in row}
+    d = {
+        x + "减" + y: row[x] - row[y]
+        for x, y in (PAIRS[3:] if joined else PAIRS)
+        if x in row and y in row
+    }
     output = ("书写", "读题", "学习分心", "遗忘")
     core = ("计算", "表达", "听后处理")
     if all(k in row for k in output + core):
@@ -82,12 +93,28 @@ def require(check):
 
 def check_item(row, seal):
     require(type(row) is dict and row and next(reversed(row)) == "指数差")
+    joined = row.get("四档") == 2
+    tasks = ("启动", "分心", "收尾")
+    if joined:
+        old = {"协商玩法"} | {key for pair in PAIRS[:3] for key in pair}
+        require(not any(k.removeprefix("勾选") in old for k in row))
     for key, v in row.items():
-        if key in seal["scores"]:
+        if joined and key in tasks:
+            require(
+                type(v) is int and 1 <= v <= 4 and (v >= 3) == ("勾选" + key in row)
+            )
+        elif joined and key.startswith("勾选") and key[2:] in tasks:
+            require(
+                key[2:] in row
+                and v in (["学习任务"], ["生活任务"], ["学习任务", "生活任务"])
+            )
+        elif key in seal["scores"]:
             require(
                 type(v) is int and (1 <= v <= 4 if row.get("四档") else 0 <= v <= 10)
             )
-        elif key == "四档" or key == "已核注意诊断" and row.get("四档"):
+        elif key == "四档":
+            require(type(v) is int and v in (1, 2))
+        elif key == "已核注意诊断" and row.get("四档"):
             require(type(v) is int and v == 1)
         elif key in ("数学档", "语文档"):
             require(type(v) is int and 0 <= v <= 3)

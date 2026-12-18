@@ -3,7 +3,18 @@
 import re
 
 from patterns import differences, effective, select
-from rules import FLAGS, ITEMS, NAMES, W4, W5, grade, quiz_level, analysis_fields
+from rules import (
+    FLAGS,
+    ITEMS,
+    NAMES,
+    W4,
+    W5,
+    grade,
+    quiz_level,
+    analysis_fields,
+    TASKS,
+    CONTEXTS,
+)
 
 PROMPT = """逐项独立核对六个候选，允许同时命中。符合一条完整规则填1，否则0。缺条件不推断。只回JSON
 {"注意":0,"2E":0,"边缘":0,"谱系":0,"读写":0,"天赋":0,"delta":@DELTA@}
@@ -38,12 +49,24 @@ def render_prompt(template, item):
     if item.get("四档"):
         # Give the model observations, never a target or an adjudicated label.
         fields = "计算 概念 应用题 读题 书写 听后处理 表达 遗忘 情绪 抵触 校规 坚持原样 学习启动 生活启动 学习分心 生活分心 学习收尾 生活收尾 话题转换 兴趣专注 反复做 逻辑兴趣 对话回应 协商玩法 不参与游戏".split()
+        joined = item["四档"] == 2
+        if joined:
+            fields = [
+                k
+                for k in fields
+                if k != "协商玩法" and not k.startswith(("学习", "生活"))
+            ]
+            fields.extend(("启动", "分心", "收尾"))
         yes = [k for k in fields if item.get(k) in (3, 4)]
         no = [k for k in fields if item.get(k) in (1, 2)]
         text = [
             "逐条独立核对六项，可同时成立。只回JSON，满足填1，缺条件填0。",
-            '{"注意":0,"2E":0,"边缘":0,"谱系":0,"读写":0,"天赋":0,"delta":@DELTA@}',
-            "看下面两组，没列的未知。无不等于未知。分心指学习或生活分心。",
+            "键为注意、2E、边缘、谱系、读写、天赋、delta，前六键只填整数0或1。"
+            if joined
+            else '{"注意":0,"2E":0,"边缘":0,"谱系":0,"读写":0,"天赋":0,"delta":@DELTA@}',
+            "21题，没列的未知。启动、分心、收尾各计一次。勾选仅说明场景，未勾场景不推断。"
+            if joined
+            else "看下面两组，没列的未知。无不等于未知。分心指学习或生活分心。",
             "有(3、4)=" + ("、".join(yes) or "空"),
             "无(1、2)=" + ("、".join(no) or "空"),
             "注意：分心在有组或已核注意诊断=1才成立，明确排除优先。",
@@ -104,16 +127,21 @@ def render_prompt(template, item):
             text.append(
                 "天赋另一路需两科均3档，19项困难明确无，回应协商均有，前五项0。"
             )
-        if item["四档"] == 2:
+        if joined:
             text = [
                 line.replace("回应或协商无", "回应无").replace(
                     "19项困难明确无，回应协商均有", "16项困难明确无，对话回应有"
                 )
                 for line in text
             ]
+            text = [
+                line.replace("读写分心遗忘", "读题、书写、学习任务的分心、遗忘中")
+                for line in text
+            ]
             text.append(
-                "启动、分心、收尾各一题，按勾选场景核实。未列的场景不推断，同题不作两次评分。"
+                "delta按输入的指数差数组逐份原样返回，保留0和空数组，勿用项间差。"
             )
+            return "\n".join(text)
         return "\n".join(text + ["指数差原样保留@DELTA@，不混用项间差。"]).replace(
             "@DELTA@", str(item["指数差"])
         )
@@ -218,6 +246,7 @@ def complete(ix):
 
 
 def packet(answers, reports=(), works=(), legacy=None):
+    form = answers
     answers = analysis_fields(answers)
     flags, blocks = report_fields(reports)
     s = answers["scores"]
@@ -246,6 +275,17 @@ def packet(answers, reports=(), works=(), legacy=None):
     if answers.get("scale") in ("four-v1", "four-v2"):
         joined = answers["scale"] == "four-v2"
         out["四档"] = 2 if joined else 1
+        if joined:
+            for key in TASKS:
+                label = NAMES[key].removeprefix("学习")
+                for part in (key, key + "Life"):
+                    out.pop(NAMES[part], None)
+                value = form["scores"][key]
+                if value is not None:
+                    out[label] = value
+                    if value in (3, 4):
+                        selected = form["detail"][key]
+                        out["勾选" + label] = [v for v in CONTEXTS if v in selected]
         if answers.get("attention") == "明确诊断":
             out["已核注意诊断"] = 1
         diff = differences(effective(s), joined=joined)

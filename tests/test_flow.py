@@ -294,7 +294,7 @@ def test_full(monkeypatch):
         subset = [r for r in day["rows"] if r["name"] == login["nickname"]]
         assert {r["id"] for r in subset} == {"first", i, "last"}
         assert [r["at"] for r in subset] == sorted((start, at, start + 86399), reverse=True)
-        assert all(set(r) == {"at", "name", "types", "id"} for r in day["rows"])
+        assert all(set(r) == {"at", "name", "types", "id", "dob", "grade", "schoolType", "diagnosis", "iq"} for r in day["rows"])
         assert day["people"] == len({r["name"] for r in day["rows"]})
         assert post(teacher, "read", dict(today, id=i))["result"] == teacher_result
         for rid in ("before", "after"):
@@ -788,7 +788,9 @@ def test_current_choices_and_evidence():
     assert not any("减生活" in k for k in result["patterns"])
     assert result["steps"]["explicitAttention"]
     m = packet(a)
-    assert m["生活分心"] == 4 and "学习分心" not in m
+    assert m["分心"] == 4 and m["勾选分心"] == ["生活任务"]
+    assert not {"学习分心", "生活分心", "协商玩法"} & set(m)
+    assert m["勾选收尾"] == ["学习任务", "生活任务"]
     assert "协商" not in render_prompt(PROMPT, m)
     a["scores"]["negotiate"] = 3
     with pytest.raises(ValueError):
@@ -922,3 +924,171 @@ def test_art_word_and_archive_order(monkeypatch):
     result = app.process(z("两图.docx", doc.getvalue()), "zip", "art", True)
     assert [x["width"] for x in result] == [30, 15]
     assert [x["location"] for x in result] == ["文件 1 · 图片 1", "文件 1 · 图片 2"]
+
+
+def test_guide_and_report_inventory(monkeypatch):
+    from roles import ROLES
+    from rules import TYPES
+
+    parent, teacher = client(), client()
+    post(parent, "enter", {"phone": "19900000813", "nickname": "材料测试"})
+    post(parent, "guide", {}, 401)
+    staff = dict(name="教师", login="教师", epoch=1, browser="test")
+    monkeypatch.setattr(app, "verify_teacher", lambda *_: ("staff", staff))
+    post(teacher, "teacher", {"login": "教师"})
+    guide = post(teacher, "guide")
+    assert len(guide) == 6 and {item["type"] for item in guide} == set(TYPES)
+    for item in guide:
+        assert item["criteria"] and item["story"] == ROLES[item["type"]][3]
+        assert item["scene"] == ROLES[item["type"]][1]
+    staff["epoch"] = 2
+    post(teacher, "guide", {}, 403)
+
+    a = current_form()
+    data = dict(answers=a, result={"types": []}, files=[])
+    assert app.teacher_summary(data)["diagnosis"] == "未见"
+    a["attention"] = "明确诊断"
+    assert app.teacher_summary(data)["diagnosis"] == "有记录"
+    data["files"] = [dict(kind="report", parts=[dict(indices={W4[0]: 100}, flags=[])])]
+    info = app.teacher_summary(data)
+    assert info["iq"] == "有原件" and info["diagnosis"] == "有记录"
+    assert (info["dob"], info["schoolType"], info["grade"]) == (a["dob"], a["schoolType"], a["grade"])
+    a["attention"] = OPT["attention"][-1]
+    data["files"] = [dict(kind="report", parts=[])]
+    assert app.teacher_summary(data)["diagnosis"] == "待核"
+    assert app.teacher_summary(data)["iq"] == "待核"
+    doc = z("word/document.xml", '<w:document xmlns:w="urn:test"><w:body>'
+            '<w:p><w:r><w:t>临床诊断：待查</w:t></w:r></w:p>'
+            '<w:p><w:r><w:t>韦氏智力测验</w:t></w:r></w:p></w:body></w:document>')
+    response = parent.post(app.API + "file", data={"kind": "report", "guardian": "true"},
+                           files={"file": ("test.docx", doc)})
+    assert response.status_code == 200
+    assert "_document" not in response.text and "dx" not in response.json()
+    with app.db() as c:
+        meta = app.unseal(c.execute("select info from docs where id=?", (response.json()["id"],)).fetchone()[0])
+    assert meta["dx"] and meta["iq"]
+    assert not any(part["flags"] for part in meta["parts"])
+
+
+def test_current_evidence_and_advice_have_same_task_count(monkeypatch, tmp_path):
+    import json
+    import runpy
+    from strategy import packet, render_prompt, PROMPT
+    from tools.freeze_blind import freeze
+
+    samples = []
+    for score, choices in [(None, []), (1, []), (2, []), (3, ["学习任务"]),
+                           (4, ["生活任务"]), (4, ["生活任务", "学习任务"])]:
+        a = current_form()
+        for k in ("start", "focus", "finish"):
+            a["scores"][k] = score
+            a["detail"][k] = choices
+        samples.append({"key": str(len(samples)), "answers": a})
+    target = tmp_path / "worker"
+    freeze(samples, target)
+    worker = runpy.run_path(str(target / "run_blind.py"))
+    raw = (target / "blind.json").read_bytes()
+    prompt, items = worker["verify"](raw, worker["SEAL"])
+    for row, item in zip(samples, items, strict=True):
+        a = row["answers"]
+        assert packet(a) == item
+        assert not any(key in item for key in ("协商玩法", "生活启动", "学习分心", "生活收尾"))
+        assert ("分心" in item) == (a["scores"]["focus"] is not None)
+        assert a["dob"] not in raw.decode() and a["grade"] not in raw.decode()
+        messages = json.loads(worker["request_data"](prompt, item))["messages"]
+        assert messages[0]["content"] == render_prompt(PROMPT, item)
+        assert "协商" not in messages[0]["content"] and "@DELTA@" not in messages[0]["content"]
+        assert json.loads(messages[1]["content"]) == item
+        assert not any("减生活" in key for key in item.get("项间差", {}))
+    assert "执行第二高减理解中位数" not in items[-2]["项间差"]
+    assert "执行第二高减理解中位数" in items[-1]["项间差"]
+    def check_advice(_, data):
+        assert len(data["项目"]) == 21
+        assert data["项目"]["分心"] == [4, ["生活任务", "学习任务"]]
+        return dict(focus=["分心"], qa=[], plan="先完成一道题。", observe="记录何时需要提示。")
+    monkeypatch.setattr(advice, "chat", check_advice)
+    result = classify(a)
+    advice.recommend(a, result, [], [])
+    assert result["comparison"] == ["分心 严重"]
+
+
+def test_attach_once_bound_to_exact_owner(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    from tools import attach_originals as attach
+    from tools import import_assessments as intake
+
+    with app.db() as src, sqlite3.connect(tmp_path / "vault.sqlite") as dst:
+        src.backup(dst)
+    monkeypatch.setattr(app, "HOME", tmp_path)
+    key = app.KEY
+    batch = {
+        f"P{i:03d}": dict(answers={"grade": "三年级", "schoolType": "公办"},
+                         files=[], result={"types": ["2E"]}, simulation={"source": 1})
+        for i in range(1, 171)
+    }
+    vault = tmp_path / "vault.sqlite"
+    intake.sync(vault, key, batch, "apply")
+    rows = {k: {"dob": None, "files": []} for k in batch}
+    pages = [Image.new("RGB", (80, 100), c) for c in ("white", "black")]
+    buf = io.BytesIO()
+    pages[0].save(buf, "PDF", save_all=True, append_images=pages[1:])
+    preview = buf.getvalue()
+    original = b"synthetic office original"
+    meta = dict(raw=attach.sha(original), preview=attach.sha(preview), ext="doc",
+                view="pdf", pages=2, dx=False, iq=True, kind="report")
+    rows["P001"] = dict(dob="2015-03-24", files=[meta])
+    package = tmp_path / "x.zip"
+    with zipfile.ZipFile(package, "x") as zf:
+        zf.writestr("index.json", intake.encoded(rows))
+        zf.writestr(meta["raw"], original)
+        zf.writestr(meta["preview"], preview)
+    with zipfile.ZipFile(package) as zf:
+        def run(action):
+            return attach.sync(vault, key, batch, zf, action)
+        assert run("check")["inserted"] == 0
+        with pytest.raises(ValueError):
+            run("verify")
+        with app.db() as c:
+            c.execute("create trigger fail before update on records when OLD.owner='survey-v5:P170' "
+                      "begin select raise(abort, 'conflict'); end")
+        with pytest.raises(sqlite3.IntegrityError):
+            run("apply")
+        with app.db() as c:
+            assert not c.execute("select 1 from docs where owner glob 'survey-v5:*'").fetchone()
+            c.execute("drop trigger fail")
+        assert run("apply")["inserted"] == 1
+        assert run("apply")["inserted"] == 0
+        assert run("verify")["verified"] == 1
+    account = dict(login="teacher", name="教师", epoch=1, browser="test")
+    monkeypatch.setattr(app, "verify_teacher", lambda *_: ("test", account))
+    teacher = client()
+    post(teacher, "teacher", {"login": "teacher"})
+    scope = dict(teacher=True, code="P001")
+    row, = post(teacher, "history", scope)["rows"]
+    assert row["iq"] == "有原件" and row["dob"] == "2015-03-24"
+    assert not {"archive", "files", "answers", "simulation"} & row.keys()
+    query = dict(scope, id=row["id"])
+    record = post(teacher, "read", query)
+    assert record["answers"] == batch["P001"]["answers"]
+    assert "_preview" not in json.dumps(record)
+    f, = record["files"]
+    assert f["teacherOnly"] and f["pages"] == 2
+    query["file"] = f["id"]
+    assert teacher.post(app.API + "read", json=query).content == original
+    for n, expected in [(1, 255), (2, 0)]:
+        response = teacher.post(app.API + "read", json=dict(query, view=n))
+        assert response.status_code == 200
+        assert Image.open(io.BytesIO(response.content)).getpixel((10, 10))[0] == expected
+    for n in (True, 0, -1, 3, "2"):
+        post(teacher, "read", dict(query, view=n), 422)
+    post(teacher, "read", dict(query, view=1, code="P002"), 404)
+    post(teacher, "read", dict(query, view=1, code="P002", id="survey-v5:P002:1"), 404)
+    post(teacher, "read", dict(query, preview=True), 404)
+    stranger = client()
+    post(stranger, "read", dict(query, view=1), 401)
+    post(stranger, "enter", dict(phone="19900000825", nickname="附件核验"))
+    post(stranger, "read", dict(id=row["id"], file=f["id"]), 404)
+    post(stranger, "read", dict(id=row["id"], file=f["id"], view=1), 403)
+    account["epoch"] = 2
+    post(teacher, "read", dict(query, view=1), 403)

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 
-from rules import NAMES, ROOT, analysis_fields, labels_for, automatic
+from rules import NAMES, ROOT, TASKS, labels_for, automatic
 from strategy import PROMPT as EVIDENCE, packet, normalize, render_prompt
 
 QA = json.loads((ROOT / "qna.json").read_text())
@@ -192,11 +192,15 @@ def recommend(d, r, reports, works):
     )
     if not enabled:
         return
-    d = analysis_fields(d)
+    joined = d.get("scale") == "four-v2"
+    keys = {
+        (NAMES[k].removeprefix("学习") if joined and k in TASKS else NAMES[k]): k
+        for k in d["scores"]
+    }
     signals = {
-        NAMES[k]: [v, d.get("detail", {}).get(k, [])]
-        for k, v in d["scores"].items()
-        if v is not None
+        label: [v, d.get("detail", {}).get(k, [])]
+        for label, k in keys.items()
+        if (v := d["scores"][k]) is not None
     }
     if not signals:
         return
@@ -250,7 +254,7 @@ def recommend(d, r, reports, works):
             comparison=[
                 f"{k} "
                 + (
-                    labels_for(next(key for key in NAMES if NAMES[key] == k))[
+                    labels_for(keys[k])[
                         signals[k][0] - 1
                     ]
                     if d.get("scale") in ("four-v1", "four-v2")

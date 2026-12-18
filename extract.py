@@ -1257,7 +1257,7 @@ def word97_art(data):
         end = stop
 
 
-def scan(data, ext, art=False, nested=False, views=None):
+def scan(data, ext, art=False, nested=False, views=None, inventory=None):
     global count
     if not data or len(data) > 32 * M:
         raise ValueError
@@ -1272,7 +1272,12 @@ def scan(data, ext, art=False, nested=False, views=None):
                 ):
                     continue
                 entries = scan(
-                    z.read(f), f.filename.split(".")[-1].lower(), art, True, views
+                    z.read(f),
+                    f.filename.split(".")[-1].lower(),
+                    art,
+                    True,
+                    views,
+                    inventory,
                 )
                 if art:
                     for entry in entries:
@@ -1392,6 +1397,19 @@ def scan(data, ext, art=False, nested=False, views=None):
         if remaining <= 0:
             break
         part, confirmed = part if isinstance(part, tuple) else (part, None)
+        if inventory is not None:
+            text = _compact(part[:remaining])
+            if re.search(
+                r"临床诊断|诊断证明|诊断结论|初步诊断|门诊病历|出院诊断|诊断[:：]|诊断意见|确诊为",
+                text,
+            ):
+                inventory["dx"] = True
+            if re.search(
+                r"WISC|韦氏|瑞[文雯]测验|智力测[查试验]|智商测试|智力评估|总智商|FSIQ",
+                text,
+                re.I,
+            ):
+                inventory["iq"] = True
         item = select(part[:remaining])
         if confirmed is not None:
             item["indices"] = confirmed if len(part) <= remaining else {}
@@ -1412,13 +1430,31 @@ if __name__ == "__main__":
         resource.setrlimit(resource.RLIMIT_CPU, (60, 61))
         if sys.platform == "linux":
             resource.setrlimit(resource.RLIMIT_AS, (1500 * M, 1500 * M))
+        if sys.argv[2].startswith("page-"):
+            import pypdfium2 as pdf
+
+            number = int(sys.argv[2][5:])
+            with pdf.PdfDocument(sys.stdin.buffer.read(96 * M + 1)) as doc:
+                if not 1 <= number <= len(doc):
+                    raise ValueError
+                page = doc[number - 1]
+                buf = io.BytesIO()
+                page.render(scale=2100 / max(page.get_size())).to_pil().convert(
+                    "RGB"
+                ).save(buf, format="JPEG", quality=90)
+                print(json.dumps({"image": base64.b64encode(buf.getvalue()).decode()}))
+            sys.exit(0)
+        inventory = {} if sys.argv[2] == "report" else None
         views = [] if sys.argv[2] == "preview" else None
         result = scan(
             sys.stdin.buffer.read(32 * M + 1),
             sys.argv[1],
             sys.argv[2] == "art",
             views=views,
+            inventory=inventory,
         )
+        if inventory:
+            result[0]["_document"] = inventory
         print(json.dumps(views if views is not None else result, ensure_ascii=False))
     except Exception:  # noqa: BLE001 - no document details leave this worker
         sys.exit(2)

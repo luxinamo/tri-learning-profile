@@ -1,4 +1,5 @@
 import asyncio
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import hmac
 import json
@@ -24,7 +25,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from advice import QA, artwork, credential, inspect_evidence, recommend
-from roles import ROLES, cards, names
+from roles import ROLES, cards, guide, names
 from rules import FORM, ROOT, classify, need, validate
 
 BASE = "/learning-profile/"
@@ -207,7 +208,7 @@ async def guard(req, next_handler):
             "X-Content-Type-Options": "nosniff",
             "X-Frame-Options": "DENY",
             "X-Robots-Tag": "noindex, nofollow",
-            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
         }
     )
     return resp
@@ -444,6 +445,13 @@ def teacher_qna(req: Request):
     return QA
 
 
+@app.post(API + "guide")
+def teacher_guide(req: Request):
+    ident, _ = who(req, "teacher")
+    audit(ident, "guide", "roles")
+    return guide()
+
+
 def teacher_view(d):
     # An old open tab must not fall back to a real family session on this device.
     check(not d.get("demo"), 410, "该页面已停用，请刷新页面。")
@@ -554,6 +562,10 @@ def upload(
     need(scale in ("", "four-v2"), "请刷新问卷。")
     automatic = scale == "four-v2"
     parts = process(data, ext, kind, automatic or consent)
+    inventory = {}
+    if kind == "report":
+        for part in parts:
+            inventory.update(part.pop("_document", {}))
     fid = uid()
     meta = dict(
         id=fid,
@@ -576,7 +588,7 @@ def upload(
                 None,
                 stamp(),
                 len(data),
-                seal(dict(meta, _origin=origin_key(req))),
+                seal(dict(meta, **inventory, _origin=origin_key(req))),
                 BOX.encrypt(data),
             ),
         )
@@ -791,6 +803,41 @@ def record_window(scope, code):
     )
 
 
+def teacher_summary(data):
+    a = data.get("answers", {})
+    papers = [f for f in data.get("files", []) if f["kind"] == "report"]
+    verified = data.get("verifiedReports", [])
+    archived = data.get("archive", {})
+    dob = a.get("dob") or archived.get("dob")
+
+    def status(key, field, recorded):
+        if any(
+            f.get(key) or any(p.get(field) for p in f.get("parts", [])) for f in papers
+        ):
+            return "有原件"
+        if recorded or any(p.get(field) for p in verified):
+            return "有记录"
+        return (
+            "待核"
+            if any(not f.get("dx") and not f.get("iq") for f in papers)
+            else "未见"
+        )
+
+    return dict(
+        types=data["result"]["types"],
+        dob=dob,
+        grade=a.get("grade"),
+        schoolType=a.get("schoolType"),
+        diagnosis=status(
+            "dx",
+            "flags",
+            "正式诊断" in a.get("sources", [])
+            or a.get("attention") in ("明确诊断", "明确排除"),
+        ),
+        iq=status("iq", "indices", a.get("iq") or a.get("low") or a.get("high")),
+    )
+
+
 def listed_records(ident, scope, code):
     window, params = record_window(scope, code)
     audit(ident, scope, code or str(shanghai_day()[0]))
@@ -808,7 +855,7 @@ def listed_records(ident, scope, code):
                 id=r["id"],
                 at=r["at"],
                 name=unseal(r["name"]),
-                types=data["result"]["types"],
+                **teacher_summary(data),
             )
             if data.get("simulation"):
                 row["simulated"] = True
@@ -855,7 +902,7 @@ def history(req: Request, d: dict):
                 "at": r[1],
                 "name": unseal(r[2]),
                 **(
-                    {"types": unseal(r[3])["result"]["types"]}
+                    teacher_summary(unseal(r[3]))
                     if staff
                     else {"roles": names(unseal(r[3])["result"]["types"])}
                 ),
@@ -871,6 +918,10 @@ def read(req: Request, d: dict):
     whoid, info = who(req, "teacher" if staff else "parent")
     scope = listing_scope(d)
     preview = d.get("preview") is True
+    viewing = "view" in d
+    if viewing:
+        check(staff and d.get("file") and not preview, 403, "请重新选择材料。")
+        rate(req, "preview", 300)
     if preview:
         check(staff and d.get("file"), 403, "请重新选择报告。")
         rate(req, "preview", 300)
@@ -893,6 +944,8 @@ def read(req: Request, d: dict):
             allowed = row and row["owner"] == whoid
         check(allowed, 404, "未找到该记录。")
         r = unseal(row["payload"])
+        if r.get("simulation") or row["owner"].startswith("survey-v5:"):
+            check(staff, 404, "未找到该记录。")
         if staff:
             r.pop("_origin", None)
             audit(whoid, "read", row["id"])
@@ -916,7 +969,33 @@ def read(req: Request, d: dict):
                 (row["id"], row["owner"], d["file"]),
             ).fetchone()
             check(f, 404, "未找到附件。")
+            if viewing:
+                info = unseal(f["info"])
+                rendition = info.pop("_preview", None)
+                check(
+                    r.get("archive")
+                    and info.get("view")
+                    and info.get("id") == d["file"]
+                    and info in r["files"],
+                    404,
+                    "未找到材料。",
+                )
+                page = d["view"]
+                need(type(page) is int and 1 <= page <= info["pages"], "请核对页码。")
+                audit(whoid, "preview", d["file"])
+                raw = (
+                    base64.b64decode(rendition, validate=True)
+                    if rendition
+                    else BOX.decrypt(f["data"])
+                )
+                if info["view"] == "pdf":
+                    raw = base64.b64decode(
+                        process(raw, "pdf", f"page-{page}", False)["image"],
+                        validate=True,
+                    )
+                return Response(raw, media_type="application/octet-stream")
             if preview:
+                check(not r.get("archive"), 404, "请使用原件预览。")
                 info = unseal(f["info"])
                 check(info["kind"] == "report", 404, "未找到报告。")
                 audit(whoid, "preview", d["file"])

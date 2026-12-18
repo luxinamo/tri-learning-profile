@@ -31,7 +31,13 @@ def check_source(row):
         raise ValueError("Unexpected row field")
     d = row["answers"]
     validate(d)
-    if any(d.get(k) not in ("", None) for k in ("dob", "med", "grade", "sex", "age")):
+    # v2 requires basic fields locally. Only the allowlisted packet leaves the builder.
+    forbidden = (
+        ("med", "age")
+        if d.get("scale") == "four-v2"
+        else ("dob", "med", "grade", "sex", "age")
+    )
+    if any(d.get(k) not in ("", None) for k in forbidden):
         raise ValueError("Remove personal details before packaging")
     if (d.get("highName") or d.get("lowName")) and not manual_pair(d):
         raise ValueError("Unrecognized index pair")
