@@ -227,13 +227,19 @@ def test_full(monkeypatch):
     assert all("parts" not in f for f in parent_result["files"])
     post(c, "qna", {"teacher": True}, 401)
     post(c2, "enter", login)
+    assert post(c2, "history") == summary
+    remote = post(c2, "read", dict(id=i))
+    assert remote["scaleOnly"] and remote["roles"] == summary["latest"]
+    assert remote["answers"]["scores"] == body["answers"]["scores"]
+    assert set(remote["answers"]) <= {"scores", "detail", "scale"}
+    assert not remote["files"] and "result" not in remote
+    post(c2, "remove", dict(id=i), 404)
+    post(c2, "read", dict(id=i, file=key), 404)
+    post(c, "transfer", {}, 404)
+    post(c2, "enter", dict(login, nickname="另一个孩子"))
     assert not post(c2, "history")["rows"]
     post(c2, "read", dict(id=i), 404)
-    post(c2, "read", dict(id=i, file=key), 404)
-    token = post(c, "transfer")["url"].split("restore=")[1]
-    post(c2, "enter", dict(**login, transfer=token))
-    assert len(post(c2, "history")["rows"]) == 1
-    post(c2, "enter", dict(**login, transfer=token), 403)
+    post(c2, "enter", login)
     post(c, "exit")
     post(c, "enter", login)
     assert post(c, "history")["rows"][0]["id"] == i
@@ -562,223 +568,43 @@ def test_local_name_or_malformed_proof_insufficient():
         app.teacher_subject("other", local)
 
 
-@pytest.fixture
-def demo_pack(tmp_path, monkeypatch):
-    """Synthetic only. Never read the credential-bearing release file here."""
-    import base64
-    import json
-
-    rows = []
-    path = tmp_path / "profiles.json"
-    for i in range(12):
-        a = answer(**{k: None for k in ITEMS if k not in app.LEGACY_ITEMS})
-        if i:
-            a["scores"].update(focus=5 if i % 2 else 0, read=8, write=8)
-        legacy = {k: a["scores"][k] for k in app.LEGACY_ITEMS}
-        computed = classify(a)
-        label = (computed["types"] or ["待补充观察"])[0]
-        files = [
-            dict(id=f"{i}-{kind}", name=kind+".png", kind=kind, size=2)
-            for kind in ("report", "art")
-        ]
-        files[0].update(parts=[], teacherOnly=True)
-        if i == 0:
-            files.pop(0)
-        rows.append(
-            dict(
-                phone=str(10000000001 + i),
-                nickname=f"测试{i}-abcdefghijkl",
-                teacherOriginal=dict(registered="2016-01-19", original="2016-02-09"),
-                group=label,
-                record=dict(
-                    id=f"record-{i}",
-                    name=f"测试{i}",
-                    at=1,
-                    answers=a,
-                    result=dict(**computed, qa=[1]),
-                    origin=dict(legacy=legacy, fields=["math"]),
-                    verifiedReports=[],
-                    works=[],
-                    files=files,
-                ),
-                attachments={
-                    f["id"]: base64.b64encode(bytes([i, j])).decode()
-                    for j, f in enumerate(files)
-                },
-            )
-        )
-    path.write_text(json.dumps(rows))
-    monkeypatch.setenv("PROFILE_EXAMPLES", str(path))
-
-    # Separate buckets from other tests without disabling per-client limits.
-    def fresh():
-        c = client()
-        c.headers["x-profile-ip"] = str(uuid.uuid4())
-        return c
-
-    return rows, fresh, path
-
-
-def test_demonstration_logins_and_material_isolation(demo_pack):
-    rows, fresh, _ = demo_pack
-
-    def counts():
-        with app.db() as c:
-            return [
-                c.execute(f"SELECT count(*) FROM {k}").fetchone()[0]
-                for k in ("owners", "devices", "transfers", "records", "docs")
-            ]
-
-    before = counts()
-    for i, r in enumerate(rows):
-        c = fresh()
-        no = r["phone"]
-        d = dict(demo=True, id=r["record"]["id"])
-        post(c, "enter", dict(phone=no, nickname="错误"), 403)
-        post(c, "history", dict(demo=True), 401)
-        for k in ("examples", "qna"):
-            post(c, k, code=401)
-        login = dict(phone=no, nickname=r["nickname"])
-        post(c, "enter", dict(login, transfer="unused"), 403)
-        assert post(c, "enter", login)["demo"]
-        assert c.cookies.get("lp_parent") is None
-        assert len(post(c, "history", dict(demo=True))["rows"]) == 1
-        del c.headers["X-Profile-View"]
-        assert "刷新" in post(c, "history", dict(demo=True), 409)["detail"]
-        assert "刷新" in post(c, "read", d, 409)["detail"]
-        c.headers["X-Profile-View"] = "roles-v1"
-        unlocked = post(c, "read", d)
-        assert set(unlocked) == {
-            "id",
-            "at",
-            "name",
-            "answers",
-            "files",
-            "origin",
-            "demo",
-            "roles",
-        }
-        assert "types" not in post(c, "history", dict(demo=True))["rows"][0]
-        assert not any("parts" in f for f in unlocked["files"])
-        assert len(unlocked["answers"]["scores"]) == 25
-        assert post(c, "history", dict(demo=True))["latest"] == unlocked["roles"]
-        assert [f["kind"] for f in unlocked["files"]] == ["art"]
-        for j, f in enumerate(r["record"]["files"]):
-            if f.get("teacherOnly"):
-                post(c, "read", dict(d, file=f["id"]), 404)
-                continue
-            response = c.post(app.API + "read", json=dict(d, file=f["id"]))
-            assert response.status_code == 200 and response.content == bytes([i, j])
-            assert "no-store" in response.headers["cache-control"]
-        other = rows[(i + 1) % 12]
-        post(c, "read", dict(d, id=other["record"]["id"], phone=other["phone"]), 404)
-        post(c, "read", dict(d, file=other["record"]["files"][0]["id"]), 404)
-        post(c, "read", dict(d, teacher=True, phone=no), 401)
-        for op in ("remove", "submit", "transfer", "discard", "examples", "qna"):
-            post(c, op, d, 401)
-        other_browser = fresh()
-        post(other_browser, "enter", login)
-        assert post(other_browser, "read", d) == unlocked
-        post(c, "exit", dict(demo=True))
-        post(c, "read", d, 401)
-    assert counts() == before
-
-
-def test_demo_teacher_verification_and_projection(demo_pack, monkeypatch):
-    rows, fresh, _ = demo_pack
-    t = fresh()
-    t.cookies.set("pie_web_browser", "registered")
-    data = dict(
-        stuhub_teacher_id=8,
-        epoch=1,
-        active=True,
-        blocked=False,
-        is_employed=True,
-        name="老师",
-    )
+def test_retired_demo_numbers_and_directory(monkeypatch):
+    c = client()
+    c.headers["X-Profile-IP"] = "retired-accounts"
+    post(c, "examples", code=404)
+    for route in ("assets/examples.json", "data/demos/profiles.json", "examples.json"):
+        assert c.get(app.BASE + route).status_code == 404
     monkeypatch.setattr(
-        app.httpx,
-        "post",
-        lambda *args, **kw: httpx.Response(200, json={"teacher": data}),
+        app,
+        "verify_teacher",
+        lambda req, login: ("test", dict(name=login, login=login, browser="test", epoch=1)),
     )
-    post(t, "teacher", dict(login="老师"))
-    directory = post(t, "examples")
-    assert len(directory) == 12 and all(
-        set(r) == {"name", "phone", "nickname", "id", "count", "group", "types"}
-        for r in directory
-    )
-    for i, r in enumerate(directory):
-        q = dict(teacher=True, phone=r["phone"])
-        assert post(t, "history", q)["rows"][0]["id"] == r["id"]
-        assert (
-            post(t, "read", dict(q, id=r["id"]))["teacherOriginal"]
-            == rows[i]["teacherOriginal"]
-        )
-        assert (
-            post(t, "read", dict(q, id=r["id"]))["answers"]
-            == rows[i]["record"]["answers"]
-        )
-        post(t, "read", dict(q, id=directory[i - 1]["id"]), 404)
-    data["epoch"] = 2
-    post(t, "examples", code=403)
-    post(t, "history", q, 403)
-    post(t, "read", dict(q, id=r["id"], file="11-art"), 403)
-    for path in (
-        "assets/profiles.json",
-        "assets/examples.json",
-        "data/demos/profiles.json",
-        "profiles.json",
-    ):
-        assert t.get(app.BASE + path).status_code == 404
+    post(c, "teacher", {"login": "老师"})
+    post(c, "examples", code=404)
+    with app.db() as db:
+        before = db.execute("SELECT COUNT(*) FROM owners").fetchone()[0]
+    numbers = [f"100000000{i:02}" for i in range(1, 13)]
+    for phone in [*numbers, "100-0000 0001"]:
+        post(c, "enter", dict(phone=phone, nickname="孩子"), 422)
+        post(c, "history", dict(phone=phone, teacher=True), 422)
+    assert not c.cookies.get("lp_parent") and not c.cookies.get("lp_demo")
+    with app.db() as db:
+        assert db.execute("SELECT COUNT(*) FROM owners").fetchone()[0] == before
+    assert "rows" in post(c, "history", dict(teacher=True, today=True))
+    assert post(c, "qna")
 
 
-def test_demo_account_switch_and_invalid_pack(demo_pack):
-    rows, fresh, path = demo_pack
-    c = fresh()
-    post(c, "enter", dict(phone="10000000013", nickname="test"), 422)
-    post(c, "enter", dict(phone="19900000009", nickname="真实流程测试"))
-    family = c.cookies["lp_parent"]
-    for i in range(2):
-        login = {k: rows[i][k] for k in ("phone", "nickname")}
-        resp = c.post(app.API + "enter", json=login)
-        assert resp.status_code == 200
-        if i == 0:
-            old = resp.headers["x-profile-context"]
-    c.headers["x-profile-context"] = old
-    post(c, "read", dict(id="record-0", demo=True), 401)
-    post(c, "exit", dict(demo=True), 401)
-    del c.headers["x-profile-context"]
-    assert post(c, "read", dict(id="record-1", demo=True))["demo"]
-    assert family == c.cookies["lp_parent"]
-    assert not post(c, "history")["rows"]
-    path.write_text('[{"group":"legacy"}]')
-    post(c, "enter", login, 503)
-    post(c, "read", dict(id="record-1", demo=True), 503)
-    assert not post(c, "history")["rows"]
-
-
-@pytest.mark.parametrize(
-    "change", ["score", "new", "target", "legacy", "detail", "report"]
-)
-def test_demo_replay_rejects_altered_records(demo_pack, change):
-    import copy
-
-    rec = copy.deepcopy(demo_pack[0][1]["record"])
-    assert app.check_replay(rec) == ["读写障碍"]
-    if change == "score":
-        rec["answers"]["scores"]["mood"] = 2
-    elif change == "new":
-        rec["answers"]["scores"]["logic"] = 9
-    elif change == "target":
-        rec["result"]["types"] = ["天赋"]
-    elif change == "legacy":
-        rec["origin"]["legacy"]["focus"] = 0
-    elif change == "detail":
-        rec["result"]["patterns"] = {}
-    else:
-        rec["verifiedReports"] = [{"indices": {"加工速度": 70}}]
-    with pytest.raises(ValueError):
-        app.check_replay(rec)
+def test_retired_tabs_cannot_use_or_logout_family_session():
+    c = client()
+    post(c, "enter", dict(phone="19900000985", nickname="测试孩子"))
+    saved = post(c, "submit", dict(answers=answer(), requestId=uuid.uuid4().hex))
+    c.cookies.set("lp_demo", "obsolete", domain="testserver.local", path=app.BASE)
+    for op in ("history", "read", "exit"):
+        post(c, op, dict(demo=True, id=saved["id"]), 410)
+    assert not c.cookies.get("lp_demo")
+    assert post(c, "history", dict(demo=False))["rows"][0]["id"] == saved["id"]
+    assert post(c, "read", dict(saved, demo=False))["answers"] == answer()
+    post(c, "remove", saved)
 
 
 def test_offline_replay():
@@ -857,3 +683,42 @@ def test_teacher_report_findings_separate_from_classification():
     for text in ("诊断：疑似ASD", "家长转述：ADHD", "诊断：ADHD待查", "家族史：ADHD"):
         assert not preview_findings(text)
     assert not select("诊断：ADHD")["flags"]
+
+
+def test_device_scope_for_current_and_legacy_records():
+    a, b = client(), client()
+    account = dict(phone="19900000772", nickname="小新Ａ")
+    post(a, "enter", account)
+    post(b, "enter", dict(account, nickname=" 小新a "))
+    body = dict(answers=answer(focus=7), requestId=uuid.uuid4().hex)
+    first = post(a, "submit", body)
+    with app.db() as db:
+        row = db.execute("SELECT owner,payload FROM records WHERE id=?", (first["id"],)).fetchone()
+        payload = app.unseal(row["payload"])
+        payload.pop("_origin")
+        db.execute("UPDATE records SET payload=? WHERE id=?", (app.seal(payload), first["id"]))
+        assert db.execute("SELECT COUNT(*) FROM owners WHERE phone=?",
+                          (app.phone(account["phone"]),)).fetchone()[0] == 1
+    second = post(b, "submit", dict(body, requestId=uuid.uuid4().hex))
+    for local, foreign, record in [(a,b,first), (b,a,second)]:
+        assert len(post(local,"history")["rows"]) == 2
+        assert post(local,"read",record)["answers"] == body["answers"]
+        assert post(foreign,"read",record)["scaleOnly"]
+        post(foreign,"remove",record,404)
+    post(a,"remove",first)
+    post(b,"remove",second)
+    post(b,"exit")
+    post(b,"history",{},401)
+
+
+def test_rate_by_phone_across_addresses():
+    c = client()
+    for i in range(13):
+        c.headers["X-Profile-IP"] = f"192.0.2.{i+1}"
+        post(c,"enter",dict(phone="19900000774",nickname="模拟"+str(i)),429 if i==12 else 200)
+
+
+def test_no_obsolete_home_panel():
+    script = (app.ROOT / "static/app.js").read_text()
+    for word in ("退出并移除此设备", "更换设备", "一次性链接", "演示用户", "restore=", "api('transfer')"):
+        assert word not in script

@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from profile_review import choose  # noqa: E402
 from rules import classify, validate  # noqa: E402
 from strategy import PROMPT, model_types, packet  # noqa: E402
 
@@ -68,14 +69,16 @@ def replay(rows, predictions=None):
         )
         out = dict(key=key, result=result)
         if predictions is not None:
-            try:
-                out["modelOnly"] = (
-                    model_types(model)
-                    if result["steps"].get("model", {}).get("deltaMatch") is True
-                    else None
-                )
-            except ValueError:
-                out["modelOnly"] = None
+            # classify has already checked the vote schema and each report delta.
+            info = result["steps"].get("model", {})
+            out["modelOnly"] = None
+            if info.get("deltaMatch") is True:
+                if d.get("scale") == "four-v1":
+                    out["modelOnly"] = choose(
+                        info["signals"], allow_joint=result["steps"]["explicitAttention"]
+                    )
+                else:
+                    out["modelOnly"] = model_types(model)
         output.append(out)
     return output
 

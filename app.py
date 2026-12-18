@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import hmac
 import json
 import os
@@ -12,7 +11,6 @@ import threading
 import time
 import unicodedata
 from contextlib import asynccontextmanager, contextmanager
-from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID
@@ -99,8 +97,10 @@ with db() as c:
     PRAGMA secure_delete=ON;
     CREATE TABLE IF NOT EXISTS owners(id TEXT PRIMARY KEY, phone TEXT, family TEXT, name BLOB);
     CREATE INDEX IF NOT EXISTS search_phone ON owners(phone);
+    CREATE INDEX IF NOT EXISTS find_family ON owners(family,phone);
     CREATE TABLE IF NOT EXISTS devices(token TEXT, owner TEXT, expires INTEGER, PRIMARY KEY(token,owner));
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, role TEXT, subject TEXT, info BLOB, expires INTEGER);
+    DELETE FROM sessions WHERE role='demo';
     CREATE TABLE IF NOT EXISTS transfers(token TEXT PRIMARY KEY, owner TEXT, expires INTEGER);
     CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY, owner TEXT, entry TEXT, at INTEGER, size INTEGER, info BLOB, data BLOB);
     CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY, owner TEXT, at INTEGER, payload BLOB);
@@ -132,11 +132,11 @@ def clean():
 clean()
 
 
-def rate(req, kind, max_n, span=3600):
+def rate(req, kind, max_n, span=3600, *, subject=None):
     bucket = digest(
         kind
         + ":"
-        + (req.headers.get("x-profile-ip") or req.client.host)
+        + (subject or req.headers.get("x-profile-ip") or req.client.host)
         + ":"
         + str(stamp() // span)
     )
@@ -195,6 +195,8 @@ async def guard(req, next_handler):
     ):
         return Response(status_code=411)
     resp = await next_handler(req)
+    if "lp_demo" in req.cookies:
+        resp.delete_cookie("lp_demo", path=BASE)
     resp.headers.update(
         {
             "Cache-Control": "private,no-store",
@@ -386,41 +388,30 @@ def login(req: Request, d: dict):
     need(isinstance(d.get("nickname"), str), "请填写孩子昵称。")
     nickname = unicodedata.normalize("NFKC", str(d.get("nickname", ""))).strip()
     need(1 <= len(nickname) <= 28, "请填写孩子昵称，最多 28 个字。")
-    number = demo_number(d.get("phone"))
-    if number:
-        return demo_login(req, number, nickname, d.get("transfer"))
     no = phone(d.get("phone"))
+    rate(req, "family-login", 12, 600, subject=no)
     family = digest(no + "|" + nickname.casefold())
     device = req.cookies.get("lp_device") or uid()
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
-        takeover = d.get("transfer")
-        if takeover:
-            need(type(takeover) is str, "链接无效。")
-            row = c.execute(
-                "SELECT owner FROM transfers JOIN owners ON owners.id=owner WHERE token=? AND family=? AND expires>?",
-                (digest(str(takeover)), family, stamp()),
-            ).fetchone()
-            check(row, 403, "链接已失效或信息不匹配，请从原设备重新生成。")
-            c.execute("DELETE FROM transfers WHERE token=?", (digest(takeover),))
-        else:
-            row = c.execute(
-                "SELECT owner FROM devices JOIN owners ON owner=id WHERE family=? AND token=? AND expires>? ORDER BY expires DESC LIMIT 1",
-                (family, digest(device), stamp()),
-            ).fetchone()
-        sub = row[0] if row else uid()
-        if not row:
+        owners = c.execute(
+            "SELECT id FROM owners WHERE family=? AND phone=? LIMIT 2", (family, no)
+        ).fetchall()
+        check(len(owners) <= 1, 409, "有同名记录，请联系老师核对。")
+        sub = owners[0][0] if owners else uid()
+        if not owners:
             c.execute(
                 "INSERT INTO owners VALUES(?,?,?,?)", (sub, no, family, seal(nickname))
             )
-        c.execute(
-            "DELETE FROM devices WHERE token=? AND owner IN (SELECT id FROM owners WHERE family=?)",
-            (digest(device), family),
-        )
-        c.execute(
-            "INSERT INTO devices VALUES(?,?,?)",
-            (digest(device), sub, stamp() + 31536000),
-        )
+            c.execute(
+                "INSERT INTO devices VALUES(?,?,?)", (digest(device), sub, stamp()+31536000)
+            )
+        else:
+            # Only renew a valid, pre-existing binding to legacy originals.
+            c.execute(
+                "UPDATE devices SET expires=? WHERE token=? AND owner=? AND expires>?",
+                (stamp()+31536000, digest(device), sub, stamp()),
+            )
     res = JSONResponse({"name": nickname})
     put(res, "lp_device", device, 31536000)
     session(req, res, "parent", sub, {"name": nickname})
@@ -449,42 +440,39 @@ def teacher_qna(req: Request):
     return QA
 
 
+def teacher_view(d):
+    # An old open tab must not fall back to a real family session on this device.
+    check(not d.get("demo"), 410, "该页面已停用，请刷新页面。")
+    return d.get("teacher") is True
+
+
 @app.post(API + "exit")
 def exit_account(req: Request, d: dict):
-    key = (
-        "lp_teacher"
-        if d.get("teacher")
-        else "lp_demo"
-        if d.get("demo") is True
-        else "lp_parent"
-    )
-    if key == "lp_demo":
-        who(req, "demo")
+    key = "lp_teacher" if teacher_view(d) else "lp_parent"
     resp = JSONResponse({})
     with db() as c:
         c.execute(
             "DELETE FROM sessions WHERE token=?", (digest(req.cookies.get(key, "")),)
         )
-        if d.get("forget") and key == "lp_parent":
-            c.execute(
-                "DELETE FROM devices WHERE token=?",
-                (digest(req.cookies.get("lp_device", "")),),
-            )
-            resp.delete_cookie("lp_device", path=BASE)
     resp.delete_cookie(key, path=BASE)
     return resp
 
 
-@app.post(API + "transfer")
-def transfer(req: Request):
-    sub, _ = who(req)
-    token = uid()
-    with db() as c:
-        c.execute("DELETE FROM transfers WHERE owner=?", (sub,))
-        c.execute(
-            "INSERT INTO transfers VALUES(?,?,?)", (digest(token), sub, stamp() + 600)
-        )
-    return {"url": ORIGIN + BASE + "#restore=" + token}
+def origin_key(req):
+    device = req.cookies.get("lp_device")
+    check(device, 401, "请重新登录。")
+    return digest("origin:" + device)
+
+
+def on_origin(req, c, sub, payload):
+    # New records bind individually. Prior records used a family/device pair.
+    if "_origin" in payload:
+        return hmac.compare_digest(payload.pop("_origin"), origin_key(req))
+    token = digest(req.cookies.get("lp_device", ""))
+    return bool(c.execute(
+        "SELECT 1 FROM devices WHERE token=? AND owner=? AND expires>?",
+        (token, sub, stamp()),
+    ).fetchone())
 
 
 def process(data, ext, kind, consent):
@@ -557,7 +545,7 @@ def upload(
     with db() as c:
         c.execute(
             "INSERT INTO docs VALUES(?,?,?,?,?,?,?)",
-            (fid, sub, None, stamp(), len(data), seal(meta), BOX.encrypt(data)),
+            (fid, sub, None, stamp(), len(data), seal(dict(meta, _origin=origin_key(req))), BOX.encrypt(data)),
         )
     # The family confirms transcription, never the artwork analysis.
     if kind == "art":
@@ -583,6 +571,10 @@ def discard(req: Request, d: dict):
     sub, _ = who(req)
     need(type(d.get("id")) is str, "请检查文件编号。")
     with db() as c:
+        draft = c.execute("SELECT info FROM docs WHERE id=? AND owner=? AND entry IS NULL",
+                          (d["id"], sub)).fetchone()
+        if draft:
+            check(on_origin(req, c, sub, unseal(draft[0])), 404, "未找到附件。")
         c.execute(
             "DELETE FROM docs WHERE id=? AND owner=? AND entry IS NULL",
             (d.get("id"), sub),
@@ -630,6 +622,7 @@ def submit(req: Request, d: dict):
             ).fetchone()
             need(f, "附件已失效，请重新上传。")
             meta = unseal(f[0])
+            check(on_origin(req, c, sub, meta), 404, "未找到附件。")
             files.append(meta)
             if meta["kind"] == "report":
                 for i, p in enumerate(meta["parts"]):
@@ -647,6 +640,7 @@ def submit(req: Request, d: dict):
         )
     recommend(ans, result, reports, works)
     payload = {
+        "_origin": origin_key(req),
         "answers": ans,
         "files": files,
         "result": result,
@@ -694,7 +688,7 @@ def today_view(d):
     if d.get("today") is not True:
         return False
     check(d.get("teacher") is True, 403, "请登录教师查询站。")
-    need(not d.get("phone") and not d.get("demo"), "请重新选择查询范围。")
+    need(not d.get("phone"), "请重新选择查询范围。")
     return True
 
 
@@ -718,30 +712,13 @@ def todays_records(ident):
 
 @app.post(API + "history")
 def history(req: Request, d: dict):
-    staff = d.get("teacher") is True
-    ident, info, demo = record_owner(req, d)
+    staff = teacher_view(d)
+    ident, info = who(req, "teacher" if staff else "parent")
     if today_view(d):
         rate(req, "today", 240)
         return todays_records(ident)
     if not staff:
         require_role_view(req)
-    if demo:
-        rec = demo["record"]
-        return {
-            "name": info.get("name", rec["name"]),
-            **({} if staff else {"latest": cards(rec["result"]["types"])}),
-            "rows": [
-                {
-                    **{k: rec[k] for k in ("id", "name", "at")},
-                    **(
-                        {"types": rec["result"]["types"]}
-                        if staff
-                        else {"roles": names(rec["result"]["types"])}
-                    ),
-                    "demo": True,
-                }
-            ],
-        }
     field = "o.id"
     val = ident
     if staff:
@@ -783,20 +760,16 @@ def history(req: Request, d: dict):
 
 @app.post(API + "read")
 def read(req: Request, d: dict):
-    staff = d.get("teacher") is True
-    whoid, _, demo = record_owner(req, d)
+    staff = teacher_view(d)
+    whoid, info = who(req, "teacher" if staff else "parent")
     today = today_view(d)
     preview = d.get("preview") is True
     if preview:
-        check(staff and not demo and d.get("file"), 403, "请重新选择报告。")
+        check(staff and d.get("file"), 403, "请重新选择报告。")
         rate(req, "preview", 300)
     need(
         type(d.get("id")) is str and type(d.get("file", "")) is str, "请检查记录编号。"
     )
-    if demo:
-        if not staff and not d.get("file") and demo["record"]["id"] == d["id"]:
-            require_role_view(req)
-        return demo_read(demo, d)
     with db() as c:
         row = c.execute(
             "SELECT o.phone,o.name,r.* FROM records r JOIN owners o ON r.owner=o.id WHERE r.id=?",
@@ -812,7 +785,18 @@ def read(req: Request, d: dict):
         check(allowed, 404, "未找到该记录。")
         r = unseal(row["payload"])
         if staff:
+            r.pop("_origin", None)
             audit(whoid, "read", row["id"])
+        elif not on_origin(req, c, whoid, r):
+            check(not d.get("file"), 404, "未找到附件。")
+            require_role_view(req, saved=True)
+            # No identity details, diagnoses, file references, or internal reasoning.
+            a = r["answers"]
+            return dict(
+                id=row["id"], at=row["at"], name=info["name"], scaleOnly=True,
+                answers={k:a[k] for k in ("scale","scores","detail") if k in a},
+                roles=cards(r["result"]["types"]), files=[],
+            )
         if d.get("file"):
             f = c.execute(
                 "SELECT data,info FROM docs WHERE entry=? AND owner=? AND id=?",
@@ -845,222 +829,9 @@ def remove(req: Request, d: dict):
     sub, _ = who(req)
     need(type(d.get("id")) is str, "请检查记录编号。")
     with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        record = c.execute("SELECT payload FROM records WHERE id=? AND owner=?", (d["id"], sub)).fetchone()
+        check(record and on_origin(req, c, sub, unseal(record[0])), 404, "未找到该记录。")
         c.execute("DELETE FROM docs WHERE entry=? AND owner=?", (d["id"], sub))
         c.execute("DELETE FROM records WHERE id=? AND owner=?", (d["id"], sub))
     return {}
-
-
-# Reserved numbers never enter the real family/device lookup, including on errors.
-def demo_number(raw):
-    n = re.sub(r"[\s-]", "", str(raw or ""))
-    return n if re.fullmatch(r"100000000(?:0[1-9]|1[0-2])", n) else None
-
-
-LEGACY_ITEMS = {
-    "mood": "情绪",
-    "calc": "数学",
-    "write": "写字",
-    "read": "漏读",
-    "express": "表达",
-    "listen": "听后",
-    "focus": "分心",
-    "forget": "遗忘",
-    "resist": "对立",
-}
-
-
-def check_replay(rec):
-    """A demo is a replay of one legacy form, with no label quota or imputation."""
-    a, origin = rec["answers"], rec["origin"]
-    validate(a)
-    legacy = origin["legacy"]
-    need(set(legacy) == set(LEGACY_ITEMS), "原表项目不完整")
-    need(
-        all(type(n) is int and a["scores"][k] == n for k, n in legacy.items()),
-        "原表评分不一致",
-    )
-    need(
-        all(n is None for k, n in a["scores"].items() if k not in legacy),
-        "旧表没有该项评分",
-    )
-    need(
-        not a.get("ai") and not a.get("imageConsent") and not rec["works"],
-        "请核对演示材料",
-    )
-    reports = [
-        p
-        for f in rec["files"]
-        if f["kind"] == "report"
-        for p in f["parts"]
-        if p.get("indices") or p.get("flags")
-    ]
-    need(reports == rec["verifiedReports"], "分项与确认的材料不一致")
-    actual = classify(a, reports)
-    expected = rec["result"]
-    need(
-        all(expected[k] == v for k, v in actual.items() if k != "flags"),
-        "演示结果与答卷不一致",
-    )
-    need(expected["flags"][: len(actual["flags"])] == actual["flags"], "缺少观察提示")
-    return actual["types"]
-
-
-@lru_cache(maxsize=1)
-def load_demos(path, version):
-    # Immutable, read-only snapshot. The browser only receives explicit projections.
-    rows = json.loads(Path(path).read_bytes())
-    assert_valid = (
-        isinstance(rows, list)
-        and len(rows) == 12
-        and {r["phone"] for r in rows} == {str(10000000001 + i) for i in range(12)}
-        and len({r["nickname"].casefold() for r in rows}) == 12
-        and len({r["record"]["id"] for r in rows}) == 12
-    )
-    if not assert_valid:
-        raise ValueError
-    for row in rows:
-        rec = row["record"]
-        directions = check_replay(rec)
-        if "teacherOriginal" in row:
-            from datetime import date
-
-            dates = row["teacherOriginal"]
-            need(
-                type(dates) is dict
-                and set(dates) == {"registered", "original"}
-                and dates["registered"]
-                and all(
-                    type(v) is str and date.fromisoformat(v).isoformat() == v
-                    for v in dates.values()
-                    if v is not None
-                )
-                and not rec["answers"].get("dob"),
-                "请核对演示日期来源",
-            )
-        fs = rec["files"]
-        if not (
-            row["nickname"].startswith(rec["name"])
-            and 12 <= len(row["nickname"]) <= 28
-            and row["group"] == (directions[0] if directions else "待补充观察")
-            and sum(f["kind"] == "art" for f in fs) == 1
-            and all(f["kind"] in ("art", "report") for f in fs)
-            and all(f["name"].lower().endswith((".jpg", ".jpeg", ".webp", ".png")) for f in fs)
-            and all(f["kind"] != "art" or not f.get("teacherOnly") for f in fs)
-            and len(fs) == len(row["attachments"])
-            and {f["id"] for f in fs} == set(row["attachments"])
-        ):
-            raise ValueError
-    return {r["phone"]: r for r in rows}
-
-
-def demo_store():
-    path = Path(
-        os.getenv("PROFILE_EXAMPLES", ROOT / "data" / "demos" / "profiles.json")
-    )
-    try:
-        stat = path.stat()
-        return load_demos(path, (stat.st_ino, stat.st_size, stat.st_mtime_ns))
-    except (OSError, ValueError, TypeError, AttributeError, KeyError, IndexError):
-        raise HTTPException(503, "演示记录暂时不可用，请稍后重试。") from None
-
-
-def demo_identity(row):
-    return digest("demo:" + row["record"]["id"] + ":" + row["nickname"])
-
-
-def demo_login(req, number, nickname, transfer):
-    row = demo_store()[number]
-    check(
-        not transfer
-        and hmac.compare_digest(nickname.encode(), row["nickname"].encode()),
-        403,
-        "演示手机号和昵称不匹配，请复制完整昵称。",
-    )
-    resp = JSONResponse({"name": row["record"]["name"], "demo": True})
-    session(req, resp, "demo", demo_identity(row), {"number": number})
-    return resp
-
-
-def record_owner(req, d):
-    staff = d.get("teacher") is True
-    if staff:
-        ident, info = who(req, "teacher")
-        number = demo_number(d.get("phone"))
-        if number:
-            rate(req, "demo-read", 600)
-            audit(ident, "demo-access", number)
-            return ident, info, demo_store()[number]
-        return ident, info, None
-    if d.get("demo") is True:
-        ident, info = who(req, "demo")
-        row = demo_store()[info["number"]]
-        check(ident == demo_identity(row), 401, "演示用户已更新，请重新登录。")
-        return ident, info, row
-    ident, info = who(req, "parent")
-    return ident, info, None
-
-
-def demo_read(row, d):
-    rec = row["record"]
-    check(rec["id"] == d.get("id"), 404, "未找到该记录。")
-    if d.get("file"):
-        f = next((x for x in rec["files"] if x["id"] == d["file"]), None)
-        check(f and (not f.get("teacherOnly") or d.get("teacher") is True), 404, "未找到附件。")
-        content = base64.b64decode(row["attachments"][f["id"]], validate=True)
-        check(len(content) == f["size"], 503, "附件不完整，请联系管理员。")
-        return Response(
-            content,
-            media_type="application/octet-stream",
-            headers={
-                "Content-Disposition": "attachment; filename*=UTF-8''"
-                + quote(f["name"], safe="")
-            },
-        )
-    if d.get("teacher") is not True:
-        origin = rec["origin"]
-        return {
-            **family_record(rec),
-            **{k: rec[k] for k in ("id", "name", "at")},
-            "demo": True,
-            "origin": {k: origin[k] for k in ("fields", "mapped") if k in origin},
-        }
-    return {
-        **(
-            {"teacherOriginal": row["teacherOriginal"]}
-            if "teacherOriginal" in row
-            else {}
-        ),
-        **{
-            k: rec[k]
-            for k in (
-                "id",
-                "at",
-                "name",
-                "origin",
-                "answers",
-                "files",
-                "works",
-                "verifiedReports",
-            )
-        },
-        "demo": True,
-        "result": rec["result"],
-    }
-
-
-@app.post(API + "examples")
-def demos(req: Request):
-    ident, _ = who(req, "teacher")
-    audit(ident, "examples", "training")
-    return [
-        dict(
-            phone=n,
-            nickname=r["nickname"],
-            group=r["group"],
-            types=r["record"]["result"]["types"],
-            name=r["record"]["name"],
-            id=r["record"]["id"],
-            count=len(r["record"]["files"]),
-        )
-        for n, r in sorted(demo_store().items())
-    ]

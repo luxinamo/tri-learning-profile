@@ -138,3 +138,13 @@ def test_prompt_unknown_distinct():
     assert "学习分心" in prompt and "无(1、2)=书写、话题转换" in prompt
     assert "生活分心" not in item
     assert "[]" in prompt
+
+
+def test_replay_uses_four_level_priority_for_model_votes():
+    from tools.assess_profiles import blind, replay, sha
+
+    rows = [dict(key="one", answers=form(focus=4)), dict(key="two", answers=form())]
+    preds = dict(meta=dict(n=2, input=sha(blind(rows)), prompt=sha(PROMPT.encode())),
+                 predictions=[dict(http=200, response=dict(delta=[], v=v))
+                              for v in ([1,1,0,0,0,0], [0,1,1,1,1,0])])
+    assert [r["modelOnly"] for r in replay(rows, preds)] == [[E,A],[B,R]]
