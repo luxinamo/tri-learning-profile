@@ -131,7 +131,8 @@ def clean():
         c.execute("DELETE FROM docs WHERE entry IS NULL AND at<?", (stamp() - 86400,))
         c.execute("DELETE FROM events WHERE at<?", (stamp() - 180 * 86400,))
         c.execute(
-            "DELETE FROM owners WHERE id NOT IN (SELECT owner FROM devices UNION SELECT owner FROM records UNION SELECT owner FROM docs)"
+            "DELETE FROM owners WHERE id NOT IN (SELECT owner FROM devices UNION SELECT owner FROM records "
+            "UNION SELECT owner FROM docs UNION SELECT subject FROM sessions WHERE role='parent')"
         )
         c.execute("DELETE FROM contacts WHERE NOT EXISTS (SELECT 1 FROM owners WHERE phone=contacts.lookup)")
 
@@ -202,6 +203,9 @@ async def guard(req, next_handler):
     ):
         return Response(status_code=411)
     resp = await next_handler(req)
+    if hasattr(req.state, "renew_login") and resp.status_code < 400:
+        key, token = req.state.renew_login
+        put(resp, key, token)
     if "lp_demo" in req.cookies:
         resp.delete_cookie("lp_demo", path=BASE)
     resp.headers.update(
@@ -217,25 +221,27 @@ async def guard(req, next_handler):
     return resp
 
 
-def put(resp, k, v, ttl):
+def put(resp, k, v, ttl=None):
+    # Persist across restarts. Browsers can cap retention or clear site data.
     resp.set_cookie(
-        k, v, max_age=ttl, path=BASE, httponly=True, secure=secure, samesite="strict"
+        k, v, max_age=ttl, expires="Fri, 31 Dec 9999 23:59:59 GMT" if ttl is None else None,
+        path=BASE,
+        httponly=True, secure=secure, samesite="strict",
     )
 
 
 def session(req, resp, role, sub, info):
     key = "lp_" + role
     tok = uid()
-    ttl = 12 * 3600 if role == "parent" else 3600
     with db() as c:
         c.execute(
             "DELETE FROM sessions WHERE token=?", (digest(req.cookies.get(key, "")),)
         )
         c.execute(
             "INSERT INTO sessions VALUES(?,?,?,?,?)",
-            (digest(tok), role, sub, seal(info), stamp() + ttl),
+            (digest(tok), role, sub, seal(info), None),
         )
-    put(resp, key, tok, ttl)
+    put(resp, key, tok)
     resp.headers["X-Profile-Context"] = digest("context:" + tok)
 
 
@@ -358,21 +364,23 @@ def verify_teacher(req, login, *, register=False):
         raise HTTPException(503, VERIFY_DOWN)
 
 
-def who(req, role="parent"):
-    k = digest(req.cookies.get("lp_" + role, ""))
+def check_context(req, token):
+    ctx = req.headers.get("x-profile-context")
+    if ctx is not None:
+        check(ctx == digest("context:" + token), 401, "此浏览器的登录已改变，请重新登录。")
+
+
+def who(req, role="parent", *, restoring=False):
+    key = "lp_" + role
+    token = req.cookies.get(key, "")
+    k = digest(token)
     with db() as c:
         row = c.execute(
-            "SELECT * FROM sessions WHERE token=? AND role=? AND expires>?",
+            "SELECT * FROM sessions WHERE token=? AND role=? AND (expires IS NULL OR expires>?)",
             (k, role, stamp()),
         ).fetchone()
     check(row, 401, "登录已过期，请重新登录。")
-    ctx = req.headers.get("x-profile-context")
-    if ctx is not None:
-        check(
-            ctx == digest("context:" + req.cookies.get("lp_" + role, "")),
-            401,
-            "此浏览器的登录已改变，请重新登录。",
-        )
+    check_context(req, token)
     info = unseal(row["info"])
     if role == "teacher":
         ident, actual = verify_teacher(req, info["login"])
@@ -383,6 +391,22 @@ def who(req, role="parent"):
             403,
             "权限已变化，请重新登录。",
         )
+    legacy = row["expires"] is not None
+    if legacy or restoring:
+        with db() as c:
+            # Upgrade only a still-valid, verified session. Never recreate a
+            # session removed by logout or account switching during verification.
+            if legacy:
+                c.execute(
+                    "UPDATE sessions SET expires=NULL WHERE token=? AND role=? AND expires>?",
+                    (k, role, stamp()),
+                )
+            active = c.execute(
+                "SELECT 1 FROM sessions WHERE token=? AND role=? AND expires IS NULL",
+                (k, role),
+            ).fetchone()
+        check(active, 401, "请重新登录。")
+        req.state.renew_login = (key, token)
     return row["subject"], info
 
 
@@ -478,9 +502,10 @@ def login(req: Request, d: dict):
             "INSERT INTO contacts(lookup,number) VALUES(?,?) ON CONFLICT(lookup) DO NOTHING",
             (no, number),
         )
-    res = JSONResponse({"name": nickname})
+    info = {"name": nickname}
+    res = login_response("parent", info)
     put(res, "lp_device", device, 31536000)
-    session(req, res, "parent", sub, {"name": nickname})
+    session(req, res, "parent", sub, info)
     return res
 
 
@@ -501,11 +526,37 @@ def teacher(req: Request, d: dict):
     else:
         # Older deployments support verification of an existing browser only.
         ident, info = verify_teacher(req, name)
-    resp = JSONResponse(
-        {"name": info["name"], "roleNames": {k: v[0] for k, v in ROLES.items()}}
-    )
+    resp = login_response("teacher", info)
     session(req, resp, "teacher", ident, info)
     audit(ident, "login", ident)
+    return resp
+
+
+def login_response(role, info):
+    data = {"name": info["name"]}
+    if role == "teacher":
+        data["roleNames"] = {k: v[0] for k, v in ROLES.items()}
+    return JSONResponse(data)
+
+
+@app.get(API + "session")
+def resume(req: Request, role: str):
+    check(
+        req.headers.get("x-profile") == "1"
+        and req.headers.get("origin", ORIGIN) == ORIGIN
+        and req.headers.get("sec-fetch-site", "same-origin") == "same-origin",
+        403, "请从本站打开。",
+    )
+    need(role in ("parent", "teacher"), "请检查登录入口。")
+    token = req.cookies.get("lp_" + role)
+    if not token:
+        return {}
+    _, info = who(req, role, restoring=True)
+    resp = login_response(role, info)
+    resp.headers["X-Profile-Context"] = digest("context:" + token)
+    if role == "parent":
+        # A missing device gets a fresh ID, never access to prior originals.
+        put(resp, "lp_device", req.cookies.get("lp_device") or uid(), 31536000)
     return resp
 
 
@@ -532,6 +583,7 @@ def teacher_view(d):
 @app.post(API + "exit")
 def exit_account(req: Request, d: dict):
     key = "lp_teacher" if teacher_view(d) else "lp_parent"
+    check_context(req, req.cookies.get(key, ""))
     resp = JSONResponse({})
     with db() as c:
         c.execute(

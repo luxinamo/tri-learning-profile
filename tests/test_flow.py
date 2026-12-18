@@ -1552,3 +1552,144 @@ def test_new_diagnoses_saved_listed_and_private(monkeypatch):
             assert row["types"] == ["谱系"] and not row["hasReports"]
     finally:
         post(parent, "remove", ref)
+
+
+def resume_as(c, role, code=200, **headers):
+    r = c.get(app.API + "session", params={"role": role}, headers=headers)
+    assert r.status_code == code, (role, r.status_code)
+    assert "no-store" in r.headers["cache-control"]
+    return r
+
+
+def test_anonymous_resume_does_not_enrol_or_create_sessions(teacher_service):
+    c, calls, _ = teacher_service
+    for role in ("teacher", "parent"):
+        r = resume_as(c, role)
+        assert r.json() == {} and "set-cookie" not in r.headers
+        assert "x-profile-context" not in r.headers
+    resume_as(c, "demo", 422)
+    resume_as(c, "teacher", 403, Origin="https://elsewhere.test")
+    resume_as(c, "teacher", 403, **{"Sec-Fetch-Site": "cross-site"})
+    resume_as(c, "parent", 403, **{"X-Profile": ""})
+    assert not calls
+
+
+def test_persistent_roles_across_cleanup_and_separate_logout(teacher_service, monkeypatch, tmp_path):
+    with app.db() as src, app.sqlite3.connect(tmp_path / "vault.sqlite") as dest:
+        src.backup(dest)
+    monkeypatch.setattr(app, "HOME", tmp_path)
+    c, calls, _ = teacher_service
+    c.get(app.BASE + "teacher/")
+    logins = {
+        "parent": c.post(app.API + "enter", json=dict(phone="19900000101", nickname="合成家庭")),
+        "teacher": c.post(app.API + "teacher", json=dict(login="合成教师")),
+    }
+    tokens = {role: c.cookies["lp_" + role] for role in logins}
+    now = app.stamp()
+    for elapsed in (3601, 43201, 86400 * 800):
+        monkeypatch.setattr(app, "stamp", lambda: now + elapsed)
+        app.clean()
+        for role, original in logins.items():
+            restored = resume_as(c, role)
+            assert restored.json() == original.json()
+            assert set(restored.json()) == ({"name", "roleNames"} if role == "teacher" else {"name"})
+            assert restored.headers["X-Profile-Context"] == original.headers["X-Profile-Context"]
+            for response in (original, restored):
+                cookie = next(h for h in response.headers.get_list("set-cookie") if h.startswith("lp_" + role + "="))
+                assert all(t in cookie for t in ("HttpOnly", "Secure", "SameSite=strict", "expires=", "Path=" + app.BASE))
+            assert tokens[role] == c.cookies["lp_" + role]
+        assert post(c, "history")["name"] == "合成家庭"
+        post(c, "history", dict(teacher=True, recent=True))
+    assert [k for k, _ in calls] == ["login"] + ["verify"] * 6
+    for role in ("teacher", "parent"):
+        post(c, "exit", {"teacher": role == "teacher"})
+        assert resume_as(c, role).json() == {}
+        if role == "teacher":
+            assert resume_as(c, "parent").json()["name"] == "合成家庭"
+        c.cookies.set("lp_" + role, tokens[role], path=app.BASE)
+        resume_as(c, role, 401)
+
+
+@pytest.mark.parametrize("offset", [120, 0, -1])
+def test_only_active_old_cookie_can_be_upgraded(monkeypatch, offset):
+    c = client()
+    post(c, "enter", dict(phone="19900000102", nickname="旧版"))
+    k = app.digest(c.cookies["lp_parent"])
+    now = app.stamp()
+    with app.db() as con:
+        con.execute("UPDATE sessions SET expires=? WHERE token=?", (now + offset, k))
+    if offset > 0:
+        r = c.post(app.API + "history", json={})
+        assert r.status_code == 200 and "lp_parent=" in r.headers["set-cookie"]
+    monkeypatch.setattr(app, "stamp", lambda: now + 999)
+    r = resume_as(c, "parent", 200 if offset > 0 else 401)
+    with app.db() as con:
+        expires = con.execute("SELECT expires FROM sessions WHERE token=?", (k,)).fetchone()[0]
+    assert expires == (None if offset > 0 else now + offset)
+    if offset <= 0:
+        assert "set-cookie" not in r.headers
+
+
+def test_teacher_resume_requires_matching_browser_and_current_access(teacher_service, monkeypatch):
+    c, calls, reply = teacher_service
+    c.get(app.BASE + "teacher/")
+    post(c, "teacher", {"login": "合成教师"})
+    with monkeypatch.context() as m:
+        m.setattr(app.httpx, "post", lambda *a, **kw: httpx.Response(503, json={}))
+        assert "set-cookie" not in resume_as(c, "teacher", 503).headers
+    assert resume_as(c, "teacher").json()["name"] == "合成教师"
+    reply["teacher"]["epoch"] = reply["principal"]["epoch"] = 2
+    resume_as(c, "teacher", 403)
+    reply["teacher"]["epoch"] = reply["principal"]["epoch"] = 1
+    c.cookies.delete(app.BROWSER_COOKIE)
+    resume_as(c, "teacher", 403)
+    c.get(app.BASE + "teacher/")
+    resume_as(c, "teacher", 403)
+    assert sum(kind == "login" for kind, _ in calls) == 1
+
+
+def test_old_tab_cannot_log_out_new_family():
+    c = client()
+    old = c.post(app.API + "enter", json=dict(phone="19900000103", nickname="甲"))
+    post(c, "enter", dict(phone="19900000103", nickname="乙"))
+    c.headers["X-Profile-Context"] = old.headers["X-Profile-Context"]
+    post(c, "exit", code=401)
+    del c.headers["X-Profile-Context"]
+    assert resume_as(c, "parent").json()["name"] == "乙"
+
+
+def test_legacy_teacher_denied_or_logged_out_during_verify_cannot_renew(teacher_service, monkeypatch):
+    c, _, reply = teacher_service
+    c.get(app.BASE + "teacher/")
+    post(c, "teacher", {"login": "合成教师"})
+    key = app.digest(c.cookies["lp_teacher"])
+    expiry = app.stamp() + 600
+    with app.db() as con:
+        con.execute("UPDATE sessions SET expires=? WHERE token=?", (expiry, key))
+    reply["teacher"]["epoch"] = reply["principal"]["epoch"] = 2
+    assert "set-cookie" not in resume_as(c, "teacher", 403).headers
+    with app.db() as con:
+        assert con.execute("SELECT expires FROM sessions WHERE token=?", (key,)).fetchone()[0] == expiry
+    reply["teacher"]["epoch"] = reply["principal"]["epoch"] = 1
+    verify = app.verify_teacher
+
+    def logout_while_verifying(*args, **kwargs):
+        identity = verify(*args, **kwargs)
+        with app.db() as con:
+            con.execute("DELETE FROM sessions WHERE token=?", (key,))
+        return identity
+
+    monkeypatch.setattr(app, "verify_teacher", logout_while_verifying)
+    assert "set-cookie" not in resume_as(c, "teacher", 401).headers
+    post(c, "guide", code=401)
+
+
+def test_resume_without_device_cannot_recover_original_grant():
+    c = client()
+    post(c, "enter", dict(phone="19900000104", nickname="合成档案"))
+    old = c.cookies["lp_device"]
+    c.cookies.delete("lp_device")
+    assert resume_as(c, "parent").json()["name"] == "合成档案"
+    assert c.cookies["lp_device"] != old
+    with app.db() as con:
+        assert not con.execute("SELECT 1 FROM devices WHERE token=?", (app.digest(c.cookies["lp_device"]),)).fetchone()

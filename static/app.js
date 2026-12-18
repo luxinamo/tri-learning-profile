@@ -66,19 +66,25 @@ function draw(html){
 }
 function message(s,error=false){live.textContent=s;live.className=error?'error':'';if(error)window.liveTimer=setTimeout(()=>{live.textContent=''},5200)}
 async function api(url,data={},blob=false,signal){
-  const fd=data instanceof FormData;
-  const r=await fetch('api/'+url,{signal,method:'POST',headers:{'X-Profile':'1','X-Profile-View':'roles-v1',...(contextToken?{'X-Profile-Context':contextToken}:{}),...(fd?{}:{'Content-Type':'application/json'})},body:fd?data:JSON.stringify(data)});
+  const fd=data instanceof FormData,resuming=url==='session';
+  const authenticating=resuming||url==='enter'||url==='teacher';
+  const headers={'X-Profile':'1','X-Profile-View':'roles-v1'};
+  if(contextToken)headers['X-Profile-Context']=contextToken;
+  if(!fd&&!resuming)headers['Content-Type']='application/json';
+  const r=resuming
+    ?await fetch('api/session?role='+(staff?'teacher':'parent'),{headers,signal})
+    :await fetch('api/'+url,{signal,method:'POST',headers,body:fd?data:JSON.stringify(data)});
   if(!r.ok){
     const err=await r.json().catch(()=>({}));
     const error=new Error(err.detail|| (r.status===413?'文件过大，请缩小后重试。':'请求未完成，请稍后重试。'));
     error.status=r.status;
-    if(!['enter','teacher'].includes(url)&&(r.status===401||(staff&&[403,409,503].includes(r.status)))){
+    if(!authenticating&&(r.status===401||(staff&&[403,409].includes(r.status)))){
       user='';contextToken='';current=null;started=false;answers=null;files=[];phone='';historyRows=[];qa=null;returnPage=null;login();
       if(staff)showLoginError(error)
     }
     throw error;
   }
-  if(['teacher','enter'].includes(url))contextToken=r.headers.get('X-Profile-Context')||'';
+  if(authenticating)contextToken=r.headers.get('X-Profile-Context')||'';
   return blob?r.blob():r.json();
 }
 function login(){
@@ -919,7 +925,36 @@ async function search(value,restoreId){
     }
   }catch(e){
     if(turn!==searchRun||!panel.isConnected)return;
-    panel.textContent=e.message
+    panel.textContent=e.status?e.message:'连接中断，请检查网络后重试。';
+    const retry=document.createElement('button');
+    retry.type='button';retry.textContent='重试';
+    retry.onclick=()=>search(value,restoreId);
+    panel.append(retry)
+  }
+}
+async function enterSite(res){
+  if(staff){roleNames=res.roleNames||{};groups=Object.keys(roleNames)}
+  user=res.name;
+  if(!staff||!openAfterLogin)return home();
+  returnPage=home;
+  if(openAfterLogin==='#guide')await openGuide();else await openLibrary();
+  openAfterLogin=''
+}
+async function restoreLogin(){
+  try{
+    const res=await api('session');
+    if(!res.name)return login();
+    await enterSite(res)
+  }catch(error){
+    if([401,403,409,404].includes(error.status)){
+      user='';contextToken='';login();
+      if([403,409].includes(error.status))showLoginError(error);
+      return
+    }
+    user='';
+    draw(`<section class="paper welcome"><h1>暂时无法打开页面</h1>
+      <p role="alert">${esc(error.status?error.message:'连接中断，请检查网络后重试。')}</p>
+      ${button('重试','retrySession','primary')} ${button('退出','exit')}</section>`)
   }
 }
 document.addEventListener('submit',e=>{
@@ -928,13 +963,7 @@ document.addEventListener('submit',e=>{
  run(async()=>{
   if(f.id==='login'){
     const res=staff?await teacherLogin(f,d):await api('enter',d);
-    if(staff){roleNames=res.roleNames||{};groups=Object.keys(roleNames)} user=res.name;if(!staff||!openAfterLogin)await home();
-
-    if(staff&&openAfterLogin){
-      const target=openAfterLogin;
-      openAfterLogin='';returnPage=home;
-      if(target==='#guide')await openGuide();else await openLibrary()
-    }
+    await enterSite(res)
   }
   else await next()
  })
@@ -944,7 +973,8 @@ document.addEventListener('click',e=>{
  const {action:k,value:v}=btn.dataset;
  if(k==='share'&&staff&&user){e.preventDefault();void copyFamilyURL();return}
  run(async()=>{
-  if(k==='jumpRole'&&staff&&user){
+  if(k==='retrySession')await restoreLogin();
+  else if(k==='jumpRole'&&staff&&user){
    const role=$('#guide-'+Number(v));role.scrollIntoView({block:'start'});requestAnimationFrame(()=>role.focus({preventScroll:true}))
   }else if(k==='guide'&&staff&&user){
    if(!$('.topics,.guide'))returnPage=current&&$('.report')?readRecord.bind(null,current.id,recordTab):home;
@@ -998,5 +1028,5 @@ window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 fetch('assets/form.json').then(r=>r.json()).then(data=>{
  // During a rollback, catch a mismatched form before the user starts filling it.
  if(!Array.isArray(data.options.diagnoses))throw Error();
- form=data;opts=form.options;items=currentItems();login()
+ form=data;opts=form.options;items=currentItems();return restoreLogin()
 }).catch(()=>message('问卷未加载，请刷新页面重试。',true))
