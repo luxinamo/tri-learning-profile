@@ -13,7 +13,8 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from rules import classify, FLAGS, W4, W5
+from rules import FLAGS, W4, W5
+from profile_review import Review
 from strategy import model_types
 
 BATCH = "4e64ca3e76bb5debd336217104ec56b2e13dfe7163d1ad5983881e90e59e909e"
@@ -30,6 +31,26 @@ def encoded(x):
     return json.dumps(
         x, ensure_ascii=False, separators=(",", ":"), allow_nan=False, sort_keys=True
     ).encode()
+
+
+class ImportReview(Review):
+    """Reproduce the immutable original batch only. Never used on new submissions."""
+
+    art_missing = "作品未同时满足两项评分、独立完成和投入时间的条件。"
+
+    def artwork_evidence(self):
+        # This sealed batch had zero qualifying works in the original run.
+        # Fail instead of letting the current criteria mutate its signed hash.
+        require(
+            not any(
+                w.get("valid")
+                and min(w["complexity"], w["detail"]) >= 8
+                and self.d.get("solo") == "独立完成"
+                and (self.d.get("artTime") or 0) >= 30
+                for w in self.works
+            )
+        )
+        return None
 
 
 def prepare(raw):
@@ -104,7 +125,7 @@ def prepare(raw):
         model_types(row["model"])
         # Reproduce the sealed offline run in memory. No simulated consent is stored.
         replay = dict(a, accept=True, ai=False, imageConsent=False)
-        final = classify(replay, reports, works, model=row["model"])
+        final = ImportReview(replay, reports, works, model=row["model"]).decide()
         require(
             final["steps"]["model"]["deltaMatch"]
             and hashlib.sha256(encoded(final)).hexdigest() == row["resultHash"]

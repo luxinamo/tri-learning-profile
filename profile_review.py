@@ -89,7 +89,6 @@ class Review(Evidence):
         *,
         observed=Observations(),
         minimum=3,
-        image_proxy=False,
         model=None,
         project_v1=False,
     ):
@@ -99,20 +98,15 @@ class Review(Evidence):
         else:
             validate(answers)
         if answers.get("scale") == "four-v2":
-            self.version = "2026.12.18.four.2"
+            self.version = "2026.12.18.four.3"
             answers = analysis_fields(answers)
         if not isinstance(observed, Observations) or minimum not in (3, 7, None):
             raise ValueError("请核对观察记录和对照条件")
-        if len(works) > 1 and not (
-            answers.get("scale") == "four-v2"
-            and len(works) <= 32
-            and all(w.get("location") for w in works)
-        ):
-            raise ValueError("作品须逐件配对完成时间和帮助情况")
+        if len(works) > 1 and not all(w.get("location") for w in works):
+            raise ValueError("多页作品须标明各页位置")
         super().__init__(answers, reports, works, None, model)
         self.obs = observed
         self.minimum = minimum
-        self.image_proxy = image_proxy
         self.excluded = FLAGS[0] in self.flags or answers["attention"] == "明确排除"
         self.dx = observed.diagnosed or answers["attention"] == "明确诊断"
         self.focal = [
@@ -192,21 +186,7 @@ class Review(Evidence):
         ):
             witnesses.append(("明确无书写问题", [], ["writing_clear"]))
         if self.art:
-            witnesses.append(("有时长和独立依据的作品", [], ["art", "solo", "artTime"]))
-        elif (
-            self.image_proxy
-            and self.d.get("solo") != "有人帮助"
-            and self.d.get("artTime") in (None, "")
-            and any(
-                w.get("valid") is True
-                and all(
-                    type(w.get(k)) is int and 8 <= w[k] <= 10
-                    for k in ("complexity", "detail")
-                )
-                for w in self.works
-            )
-        ):
-            witnesses.append(("作品双高代理", [], ["image_proxy"]))
+            witnesses.append(("作品结构复杂或细节丰富", [], ["art"]))
         self.audit["contrastWitnesses"] = [t for t, _, _ in witnesses]
         paired = self.clear and bool(witnesses)
         self.audit["contrast"] = paired

@@ -74,7 +74,7 @@ def test_rules():
     assert classify(a)["types"] == ["谱系"]
     a = answer(focus=9)
     w = [dict(complexity=9, detail=8, valid=True)]
-    assert classify(a, [], w)["types"] == ["ADHD"]
+    assert classify(a, [], w)["types"] == ["谱系"]
     a.update(artTime=32, solo="独立完成")
     assert classify(a, [], w)["types"] == ["谱系"]
     a = answer(read=8, write=8, focus=7)
@@ -647,16 +647,7 @@ def test_unconfirmed_report_never_reaches_evidence_or_model(monkeypatch):
 
     def fake_chat(prompt, data):
         calls.append(data)
-        if prompt == advice.EVIDENCE:
-            return {
-                "delta": [],
-                "注意": 1,
-                "边缘": 0,
-                "谱系": 0,
-                "读写": 0,
-                "天赋": 0,
-                "2E": 0,
-            }
+        assert prompt == advice.PROMPT
         return {}
 
     monkeypatch.setattr(advice, "chat", fake_chat)
@@ -678,7 +669,7 @@ def test_unconfirmed_report_never_reaches_evidence_or_model(monkeypatch):
     assert saved["verifiedReports"] == []
     assert saved["result"]["types"] == ["ADHD"]
     assert any("未确认" in message for message in saved["result"]["flags"])
-    assert len(calls) == 2 and calls[0]["指数差"] == []
+    assert len(calls) == 1 and "项目" in calls[0]
     assert all("韦氏" not in data for data in calls)
     post(c, "remove", {"id": entry["id"]})
 
@@ -851,13 +842,11 @@ def test_recent_list_and_same_scope(monkeypatch, tmp_path):
 
 
 def test_multipage_art_submission(monkeypatch):
-    from strategy import packet
     from base64 import b64decode
 
     parent = client()
     post(parent, "enter", dict(phone="19900000875", nickname="画画"))
     a = current_form()
-    a.update(solo="独立完成", artTime=35)
     pages = [
         Image.new("RGB", (110, 100), color) for color in ("white", "black", "gray")
     ]
@@ -882,6 +871,7 @@ def test_multipage_art_submission(monkeypatch):
     saved = []
 
     def model(prompt, data):
+        assert prompt == advice.PROMPT
         saved.append(data)
         raise ValueError
 
@@ -889,7 +879,7 @@ def test_multipage_art_submission(monkeypatch):
     body = dict(requestId=uuid.uuid4().hex, answers=a, files=[ref.json()["id"]])
     record = post(parent, "submit", body)
     assert post(parent, "submit", body) == record
-    assert len(saved) == 2 and saved[0]["作品复杂和细节"] == [[2, 9], [8, 9]]
+    assert len(saved) == 1 and "项目" in saved[0] and "作品复杂和细节" not in saved[0]
     r = post(parent, "read", record)
     assert r["answers"] == a and "works" not in r and "result" not in r
     with app.db() as c:
@@ -900,8 +890,10 @@ def test_multipage_art_submission(monkeypatch):
         )
     assert y["result"]["steps"]["art"]
     assert [p["location"] for p in y["works"]] == ["第 2 页", "第 3 页"]
-    assert packet(a, [], y["works"]) == saved[0]
-    y["works"][1]["detail"] = 3
+    assert "model" not in y["result"]["steps"]
+    assert [[w["complexity"], w["detail"]] for w in y["works"]] == [[2, 9], [8, 9]]
+    for page in y["works"]:
+        page.update(detail=3, complexity=4)
     assert not classify(a, works=y["works"])["art"]
     post(parent, "remove", record)
 

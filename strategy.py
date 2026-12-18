@@ -29,7 +29,7 @@ PROMPT = """逐项独立核对六个候选，允许同时命中。符合一条�
 ?!韦氏&书写&计算&遗忘&读题&学习分心&听后处理&表达\t2E：任科3档或逻辑兴趣≥8，且执行差、读写较高分、执行第二高{执行}分别≥2、7、7。
 ?!韦氏&概念&应用题&遗忘&逻辑兴趣&语文档&计算&表达&听后处理\t边缘：计算概念应用题表达听后遗忘最低≥7（实{最低}），读或写≥7，逻辑兴趣≤4，语文档≤1，数学档≤1或小测一半。仅丢物时不成立。
 ?确诊 ASD／谱系\t谱系：已确认报告，填1。
-?作品复杂和细节&独立&分钟\t谱系：独立且分钟≥30且同件作品两分都≥8，较低分{作品}，7不够。
+?作品复杂和细节\t谱系：任一页结构或细节≥8。最高分{作品}，7不够。
 ?不参与游戏\t谱系：不参与游戏≥7，且坚持原样、校规、话题转换至少一项≥7。情绪抵触不算。
 ?不参与游戏&兴趣专注&反复做\t谱系：不参与游戏≥7且兴趣专注、反复做均≥8。
 ?话题转换&坚持原样&勾选话题转换|话题转换&对话回应|话题转换&协商玩法|话题转换&反复做&兴趣专注\t谱系：话题转换≥7且下列至少两组。①换题仍讲或回应/协商≤4（只讲兴趣不算）②坚持原样≥7伴纠正别人或校规/反复做≥7 ③兴趣专注与反复做均≥8。
@@ -156,10 +156,8 @@ def render_prompt(template, item):
                 repeat,
             )
         if "作品复杂和细节" in item:
-            lower = max(min(pair) for pair in item["作品复杂和细节"])
-            text[-1] += (
-                f" 或 (同件作品较低分{lower}≥8 且 {flag('独立')} 且 用时{item.get('分钟', '缺')}≥30)"
-            )
+            best = max(max(pair) for pair in item["作品复杂和细节"])
+            text[-1] += f" 或 (作品结构或细节最高分{best}≥8)"
         text.append(
             "读写=%s 或 (%s 且 %s) 或 (%s 且 勾选数%d≥2) 或 (%s 且 %s 且 %s)"
             % (
@@ -238,7 +236,7 @@ def render_prompt(template, item):
         if "确诊 ASD／谱系" in item:
             text.append("谱系已有报告。")
         if "作品复杂和细节" in item:
-            text.append("谱系也看同件作品两项均≥8且独立且至少30分钟。")
+            text.append("作品任一页结构或细节达到8分也支持谱系。")
         if any(k in item for k in ("书写", "兴趣专注", "勾选坚持原样")):
             text.append(
                 "谱系路径①注意=1，同时满足任一：书写在无组且无书写障碍报告、兴趣专注在有组、勾选反复检查或重做难停。注意=0时此路失败。"
@@ -286,7 +284,7 @@ def render_prompt(template, item):
         if len(out) == 4
         else "未知",
         "作品": max(
-            (min(pair) for pair in item.get("作品复杂和细节", [])), default="未知"
+            (max(pair) for pair in item.get("作品复杂和细节", [])), default="未知"
         ),
         "读写": [min(rw), max(rw), gap.get("读写最低减听说最高", "未知")]
         if len(rw) == 2
@@ -437,11 +435,6 @@ def packet(answers, reports=(), works=(), legacy=None):
     ]
     if pairs:
         out["作品复杂和细节"] = pairs
-        if answers.get("solo") == "独立完成":
-            out["独立"] = 1
-        minute = answers.get("artTime")
-        if type(minute) in (int, float) and 0 < minute <= 100000:
-            out["分钟"] = minute
     out["指数差"] = [max(ix.values()) - min(ix.values()) for ix in blocks]
     return out
 

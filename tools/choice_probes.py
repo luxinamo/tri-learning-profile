@@ -35,7 +35,6 @@ def cases():
                 {"indices": p, "flags": list(flags)} for p in (report or [{}])
             ]
         if work:
-            answers.update(artTime=work[2], solo=work[3])
             row["works"] = [{"valid": True, "complexity": work[0], "detail": work[1]}]
         return row, [int(k) for k in want]
 
@@ -148,15 +147,8 @@ def cases():
     yield make(
         "固执重复伴切换弱", "100100", focus=8, rigid=7, absorb=9, repeat=9, topic=8
     )
-    for i, work in enumerate(
-        [
-            (8, 8, 30, "独立完成"),
-            (8, 8, 29, "独立完成"),
-            (8, 8, 40, "有人帮助"),
-            (9, 7, 60, "独立完成"),
-        ]
-    ):
-        yield make("作品条件" + str(i), "100000" if i else "100100", focus=8, work=work)
+    for i, work in enumerate([(8, 8), (8, 2), (3, 8), (9, 7), (7, 7)]):
+        yield make("作品条件" + str(i), "100100" if i < 4 else "100000", focus=8, work=work)
     mild = {**dict.fromkeys(ITEMS, 1), "logic": 9, "talk": 8, "negotiate": 8}
     yield make(
         "双科高且各项轻",

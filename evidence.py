@@ -5,6 +5,20 @@ from rules import FLAGS, NAMES, A, B, E, G, R, S, grade, need, quiz_level, label
 from strategy import LEGACY, complete, manual_pair, model_types, report_fields
 
 
+def artwork_signals(page):
+    """One qualifying observation suffices. Keep each witness tied to its page."""
+    if page.get("valid") is not True:
+        return []
+    signals = [
+        (name, score)
+        for key, name in (("complexity", "结构复杂"), ("detail", "细节丰富"))
+        if type(score := page.get(key)) is int and 8 <= score <= 10
+    ]
+    if "重复单元" in page.get("features", []):
+        signals.append(("重复图案", None))
+    return signals
+
+
 class Evidence:
     def __init__(self, form, reports, works, legacy, model):
         self.d = form
@@ -62,7 +76,8 @@ class Evidence:
             return
         same = model["delta"] == self.audit["delta"]
         self.audit["model"] = {"deltaMatch": same, "signals": model["v"]}
-        if same:
+        # Old four-level snapshots can contain votes. Keep the audit only.
+        if same and not self.four:
             self.soft = model["v"]
 
     def high(self, k, n=7):
@@ -284,6 +299,24 @@ class Evidence:
                 b += "数学没有稳定成绩，小测通常做完一半左右。"
         return (e, reason), (broad, b)
 
+    art_missing = "作品中暂未读到结构复杂或细节丰富的依据。"
+
+    def artwork_evidence(self):
+        hits = [
+            {"location": w.get("location", ""), "scores": dict(signals)}
+            for w in self.works
+            if (signals := artwork_signals(w))
+        ]
+        if not hits:
+            return None
+        self.audit["artPages"] = hits
+        first = hits[0]
+        scores = "、".join(
+            k if v is None else f"{k} {v} 分" for k, v in first["scores"].items()
+        )
+        label = first["location"] or "作品"
+        return "作品结构复杂或细节丰富", f"{label}可见{scores}。", ["art"]
+
     def spectrum(self):
         hi, lo = self.high, self.low
         peer = hi("topic") and (
@@ -300,42 +333,18 @@ class Evidence:
         if repeated:
             game_witness.extend(["absorb", "repeat"])
         game = hi("refuse") and bool(game_witness)
-        art = next(
-            (
-                w
-                for w in self.works
-                if w.get("valid") is True
-                and all(
-                    type(w.get(k)) is int and 8 <= w[k] <= 10
-                    for k in ("complexity", "detail")
-                )
-            ),
-            None,
-        )
-        self.art = bool(
-            art
-            and self.d.get("solo") == "独立完成"
-            and (self.d.get("artTime") or 0) >= 30
-        )
-        self.audit["art"] = self.art
+        art = self.artwork_evidence()
+        self.art = self.audit["art"] = bool(art)
         clues = []
         if FLAGS[1] in self.flags:
             self.cite(S, "已确认的谱系结论", other=["report"])
             clues.append(("report", "已确认的报告明确记载谱系结论。"))
-        if self.art:
-            self.cite(S, "独立作品与实际投入", other=["art", "solo", "artTime"])
-            clues.append(
-                (
-                    "art",
-                    f"作品结构 {art['complexity']} 分、细节 {art['detail']} 分，家长记录独立投入 {self.d['artTime']} 分钟。",
-                )
-            )
-            if not (peer or game) and FLAGS[1] not in self.flags:
-                self.notes.append(
-                    "作品只体现这次任务的投入，建议对照同伴互动和活动切换。"
-                )
+        if art:
+            rule, reason, sources = art
+            self.cite(S, rule, other=sources)
+            clues.append(("art", reason))
         elif self.works:
-            self.notes.append("作品未同时满足两项评分、独立完成和投入时间的条件。")
+            self.notes.append(self.art_missing)
         if game:
             keys = ["refuse", *game_witness]
             self.cite(S, "拒绝不喜欢的游戏并有独立表现", keys)

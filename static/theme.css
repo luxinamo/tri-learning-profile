@@ -200,6 +200,7 @@ dd{text-align:right}
 .preview{padding:16px;background:var(--soft);border-radius:8px}
 .preview:empty{display:none}
 .preview figure+figure,.fileLines small{margin-top:16px}
+.fileLines .workFacts{display:flex;flex-wrap:wrap;gap:4px 16px}
 .preview figcaption{color:var(--muted);margin:0 0 10px}
 .reason{border-left:3px solid var(--action);padding-left:14px;margin:14px 0}
 .reason strong{color:var(--action)}

@@ -95,18 +95,23 @@ def test_combined_evidence_only():
     assert credited(r)[R] == {("read", None), ("write", None)}
 
 
-def test_artwork_needs_all_three_external_facts():
+@pytest.mark.parametrize(
+    "complexity,detail,matched",
+    [(8, 2, True), (4, 8, True), (7, 7, False), (9, 9, True)],
+)
+def test_artwork_either_signal(complexity, detail, matched):
     d = form(focus=8)
-    art = [dict(valid=True, complexity=8, detail=9)]
-    for t, solo, types in [
-        (29, "独立完成", [A]),
-        (60, "有人帮助", [A]),
-        (30, "独立完成", [S]),
+    art = [dict(valid=True, complexity=complexity, detail=detail)]
+    for previous in [
+        {},
+        dict(artTime=1, solo="有人帮助"),
+        dict(artTime=90, solo="独立完成"),
     ]:
-        d.update(solo=solo, artTime=t)
-        assert classify(d, [], art)["types"] == types
-    art[0]["detail"] = 7
-    assert classify(d, [], art)["types"] == [A]
+        result = classify(dict(d, **previous), [], art)
+        assert result["types"] == ([S] if matched else [A])
+        assert "分钟" not in str(result["steps"]) and "solo" not in str(result["steps"])
+        blind = packet(dict(d, **previous), [], art)
+        assert "独立" not in blind and "分钟" not in blind
 
 
 def test_only_corroborated_pair_and_matching_delta():

@@ -337,9 +337,7 @@ function attachments(){
   ${[['low','最低'],['high','最高']].map(([k,n])=>`<div class="grid">${input(k+'Name',n+'项名称','text','placeholder="例如 工作记忆" maxlength="30"')}${input(k,n+'项指数分','number','min="30" max="170"')}</div>`).join('')}</details>
   `,'grades')}
   ${chapter('近期作品（选填）',`
-  <p>请上传一件绘画、模型等作品。用时不确定可以留空。</p>
-  ${drop('art','上传一件作品')}
-  <div id="artInfo" ${files.some(f=>f.kind==='art')?'':'hidden'}>${input('artTime','实际投入时间（分钟，不含休息）','number','min="1" max="100000"')}${choice('solo','完成方式',['独立完成','有人帮助','不清楚'])}</div>`,'art')}`
+  ${drop('art','上传一件绘画、模型等作品')}`,'art')}`
 }
 function fileList(){
   for(const k of ['report','art']){
@@ -350,7 +348,6 @@ function fileList(){
         return `<p>${f.parts.length>1?'文件 '+(i+1)+' · ':''}${esc(desc)||'没有可自动采用的项目，原件已保留给老师。'}</p>${desc?box('proof_'+f.id+':'+i,'与这份报告一致，纳入分析',verified.has(f.id+':'+i)):''}`
       }).join('')}</div>`).join('')
   }
-  if($('#artInfo'))$('#artInfo').hidden=!files.some(f=>f.kind==='art')
 }
 function summary(d){
   const fields={dob:'出生日期',sex:'性别',grade:'年级',hand:'惯用手',schoolType:'学校类型',schoolLevel:'学校水平',minutes:'工作日课后学习时长',math:'数学',chinese:'语文',quiz:'数学小测',goals:'家庭期望',sources:'已有评估',attention:'医院 ADHD 评估',med:'用药或干预',age:'测评年龄',iq:'总智商',lowName:'最低项',low:'最低分',highName:'最高项',high:'最高分',solo:'作品完成方式',artTime:'作品用时（分钟）'};
@@ -407,7 +404,6 @@ function next(){
  }
  if(step===2&&!(answers.goals.length>=1&&answers.goals.length<=2))missing('goals','请选择 1～2 项家庭期望。');
  if(step===3&&!answers.sources.length)missing('sources','请选择已有评估，未做过可选“未评估或不清楚”。');
- if(step===3&&files.some(f=>f.kind==='art')&&!answers.solo)missing('solo','请选择作品完成方式。');
  if(step===3&&!answers.attention)missing('attention','请按最近一次评估选择，未评估可以选“不清楚”。');
  if(step===3&&!answers.accept)missing('accept','请确认是否同意保存答卷和材料。');
  if(step<4){step++;edit();return}
@@ -547,9 +543,9 @@ function fullForm(c){
  return ` <h3>基本信息与学习情况</h3>${fields([['dob','出生日期',teacherMode?birthText(a.dob||c.archive?.dob,c.at):a.dob],['sex','性别'],['grade','年级'],['hand','惯用手'],['schoolType','学校类型'],['schoolLevel','学校水平'],...(a.hours!=null?[['hours','校内学习（小时）']]:[]),['minutes','工作日课后学习时长',a.minutes==null?'未填写':a.minutes%60?a.minutes+' 分钟':a.minutes/60+' 小时'],['math','数学成绩',grade('math')],['chinese','语文成绩',grade('chinese')],['quiz','数学课堂小测']])}
 ${ratings}
  <h3>家庭期望</h3>${fields([['goals','希望孩子有进步的方面']])}
- <h3>已有评估与作品说明</h3>${fields([['sources','已有评估'],['attention','医院 ADHD 评估'],['med','用药或固定干预'],
+ <h3>已有评估</h3>${fields([['sources','已有评估'],['attention','医院 ADHD 评估'],['med','用药或固定干预'],
  ...(teacherMode||['age','iq','low','high','lowName','highName'].some(k=>a[k])?[['age','测评时年龄'],['iq','总智商'],['lowName','最低项'],['low','最低分'],['highName','最高项'],['high','最高分']]:[]),
- ['solo','作品完成方式'],['artTime','作品用时（分钟）']])}`
+ ...[['solo','作品完成方式'],['artTime','作品用时（分钟）']].filter(([k])=>a[k]!=null&&a[k]!=='')])}`
 }
 function scoreReason(c,indices){
   const scores=Object.entries(indices||{}).sort((a,b)=>b[1]-a[1]);
@@ -575,8 +571,9 @@ function paperNotes(c,f){
       const label=pages.length>1?`<h4>${esc(w.location||('第 '+(i+1)+' 页'))}</h4>`:'';
       if(!w.valid)return label+'<p>本页未提取到可用的作品信息。</p>';
       const observed=w.observation?`<p>${esc(w.observation)}</p>`:'';
-      return label+observed+`<small>结构 ${esc(w.complexity)}/10　细节 ${esc(w.detail)}/10　${esc((w.features||[]).join('、'))}</small>`
-    }).join('')+(c.result.steps?.art?`<p>家长记录整件作品由孩子独立完成，用时 ${esc(c.answers.artTime)} 分钟。作品中同时具备复杂结构和精细细节的部分，提供了持续专注的线索。</p>`:'')
+      const facts=[`结构复杂度 ${w.complexity}/10`,`细节丰富度 ${w.detail}/10`,...(w.features||[])];
+      return label+observed+`<small class="workFacts">${facts.map(t=>`<span>${esc(t)}</span>`).join('')}</small>`
+    }).join('')
   }
   return lines+(f.parts||[]).map(p=>{
     const reason=scoreReason(c,p.indices);
@@ -592,8 +589,8 @@ function importedMaterials(c){
   });
   for(const w of c.works){
     parts.push(`<article class="doc"><h3>作品记录</h3>
-      <p>结构 ${esc(w.complexity)}/10　细节 ${esc(w.detail)}/10</p>
-      <p>${esc(c.answers.solo||'完成方式不清楚')}　${c.answers.artTime?esc(c.answers.artTime)+' 分钟':'用时不清楚'}</p></article>`)
+      <p>结构复杂度 ${esc(w.complexity)}/10　细节丰富度 ${esc(w.detail)}/10</p>
+      </article>`)
   }
   if(!c.files.length)return parts.join('')||'<p>本次没有可核对的作品或报告记录。</p>';
   const groups=[['report','评估报告','份'],['art','孩子的作品','件']].map(([kind,title,unit])=>{
@@ -916,7 +913,7 @@ document.addEventListener('click',e=>{
   else if(k==='openPaper'&&staff&&user)await readRecord(v,'files',btn.dataset.field)
   else if(k==='discard'){
     await api('discard',{id:v});files=files.filter(x=>x.id!==v);verified.forEach(x=>{if(x.startsWith(v+':'))verified.delete(x)});
-    if(!files.some(f=>f.kind==='art')){delete answers.solo;delete answers.artTime;$$('#artInfo input').forEach(x=>{if(x.type==='radio')x.checked=false;else x.value=''})}
+    if(!files.some(f=>f.kind==='art')){delete answers.solo;delete answers.artTime}
     fileList()
   }else if(k==='remove'&&confirm('将永久删除这次评测和附件，确定删除？')){await api('remove',{id:v});current=null;await home()}
   else if(k==='exit'){

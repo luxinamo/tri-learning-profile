@@ -24,7 +24,7 @@ from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-from advice import QA, artwork, credential, inspect_evidence, recommend
+from advice import QA, artwork, credential, recommend
 from roles import ROLES, cards, guide, names
 from rules import FORM, ROOT, classify, need, validate
 
@@ -709,14 +709,13 @@ def submit(req: Request, d: dict):
                         reports.append(p)
             elif ans.get("scale") == "four-v2":
                 need(meta.get("scale") == "four-v2", "请重新上传这份作品。")
-                need(ans.get("solo"), "请选择作品完成方式。")
                 works.extend(w for w in meta["parts"] if w.get("valid"))
             elif ans.get("imageConsent") and meta.get("imageConsent"):
                 works.extend(w for w in meta["parts"] if w.get("valid"))
     need(sum(f["size"] for f in files) <= 64 * MB, "每次评测的附件总计不可超过 64 MB。")
     need(sum(f["kind"] == "art" for f in files) <= 1, "请只选一件作品。")
-    model = inspect_evidence(ans, reports, works)
-    result = classify(ans, reports, works, model=model)
+    # Extract evidence before this point. Only local rules select and rank types.
+    result = classify(ans, reports, works)
     if sum(len(f["parts"]) for f in files if f["kind"] == "report") > len(reports):
         result["flags"].append(
             "有报告未识别或未确认，已保留给老师查看，未用于自动分析。"
