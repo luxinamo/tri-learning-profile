@@ -2,7 +2,23 @@
 
 from dataclasses import dataclass
 from evidence import Evidence
-from rules import COMPULSION, FLAGS, A, E, B, S, R, G, validate, analysis_fields
+from rules import (
+    COMPULSION,
+    FLAGS,
+    A,
+    E,
+    B,
+    S,
+    R,
+    G,
+    validate,
+    analysis_fields,
+    CONTEXTS,
+    CURRENT,
+    NAMES,
+    labels_for,
+    TASKS,
+)
 from strategy import complete
 
 
@@ -34,6 +50,34 @@ def choose(bits, *, allow_joint=True):
     return [R] if r else [A] if a else []
 
 
+def project_archive(source):
+    """Read a validated first-edition response using the current 21 questions.
+
+    For a task, a high observation in either context is positive. A missing
+    context with a low observation in the other one cannot establish absence.
+    Never create a detail that the first edition did not elicit.
+    """
+    validate(source)
+    if source.get("scale") != "four-v1":
+        raise ValueError("仅限四档第一版答卷")
+    old = source["scores"]
+    scores = {k: v for k, v in old.items() if k in CURRENT}
+    detail = {
+        k: list(v)
+        for k, v in source.get("detail", {}).items()
+        if k in CURRENT and k not in TASKS
+    }
+    for k in TASKS:
+        pair = [old[k], old[k + "Life"]]
+        high = [label for label, n in zip(CONTEXTS, pair, strict=True) if n in (3, 4)]
+        if high:
+            detail[k] = high
+        scores[k] = (
+            max(n for n in pair if n is not None) if high or None not in pair else None
+        )
+    return dict(source, scale="four-v2", scores=scores, detail=detail)
+
+
 class Review(Evidence):
     version = "2026.12.18.four.1"
 
@@ -47,8 +91,13 @@ class Review(Evidence):
         minimum=3,
         image_proxy=False,
         model=None,
+        project_v1=False,
     ):
-        validate(answers)
+        self.archived_scores = answers["scores"] if project_v1 else None
+        if project_v1:
+            answers = project_archive(answers)
+        else:
+            validate(answers)
         if answers.get("scale") == "four-v2":
             self.version = "2026.12.18.four.2"
             answers = analysis_fields(answers)
@@ -73,6 +122,17 @@ class Review(Evidence):
         ]
         self.clear = not self.excluded and bool(self.dx or self.focal)
         self.audit["explicitAttention"] = self.clear
+
+    def describe(self, *keys):
+        if self.archived_scores is None:
+            return super().describe(*keys)
+        # The merged intensity belongs to one question. When the evidence
+        # names an individual context, quote the original rating in that context.
+        return "、".join(
+            f"{NAMES[k]}选了“{labels_for(k)[self.archived_scores[k] - 1]}”"
+            for k in keys
+            if self.s[k] is not None and self.archived_scores[k] is not None
+        )
 
     def attention(self):
         candidate, why = super().attention()

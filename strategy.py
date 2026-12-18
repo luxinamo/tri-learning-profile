@@ -46,27 +46,159 @@ WORDS = ("注意", "2E", "边缘", "谱系", "读写", "天赋")
 def render_prompt(template, item):
     """Use only input field presence, never scores or expected labels, to pick instructions."""
 
+    if item.get("四档") == 2:
+        # Show the testable facts beside their conditions. No selected classes
+        # or old results. Each expression must still be evaluated by the model.
+        def obs(k, low=False):
+            n = item.get(k)
+            present = (1, 2) if low else (3, 4)
+            return (
+                k
+                + ("低" if low else "高")
+                + ("?" if n is None else "✓" if n in present else "×")
+            )
+
+        def fact(name, ok):
+            return name + ("✓" if ok else "×")
+
+        def checked(k, opt):
+            return opt in item.get("勾选" + k, [])
+
+        def flag(k):
+            return fact(k, k in item)
+
+        text = [
+            "从左到右只算下列六个表达式。✓真，×或?假。且需全部真，或只需一个真。真填1，假填0。21题的1/2档是低，3/4档是高。未列不推测。",
+            "注意=(%s 或 %s) 且 %s"
+            % (
+                obs("分心"),
+                flag("已核注意诊断"),
+                fact("未被排除", "明确排除 ADHD" not in item),
+            ),
+        ]
+        ix = item.get("韦氏", [])
+        math, lang = item.get("数学档"), item.get("语文档")
+        highscore = 3 in (math, lang)
+        lowmath = fact("数学低", math in (0, 1) or item.get("数学小测") == "一半")
+        reading, writing = obs("读题"), obs("书写")
+        if ix:
+            unique = fact("单份", len(ix) == 1)
+            delta = item["指数差"][0]
+            mean = item["完整指数均值"][0]
+            text.append(f"2E={unique} 且 差{delta}≥20")
+            text.append(
+                f"边缘={unique} 且 均值{mean if mean is not None else '缺'}<90 且 最高{max(ix[0].values())}<100"
+            )
+        else:
+            diff = item.get("项间差", {}).get("执行第二高减理解中位数")
+            text.append(
+                "2E=(%s 且 %s) 或 (%s 且 (%s 或 (%s 且 %s)))"
+                % (
+                    obs("应用题", True),
+                    lowmath,
+                    obs("逻辑兴趣"),
+                    obs("应用题"),
+                    obs("表达"),
+                    obs("听后处理"),
+                )
+            )
+            if diff is not None:
+                text[-1] += (
+                    f" 或 (({fact('有科目高分', highscore)} 或 {obs('逻辑兴趣')}) 且 执行差{diff}≥1 且 ({reading} 或 {writing}))"
+                )
+            text.append(
+                "边缘="
+                + " 且 ".join(
+                    [
+                        *(
+                            obs(k)
+                            for k in "计算 概念 应用题 表达 听后处理 遗忘".split()
+                        ),
+                        fact(
+                            "非仅遗失",
+                            not item.get("勾选遗忘") or checked("遗忘", "常忘记所学"),
+                        ),
+                        f"({reading} 或 {writing})",
+                        obs("逻辑兴趣", True),
+                        lowmath,
+                        fact("语文低", lang in (0, 1)),
+                    ]
+                )
+            )
+        text.append(
+            "谱系=%s 或 (注意为1 且 ((%s 且 %s) 或 %s 或 %s))"
+            % (
+                flag("确诊 ASD／谱系"),
+                obs("书写", True),
+                fact("无书写障碍报告", "确诊书写障碍" not in item),
+                obs("兴趣专注"),
+                fact(
+                    "难停重做", checked("坚持原样", "反复检查或重做，自己也很难停下来")
+                ),
+            )
+        )
+        repeat = "(" + obs("兴趣专注") + " 且 " + obs("反复做") + ")"
+        if item.get("不参与游戏") in (3, 4):
+            text[-1] += " 或 (拒玩✓ 且 (%s 或 %s 或 %s 或 %s))" % (
+                obs("坚持原样"),
+                obs("校规"),
+                obs("话题转换"),
+                repeat,
+            )
+        if item.get("话题转换") in (3, 4):
+            text[-1] += " 或 (换题困难✓ 且 三选二[①%s或%s ②%s且(%s或%s或%s) ③%s])" % (
+                obs("对话回应", True),
+                fact("换题仍讲", checked("话题转换", "别人换话题后仍接着讲")),
+                obs("坚持原样"),
+                obs("校规"),
+                obs("反复做"),
+                fact("纠正别人", checked("坚持原样", "反复纠正别人")),
+                repeat,
+            )
+        if "作品复杂和细节" in item:
+            lower = max(min(pair) for pair in item["作品复杂和细节"])
+            text[-1] += (
+                f" 或 (同件作品较低分{lower}≥8 且 {flag('独立')} 且 用时{item.get('分钟', '缺')}≥30)"
+            )
+        text.append(
+            "读写=%s 或 (%s 且 %s) 或 (%s 且 勾选数%d≥2) 或 (%s 且 %s 且 %s)"
+            % (
+                flag("确诊书写障碍"),
+                reading,
+                writing,
+                reading,
+                len(item.get("勾选读题", [])),
+                writing,
+                fact("字迹难辨", checked("书写", "字迹难辨")),
+                fact("影响做题", checked("书写", "影响做题")),
+            )
+        )
+        weak = "计算 概念 应用题 读题 书写 听后处理 表达 遗忘 情绪 抵触 校规 坚持原样 启动 分心 收尾 话题转换".split()
+        text.append(
+            "天赋=(%s 且 %s 且 %s 且 前五全0 且 %s)"
+            % (
+                fact("双科高", lang == math == 3),
+                fact("16项全低", all(item.get(k) in (1, 2) for k in weak)),
+                obs("对话回应"),
+                fact("报告无冲突", len(ix) <= 1),
+            )
+        )
+        if len(ix) == 1 and mean is not None:
+            text[-1] += f" 或 (均值{mean}>130 且 差{delta}<20)"
+        text.append(
+            f"只回JSON，注意、2E、边缘、谱系、读写、天赋各填整数0或1，delta原样填{item['指数差']}。"
+        )
+        return "\n".join(text)
+
     if item.get("四档"):
         # Give the model observations, never a target or an adjudicated label.
         fields = "计算 概念 应用题 读题 书写 听后处理 表达 遗忘 情绪 抵触 校规 坚持原样 学习启动 生活启动 学习分心 生活分心 学习收尾 生活收尾 话题转换 兴趣专注 反复做 逻辑兴趣 对话回应 协商玩法 不参与游戏".split()
-        joined = item["四档"] == 2
-        if joined:
-            fields = [
-                k
-                for k in fields
-                if k != "协商玩法" and not k.startswith(("学习", "生活"))
-            ]
-            fields.extend(("启动", "分心", "收尾"))
         yes = [k for k in fields if item.get(k) in (3, 4)]
         no = [k for k in fields if item.get(k) in (1, 2)]
         text = [
             "逐条独立核对六项，可同时成立。只回JSON，满足填1，缺条件填0。",
-            "键为注意、2E、边缘、谱系、读写、天赋、delta，前六键只填整数0或1。"
-            if joined
-            else '{"注意":0,"2E":0,"边缘":0,"谱系":0,"读写":0,"天赋":0,"delta":@DELTA@}',
-            "21题，没列的未知。启动、分心、收尾各计一次。勾选仅说明场景，未勾场景不推断。"
-            if joined
-            else "看下面两组，没列的未知。无不等于未知。分心指学习或生活分心。",
+            '{"注意":0,"2E":0,"边缘":0,"谱系":0,"读写":0,"天赋":0,"delta":@DELTA@}',
+            "看下面两组，没列的未知。无不等于未知。分心指学习或生活分心。",
             "有(3、4)=" + ("、".join(yes) or "空"),
             "无(1、2)=" + ("、".join(no) or "空"),
             "注意：分心在有组或已核注意诊断=1才成立，明确排除优先。",
@@ -127,21 +259,6 @@ def render_prompt(template, item):
             text.append(
                 "天赋另一路需两科均3档，19项困难明确无，回应协商均有，前五项0。"
             )
-        if joined:
-            text = [
-                line.replace("回应或协商无", "回应无").replace(
-                    "19项困难明确无，回应协商均有", "16项困难明确无，对话回应有"
-                )
-                for line in text
-            ]
-            text = [
-                line.replace("读写分心遗忘", "读题、书写、学习任务的分心、遗忘中")
-                for line in text
-            ]
-            text.append(
-                "delta按输入的指数差数组逐份原样返回，保留0和空数组，勿用项间差。"
-            )
-            return "\n".join(text)
         return "\n".join(text + ["指数差原样保留@DELTA@，不混用项间差。"]).replace(
             "@DELTA@", str(item["指数差"])
         )

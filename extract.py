@@ -657,6 +657,12 @@ _ENGLISH["PERCEPTUALREASONING"] = W4[1]
 def _flags(lines, *, include_attention=False):
     lines = [line for line in lines if line]
     flags = set()
+    # In symptom tables a negative cell may apply only to hyperactivity.
+    # Keep separately headed clinical conclusions, not isolated cell labels.
+    context = "".join(lines)
+    subscale = "注意力不集中" in context and re.search(
+        r"多动[、,，和与/ ]*冲动", context
+    )
     for i, line in enumerate(lines):
         # Avoid joining unrelated findings, but recognize explicit continuations of a header.
         prior = lines[i - 1] if i else ""
@@ -682,6 +688,11 @@ def _flags(lines, *, include_attention=False):
                 if _UNCERTAIN.search(fragment):
                     continue
             if _EXCLUDE.fullmatch(fragment):
+                if subscale and not re.match(
+                    r"^(?:诊断|评估结论|报告结论|结论|临床诊断|诊断意见|最终诊断|明确诊断)",
+                    fragment,
+                ):
+                    continue
                 flags.add(FLAGS[0])
                 continue
             m = re.fullmatch(

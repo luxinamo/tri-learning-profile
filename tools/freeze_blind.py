@@ -74,11 +74,18 @@ def freeze(rows, destination, limit=worker.MAX_BATCH):
         raise ValueError("Request count outside permitted range")
     for row in rows:
         check_source(row)
-    payload = blind(rows)
+    return write_package(destination, *build_package(blind(rows)))
+
+
+def build_package(payload):
+    """Seal already-projected inputs under the same closed worker schema."""
+    obj = worker.strict_json(payload)
+    if not isinstance(obj, dict) or type(obj.get("items")) is not list:
+        raise ValueError("Missing inputs")
     seal = {
         "input": sha(payload),
         "prompt": sha(PROMPT.encode()),
-        "n": len(rows),
+        "n": len(obj["items"]),
         "scores": list(NAMES.values()),
         "options": {
             "勾选" + NAMES[k]: v["choices"] for k, v in ITEMS.items() if v["choices"]
@@ -95,6 +102,10 @@ def freeze(rows, destination, limit=worker.MAX_BATCH):
     if template.count("SEAL = None") != 1:
         raise ValueError("Runner template has changed")
     code = template.replace("SEAL = None", "SEAL = " + repr(seal)).encode()
+    return payload, code, worker.manifest(seal, code)
+
+
+def write_package(destination, payload, code, manifest):
     destination = Path(destination)
     destination.mkdir(mode=0o700, exist_ok=False)
     for name, content in (("blind.json", payload), ("run_blind.py", code)):
@@ -103,7 +114,7 @@ def freeze(rows, destination, limit=worker.MAX_BATCH):
             "wb",
         ) as stream:
             stream.write(content)
-    return worker.manifest(seal, code)
+    return manifest
 
 
 def main():
