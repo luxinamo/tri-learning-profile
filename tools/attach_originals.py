@@ -20,13 +20,12 @@ from tools.import_assessments import PREFIX, encoded, prepare, require
 
 ORIGINALS = "c7c05a213e3e5bc0cb23ff2d308d5897dce00111a8ff3ae8a4a88bf8a0588f27"
 MB = 1024**2
+FROZEN_INDEX = "e162d10828ada165c03cb9b0644c341f991cdaec98a4685cc4a0e1ee6aa05e23"
 FORMATS = {
-    "pdf": {"pdf", "doc", "docx", "xlsx"},
+    "pdf": {"pdf", "doc", "docx"},
     "image/jpeg": {"jpg", "jpeg", "png", "webp", "heic"},
     "image/png": {"png", "jpg", "jpeg"},
     "image/webp": {"webp", "jpg", "jpeg"},
-    "video/mp4": {"mp4", "mov"},
-    "audio/mpeg": {"mp3"},
 }
 
 
@@ -47,6 +46,7 @@ def index(z, batch):
     raw = z.read("index.json")
     rows = json.loads(raw)
     require(encoded(rows) == raw and list(rows) == list(batch))
+    frozen = sha(raw) == FROZEN_INDEX
     used = {"index.json"}
     expected, refs = {}, {}
     for code, row in rows.items():
@@ -60,14 +60,21 @@ def index(z, batch):
                 == {"kind", "ext", "view", "pages", "dx", "iq", "raw", "preview"}
             )
             kind, ext, view = (source[k] for k in ("kind", "ext", "view"))
-            require(kind in ("art", "report") and ext in FORMATS[view])
+            # The sealed source also contains 60 non-uploadable items. Exclude
+            # them without changing file IDs or renumbering retained originals.
+            if frozen and ext in {"mp4", "mov", "mp3", "xlsx"}:
+                used.add(source["raw"])
+                if source["preview"]:
+                    used.add(source["preview"])
+                continue
+            require(kind in ("art", "report") and ext in FORMATS.get(view, ()))
             require(type(source["pages"]) is int and 1 <= source["pages"] <= 1000)
             require(view == "pdf" or source["pages"] == 1)
             require(all(type(source[k]) is bool for k in ("dx", "iq")))
             require(kind == "report" or not (source["dx"] or source["iq"]))
             original, preview = source["raw"], source["preview"]
             require(preview is None or preview != original)
-            require(ext not in ("doc", "docx", "xlsx", "heic", "mov") or preview)
+            require(ext not in ("doc", "docx", "heic") or preview)
             for ref in (original, preview):
                 if ref is None:
                     continue
@@ -94,6 +101,8 @@ def index(z, batch):
             files.append(meta)
         expected[code] = dict(batch[code], files=files, archive={"dob": dob})
     require(used == set(z.namelist()) and refs)
+    if frozen:
+        require(len(refs) == 1442)
     return expected, refs
 
 

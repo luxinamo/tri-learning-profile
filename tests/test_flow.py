@@ -268,6 +268,12 @@ def test_full(monkeypatch):
     search = dict(teacher=True, phone=login["phone"])
     assert len(post(teacher, "history", search)["rows"]) == 1
     teacher_result = post(teacher, "read", dict(search, id=i))["result"]
+    family = dict(search, id=i, familyPreview=True)
+    assert post(teacher, "read", family) == dict(parent_result, familyPreview=True)
+    assert teacher.post(app.API + "read", json=dict(family, file=key)).content == bundle
+    post(teacher, "read", dict(family, phone="19900000002"), 404)
+    post(c, "read", dict(id=i, familyPreview=True), 403)
+    post(c, "read", family, 401)
     assert teacher_result["qa"]
     assert "steps" not in parent_result
     assert len(teacher_result["steps"]["checks"]) == 6
@@ -1071,6 +1077,16 @@ def test_attach_once_bound_to_exact_owner(tmp_path, monkeypatch):
     query = dict(scope, id=row["id"])
     record = post(teacher, "read", query)
     assert record["answers"] == batch["P001"]["answers"]
+    family = dict(query, familyPreview=True)
+    preview_row = post(teacher, "read", family)
+    assert set(preview_row) == {"name", "id", "at", "answers", "roles", "files", "familyPreview"}
+    assert preview_row["files"] == []
+    assert [r["name"] for r in preview_row["roles"]] == ["驯兽师"]
+    assert post(teacher, "read", dict(teacher=True, recent=True, id=row["id"],
+                                      familyPreview=True)) == preview_row
+    post(teacher, "read", dict(family, code="P002"), 404)
+    post(teacher, "read", dict(family, file=record["files"][0]["id"]), 404)
+    post(teacher, "read", dict(family, file=record["files"][0]["id"], view=1), 403)
     assert "_preview" not in json.dumps(record)
     f, = record["files"]
     assert f["teacherOnly"] and f["pages"] == 2
@@ -1092,3 +1108,18 @@ def test_attach_once_bound_to_exact_owner(tmp_path, monkeypatch):
     post(stranger, "read", dict(id=row["id"], file=f["id"], view=1), 403)
     account["epoch"] = 2
     post(teacher, "read", dict(query, view=1), 403)
+    post(teacher, "read", family, 403)
+
+
+@pytest.mark.parametrize("ext,view", [
+    ("mp4", "video/mp4"), ("mov", "video/mp4"), ("mp3", "audio/mpeg"), ("xlsx", "pdf"),
+])
+def test_unsupported_archive_materials(ext, view):
+    from tools import attach_originals as attach
+    with zipfile.ZipFile(io.BytesIO(), "w") as archive:
+        f = dict(raw=attach.sha(b"unsupported"), preview=None, ext=ext, view=view,
+                 pages=1, dx=False, iq=False, kind="art")
+        archive.writestr("index.json", attach.encoded({"P001": dict(dob=None, files=[f])}))
+        archive.writestr(f["raw"], b"unsupported")
+        with pytest.raises(ValueError):
+            attach.index(archive, {"P001": {}})

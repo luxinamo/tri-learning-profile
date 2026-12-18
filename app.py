@@ -919,6 +919,9 @@ def read(req: Request, d: dict):
     scope = listing_scope(d)
     preview = d.get("preview") is True
     viewing = "view" in d
+    family_preview = d.get("familyPreview") is True
+    if family_preview:
+        check(staff and not preview and not viewing, 403, "请从教师列表打开家长视图。")
     if viewing:
         check(staff and d.get("file") and not preview, 403, "请重新选择材料。")
         rate(req, "preview", 300)
@@ -949,6 +952,12 @@ def read(req: Request, d: dict):
         if staff:
             r.pop("_origin", None)
             audit(whoid, "read", row["id"])
+            if family_preview:
+                family = family_record(r)
+                if not d.get("file"):
+                    return dict(**family, familyPreview=True, id=row["id"],
+                                at=row["at"], name=unseal(row["name"]))
+                check(any(f["id"] == d["file"] for f in family["files"]), 404, "未找到附件。")
         elif not on_origin(req, c, whoid, r):
             check(not d.get("file"), 404, "未找到附件。")
             require_role_view(req, saved=True)
