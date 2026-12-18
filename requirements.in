@@ -7,3 +7,4 @@ python-multipart
 httpx
 defusedxml
 pillow-heif
+olefile==0.47

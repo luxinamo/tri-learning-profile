@@ -22,12 +22,18 @@ def test_map_covers_each_option_in_place():
         for row in text.splitlines()
         if row.startswith("| ") and row.split("|")[1].strip().isdigit()
     ]
-    assert len(rows) == len(ITEMS) == 25
+    from rules import CURRENT, CONTEXTS, TASKS
+
+    assert len(ITEMS) == 25
     assert sum(len(row["choices"]) for row in ITEMS.values()) == 46
-    for i, (row, (k, spec)) in enumerate(zip(rows, ITEMS.items(), strict=True), 1):
+    keys = [k for k in ITEMS if k in CURRENT]
+    assert len(rows) == len(keys) == 21
+    choices = {k: CONTEXTS if k in TASKS else ITEMS[k]["choices"] for k in keys}
+    assert sum(map(len, choices.values())) == 48
+    for i, (row, k) in enumerate(zip(rows, keys, strict=True), 1):
         assert row[1].strip() == str(i)
-        assert row[2].strip() == NAMES[k]
-        assert row[3].strip() == ("、".join(spec["choices"]) or "—")
+        assert row[2].strip() == TASKS.get(k, NAMES[k])
+        assert row[3].strip() == ("、".join(choices[k]) or "—")
         assert row[4].strip()
     for group in OPT.values():
         assert all(choice in text for choice in group)

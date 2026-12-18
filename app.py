@@ -1,4 +1,5 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import hmac
 import json
 import os
@@ -11,6 +12,7 @@ import threading
 import time
 import unicodedata
 from contextlib import asynccontextmanager, contextmanager
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID
@@ -23,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 
 from advice import QA, artwork, credential, inspect_evidence, recommend
 from roles import ROLES, cards, names
-from rules import ROOT, classify, need, validate
+from rules import FORM, ROOT, classify, need, validate
 
 BASE = "/learning-profile/"
 API = BASE + "api/"
@@ -105,6 +107,7 @@ with db() as c:
     CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY, owner TEXT, entry TEXT, at INTEGER, size INTEGER, info BLOB, data BLOB);
     CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY, owner TEXT, at INTEGER, payload BLOB);
     CREATE INDEX IF NOT EXISTS history ON records(owner);
+    CREATE INDEX IF NOT EXISTS recent_time ON records(at);
     CREATE TABLE IF NOT EXISTS limits(bucket TEXT PRIMARY KEY, n INTEGER, expires INTEGER);
     CREATE TABLE IF NOT EXISTS events(at INTEGER, who TEXT, op TEXT, target TEXT);
     """)
@@ -404,13 +407,14 @@ def login(req: Request, d: dict):
                 "INSERT INTO owners VALUES(?,?,?,?)", (sub, no, family, seal(nickname))
             )
             c.execute(
-                "INSERT INTO devices VALUES(?,?,?)", (digest(device), sub, stamp()+31536000)
+                "INSERT INTO devices VALUES(?,?,?)",
+                (digest(device), sub, stamp() + 31536000),
             )
         else:
             # Only renew a valid, pre-existing binding to legacy originals.
             c.execute(
                 "UPDATE devices SET expires=? WHERE token=? AND owner=? AND expires>?",
-                (stamp()+31536000, digest(device), sub, stamp()),
+                (stamp() + 31536000, digest(device), sub, stamp()),
             )
     res = JSONResponse({"name": nickname})
     put(res, "lp_device", device, 31536000)
@@ -469,10 +473,12 @@ def on_origin(req, c, sub, payload):
     if "_origin" in payload:
         return hmac.compare_digest(payload.pop("_origin"), origin_key(req))
     token = digest(req.cookies.get("lp_device", ""))
-    return bool(c.execute(
-        "SELECT 1 FROM devices WHERE token=? AND owner=? AND expires>?",
-        (token, sub, stamp()),
-    ).fetchone())
+    return bool(
+        c.execute(
+            "SELECT 1 FROM devices WHERE token=? AND owner=? AND expires>?",
+            (token, sub, stamp()),
+        ).fetchone()
+    )
 
 
 def process(data, ext, kind, consent):
@@ -493,14 +499,26 @@ def process(data, ext, kind, consent):
             timeout=75,
             cwd=ROOT,
         )
+        if p.returncode and kind == "art" and ext in ("doc", "docx"):
+            raise ValueError(
+                "没有读到可用的作品图片，请将文档另存为 PDF 或直接上传图片。"
+            )
         need(
             p.returncode == 0,
             "无法读取这份文件。请检查格式、页数、压缩包内容或密码后重试。",
         )
         files = json.loads(p.stdout)
         if kind == "art":
-            need(len(files) == 1, "一份作品请单独上传。")
-            return [artwork(files[0]["picture"]) if consent else {}]
+            need(1 <= len(files) <= 32, "请核对作品的图片或页数。")
+            if not consent:
+                return [{} for _ in files]
+
+            # Each page has its own scores. Never combine maxima from different pages.
+            def observe(page):
+                return {**artwork(page["picture"]), "location": page["location"]}
+
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                return list(executor.map(observe, files))
         return files
     except subprocess.TimeoutExpired:
         raise HTTPException(422, "处理时间过长，请只上传关键页。")
@@ -515,6 +533,7 @@ def upload(
     kind: str = Form(),
     consent: bool = Form(False),
     guardian: bool = Form(False),
+    scale: str = Form(""),
 ):
     sub, _ = who(req)
     rate(req, "file", 36)
@@ -532,7 +551,9 @@ def upload(
             429,
             "请先移除不用的附件。",
         )
-    parts = process(data, ext, kind, consent)
+    need(scale in ("", "four-v2"), "请刷新问卷。")
+    automatic = scale == "four-v2"
+    parts = process(data, ext, kind, automatic or consent)
     fid = uid()
     meta = dict(
         id=fid,
@@ -540,16 +561,28 @@ def upload(
         kind=kind,
         size=len(data),
         parts=parts,
-        imageConsent=bool(kind == "art" and consent),
+        **(
+            {"scale": scale}
+            if automatic
+            else {"imageConsent": bool(kind == "art" and consent)}
+        ),
     )
     with db() as c:
         c.execute(
             "INSERT INTO docs VALUES(?,?,?,?,?,?,?)",
-            (fid, sub, None, stamp(), len(data), seal(dict(meta, _origin=origin_key(req))), BOX.encrypt(data)),
+            (
+                fid,
+                sub,
+                None,
+                stamp(),
+                len(data),
+                seal(dict(meta, _origin=origin_key(req))),
+                BOX.encrypt(data),
+            ),
         )
     # The family confirms transcription, never the artwork analysis.
     if kind == "art":
-        return {**meta, "parts": []}
+        return {key: meta[key] for key in ("id", "name", "kind", "size")}
     return meta
 
 
@@ -571,8 +604,10 @@ def discard(req: Request, d: dict):
     sub, _ = who(req)
     need(type(d.get("id")) is str, "请检查文件编号。")
     with db() as c:
-        draft = c.execute("SELECT info FROM docs WHERE id=? AND owner=? AND entry IS NULL",
-                          (d["id"], sub)).fetchone()
+        draft = c.execute(
+            "SELECT info FROM docs WHERE id=? AND owner=? AND entry IS NULL",
+            (d["id"], sub),
+        ).fetchone()
         if draft:
             check(on_origin(req, c, sub, unseal(draft[0])), 404, "未找到附件。")
         c.execute(
@@ -580,6 +615,36 @@ def discard(req: Request, d: dict):
             (d.get("id"), sub),
         )
     return {}
+
+
+def check_identity(answers):
+    fields = FORM["identity"]
+    need(
+        not answers.get("sex") or answers["sex"] in fields["sex"],
+        "请从列表中选择性别。",
+    )
+    need(
+        "hours" not in answers
+        and (
+            "minutes" not in answers
+            or answers["minutes"] in [h * 60 for h in fields["afterHours"]]
+        ),
+        "请从列表中选择工作日课后学习时长。",
+    )
+    grades = fields["grade"].values()
+    need(
+        not answers.get("grade") or any(answers["grade"] in g for g in grades),
+        "请从列表中选择年级或幼儿园班级。",
+    )
+    if answers.get("dob"):
+        today = datetime.fromtimestamp(stamp(), timezone(timedelta(hours=8))).date()
+        dob = date.fromisoformat(answers["dob"])
+        age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+        need(
+            dob.isoformat() == answers["dob"]
+            and fields["minAge"] <= age <= fields["maxAge"],
+            f"请核对出生日期，年龄范围为 {fields['minAge']} 至 {fields['maxAge']} 周岁。",
+        )
 
 
 @app.post(API + "submit")
@@ -615,6 +680,8 @@ def submit(req: Request, d: dict):
             "SELECT 1 FROM records WHERE id=? AND owner=?", (key, sub)
         ).fetchone():
             return {"id": key}
+        if ans.get("scale") == "four-v2":
+            check_identity(ans)
         for fid in ids:
             f = c.execute(
                 "SELECT info FROM docs WHERE owner=? AND id=? AND entry IS NULL",
@@ -628,8 +695,12 @@ def submit(req: Request, d: dict):
                 for i, p in enumerate(meta["parts"]):
                     if fid + ":" + str(i) in checked and (p["flags"] or p["indices"]):
                         reports.append(p)
-            elif ans.get("imageConsent"):
-                works.extend(w for w in meta["parts"] if w)
+            elif ans.get("scale") == "four-v2":
+                need(meta.get("scale") == "four-v2", "请重新上传这份作品。")
+                need(ans.get("solo"), "请选择作品完成方式。")
+                works.extend(w for w in meta["parts"] if w.get("valid"))
+            elif ans.get("imageConsent") and meta.get("imageConsent"):
+                works.extend(w for w in meta["parts"] if w.get("valid"))
     need(sum(f["size"] for f in files) <= 64 * MB, "每次评测的附件总计不可超过 64 MB。")
     need(sum(f["kind"] == "art" for f in files) <= 1, "请只选一件作品。")
     model = inspect_evidence(ans, reports, works)
@@ -684,29 +755,64 @@ def shanghai_day():
     return start, start + 86400
 
 
-def today_view(d):
-    if d.get("today") is not True:
-        return False
+def listing_scope(d):
+    scopes = [key for key in ("today", "recent") if d.get(key) is True]
+    if "code" in d:
+        scopes.append("code")
+    if not scopes:
+        return None
     check(d.get("teacher") is True, 403, "请登录教师查询站。")
-    need(not d.get("phone"), "请重新选择查询范围。")
-    return True
+    need(len(scopes) == 1 and not d.get("phone"), "请重新选择查询范围。")
+    if scopes[0] == "code":
+        need(
+            isinstance(d["code"], str) and re.fullmatch(r"P[0-9]{3}", d["code"]),
+            "请核对评测编号。",
+        )
+    return scopes[0]
 
 
-def todays_records(ident):
+def record_window(scope, code):
+    # List and read use the same window, including same-second ties.
+    base = "SELECT r.rowid FROM records r JOIN owners o ON r.owner=o.id "
+    order = " ORDER BY r.at DESC,r.rowid DESC"
+    if scope == "code":
+        return base + "WHERE r.owner=?", ("survey-v5:" + code,)
     start, end = shanghai_day()
-    audit(ident, "today", str(start))
-    seen = set()
-    rows = []
+    if scope == "today":
+        return base + "WHERE r.at>=? AND r.at<?" + order, (start, end)
+    # One statement and one snapshot. Today's rows can exceed the lower limit.
+    return (
+        base
+        + "WHERE r.at<?"
+        + order
+        + " LIMIT (SELECT max(200,count(*)) FROM records r JOIN owners o ON r.owner=o.id "
+        "WHERE r.at>=? AND r.at<?)",
+        (end, start, end),
+    )
+
+
+def listed_records(ident, scope, code):
+    window, params = record_window(scope, code)
+    audit(ident, scope, code or str(shanghai_day()[0]))
+    seen, rows = set(), []
     with db() as c:
         for r in c.execute(
             "SELECT r.id,r.at,o.name,r.payload,o.family FROM records r "
-            "JOIN owners o ON r.owner=o.id WHERE r.at>=? AND r.at<? "
+            "JOIN owners o ON r.owner=o.id WHERE r.rowid IN (" + window + ") "
             "ORDER BY r.at DESC,r.rowid DESC",
-            (start, end),
+            params,
         ):
+            data = unseal(r["payload"])
             seen.add(r["family"])
-            rows.append(dict(id=r["id"], at=r["at"], name=unseal(r["name"]),
-                             types=unseal(r["payload"])["result"]["types"]))
+            row = dict(
+                id=r["id"],
+                at=r["at"],
+                name=unseal(r["name"]),
+                types=data["result"]["types"],
+            )
+            if data.get("simulation"):
+                row["simulated"] = True
+            rows.append(row)
     return dict(rows=rows, people=len(seen))
 
 
@@ -714,9 +820,10 @@ def todays_records(ident):
 def history(req: Request, d: dict):
     staff = teacher_view(d)
     ident, info = who(req, "teacher" if staff else "parent")
-    if today_view(d):
-        rate(req, "today", 240)
-        return todays_records(ident)
+    scope = listing_scope(d)
+    if scope:
+        rate(req, "record-list", 240)
+        return listed_records(ident, scope, d.get("code"))
     if not staff:
         require_role_view(req)
     field = "o.id"
@@ -762,7 +869,7 @@ def history(req: Request, d: dict):
 def read(req: Request, d: dict):
     staff = teacher_view(d)
     whoid, info = who(req, "teacher" if staff else "parent")
-    today = today_view(d)
+    scope = listing_scope(d)
     preview = d.get("preview") is True
     if preview:
         check(staff and d.get("file"), 403, "请重新选择报告。")
@@ -771,13 +878,15 @@ def read(req: Request, d: dict):
         type(d.get("id")) is str and type(d.get("file", "")) is str, "请检查记录编号。"
     )
     with db() as c:
-        row = c.execute(
-            "SELECT o.phone,o.name,r.* FROM records r JOIN owners o ON r.owner=o.id WHERE r.id=?",
-            (d.get("id"),),
-        ).fetchone()
-        if today:
-            start, end = shanghai_day()
-            allowed = row and start <= row["at"] < end
+        sql = "SELECT o.phone,o.name,r.* FROM records r JOIN owners o ON r.owner=o.id WHERE r.id=?"
+        params = (d["id"],)
+        if scope:
+            window, args = record_window(scope, d.get("code"))
+            sql += " AND r.rowid IN (" + window + ")"
+            params += args
+        row = c.execute(sql, params).fetchone()
+        if scope:
+            allowed = row is not None
         elif staff:
             allowed = row and row["phone"] == phone(d.get("phone"))
         else:
@@ -793,9 +902,13 @@ def read(req: Request, d: dict):
             # No identity details, diagnoses, file references, or internal reasoning.
             a = r["answers"]
             return dict(
-                id=row["id"], at=row["at"], name=info["name"], scaleOnly=True,
-                answers={k:a[k] for k in ("scale","scores","detail") if k in a},
-                roles=cards(r["result"]["types"]), files=[],
+                id=row["id"],
+                at=row["at"],
+                name=info["name"],
+                scaleOnly=True,
+                answers={k: a[k] for k in ("scale", "scores", "detail") if k in a},
+                roles=cards(r["result"]["types"]),
+                files=[],
             )
         if d.get("file"):
             f = c.execute(
@@ -807,7 +920,12 @@ def read(req: Request, d: dict):
                 info = unseal(f["info"])
                 check(info["kind"] == "report", 404, "未找到报告。")
                 audit(whoid, "preview", d["file"])
-                return process(BOX.decrypt(f["data"]), info["name"].rsplit(".", 1)[-1].lower(), "preview", False)
+                return process(
+                    BOX.decrypt(f["data"]),
+                    info["name"].rsplit(".", 1)[-1].lower(),
+                    "preview",
+                    False,
+                )
             if staff:
                 audit(whoid, "file", d["file"])
             return Response(
@@ -830,8 +948,12 @@ def remove(req: Request, d: dict):
     need(type(d.get("id")) is str, "请检查记录编号。")
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
-        record = c.execute("SELECT payload FROM records WHERE id=? AND owner=?", (d["id"], sub)).fetchone()
-        check(record and on_origin(req, c, sub, unseal(record[0])), 404, "未找到该记录。")
+        record = c.execute(
+            "SELECT payload FROM records WHERE id=? AND owner=?", (d["id"], sub)
+        ).fetchone()
+        check(
+            record and on_origin(req, c, sub, unseal(record[0])), 404, "未找到该记录。"
+        )
         c.execute("DELETE FROM docs WHERE entry=? AND owner=?", (d["id"], sub))
         c.execute("DELETE FROM records WHERE id=? AND owner=?", (d["id"], sub))
     return {}

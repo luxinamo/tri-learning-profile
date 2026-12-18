@@ -43,8 +43,9 @@ def shape(nine):
     )
 
 
-def differences(s):
-    out = {k: s[i] - s[j] for k, i, j in CONTRASTS if None not in (s.get(i), s.get(j))}
+def differences(s, *, joined=False):
+    pairs = CONTRASTS[3:] if joined else CONTRASTS
+    out = {k: s[i] - s[j] for k, i, j in pairs if None not in (s.get(i), s.get(j))}
     execution = [s[k] for k in ("write", "read", "focus", "forget")]
     understanding = [s[k] for k in ("calc", "express", "listen")]
     if None not in execution + understanding:

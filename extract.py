@@ -1136,8 +1136,11 @@ def preview_findings(text):
         if clean and clean[-1] == "诊断:":
             line = re.sub(r"^1[.、]", "", line)
         line = re.sub(r";2[.、];?$", "", line)
-        clean.append(line.replace("注意缺陷与多动障碍", "注意缺陷多动障碍").replace(
-            "注意缺陷和多动障碍", "注意缺陷多动障碍"))
+        clean.append(
+            line.replace("注意缺陷与多动障碍", "注意缺陷多动障碍").replace(
+                "注意缺陷和多动障碍", "注意缺陷多动障碍"
+            )
+        )
     return _flags(clean, include_attention=True)
 
 
@@ -1157,6 +1160,7 @@ def preview_page(data, ext, number, media, part, item, nested):
         record["member"] = count
     if ext == "pdf":
         import pypdfium2 as pdf
+
         with pdf.PdfDocument(data) as doc:
             page = doc[number]
             w, h = page.get_size()
@@ -1169,12 +1173,88 @@ def preview_page(data, ext, number, media, part, item, nested):
         # Native Word paragraphs have no stable physical page number.
         record["page"] = None
         lines = part.splitlines()
-        relevant = re.compile(r"理解|加工速度|视觉空间|流体推理|知觉推理|工作记忆|指数|诊断|确诊|注意缺陷|多动|孤独症|自闭症|谱系|ADHD|ASD|VCI|VSI|FRI|PRI|WMI|PSI", re.I)
+        relevant = re.compile(
+            r"理解|加工速度|视觉空间|流体推理|知觉推理|工作记忆|指数|诊断|确诊|注意缺陷|多动|孤独症|自闭症|谱系|ADHD|ASD|VCI|VSI|FRI|PRI|WMI|PSI",
+            re.I,
+        )
         matches = [i for i, line in enumerate(lines) if relevant.search(line)]
         record["excerpt"] = "\n".join(
-            line for i, line in enumerate(lines) if any(abs(i - j) <= 1 for j in matches[:40])
+            line
+            for i, line in enumerate(lines)
+            if any(abs(i - j) <= 1 for j in matches[:40])
         )[:3000]
     return record
+
+
+def docx_art_names(z, root):
+    """Embedded pictures in body order. No external links, headers or unused media."""
+    rels = fromstring(z.read("word/_rels/document.xml.rels"))
+    links = {}
+    for rel in rels:
+        if rel.get("TargetMode") == "External" or not rel.get("Type", "").endswith(
+            "/image"
+        ):
+            continue
+        target = rel.get("Target", "")
+        name = target[1:] if target.startswith("/") else "word/" + target
+        if name.startswith("word/media/") and ".." not in name:
+            links[rel.get("Id")] = name
+    for node in root.iter():
+        if node.tag.rsplit("}", 1)[-1] not in ("blip", "imagedata"):
+            continue
+        for key, value in node.attrib.items():
+            if key.rsplit("}", 1)[-1] in ("embed", "id") and value in links:
+                yield links[value]
+
+
+def word97_art(data):
+    """Decode inline Word 97 PICF + OfficeArt records, never arbitrary OLE bytes."""
+    import olefile
+    import struct
+
+    with olefile.OleFileIO(io.BytesIO(data)) as ole:
+        if not ole.exists("WordDocument") or not ole.exists("Data"):
+            raise ValueError
+        body = ole.openstream("WordDocument").read(12)
+        if body[:2] != bytes.fromhex("eca5") or len(body) < 12 or body[11] & 1:
+            raise ValueError
+        stream = ole.openstream("Data").read()
+    # Only an embedded, referenced bitmap with a valid enclosing PICF record.
+    # Ignore OLE previews, external links, deleted records and unrelated streams.
+    end = 0
+    for hit in re.finditer(rb"\x44\x00\x64\x00", stream):
+        base = hit.start() - 4
+        if base < end or base + 76 > len(stream):
+            continue
+        size = struct.unpack_from("<I", stream, base)[0]
+        shape = base + 68
+        tag, length = struct.unpack_from("<HI", stream, shape + 2)
+        store = shape + 8 + length
+        stop = base + size
+        if tag != 0xF004 or stop > len(stream) or store + 69 >= stop:
+            continue
+        record, slen = struct.unpack_from("<HI", stream, store + 2)
+        if record != 0xF007 or store + 8 + slen != stop:
+            continue
+        blip_size, refs = struct.unpack_from("<II", stream, store + 28)
+        blip = store + 44 + stream[store + 41]
+        if not refs or blip_size + blip != stop or blip + 25 > stop:
+            continue
+        options, kind, n = struct.unpack_from("<HHI", stream, blip)
+        formats = {
+            0xF01D: ("JPEG", 0x46A),
+            0xF01E: ("PNG", 0x6E0),
+            0xF029: ("TIFF", 0x6E4),
+        }
+        if kind not in formats or n + 8 != blip_size:
+            raise ValueError
+        fmt, instance = formats[kind]
+        if options >> 4 not in (instance, instance + 1) or options & 15:
+            raise ValueError
+        offset = blip + 25 + (16 if options >> 4 == instance + 1 else 0)
+        with Image.open(io.BytesIO(stream[offset:stop]), formats=(fmt,)) as im:
+            yield sample(im, True)
+        end = stop
 
 
 def scan(data, ext, art=False, nested=False, views=None):
@@ -1191,9 +1271,13 @@ def scan(data, ext, art=False, nested=False, views=None):
                     or PurePosixPath(f.filename).name.startswith(".")
                 ):
                     continue
-                res.extend(
-                    scan(z.read(f), f.filename.split(".")[-1].lower(), art, True, views)
+                entries = scan(
+                    z.read(f), f.filename.split(".")[-1].lower(), art, True, views
                 )
+                if art:
+                    for entry in entries:
+                        entry["location"] = f"文件 {count} · " + entry["location"]
+                res.extend(entries)
         if not res:
             raise ValueError
         return res
@@ -1208,7 +1292,9 @@ def scan(data, ext, art=False, nested=False, views=None):
                 IMAGES[ext] == "JPEG" and im.format == "MPO"
             ):
                 raise ValueError
-            parts = [sample(im, art)]
+            for frame in range(getattr(im, "n_frames", 1) if art else 1):
+                im.seek(frame)
+                parts.append(sample(im.copy() if art else im, art))
     elif ext == "pdf" and data.startswith(b"%PDF-"):
         import pypdfium2 as pdf
 
@@ -1265,7 +1351,8 @@ def scan(data, ext, art=False, nested=False, views=None):
                     if tr.tag.endswith("}tr")
                 )
             parts = ["\n".join(parts)] if parts else []
-            for f in z.namelist():
+            pictures = dict.fromkeys(docx_art_names(z, root)) if art else z.namelist()
+            for f in pictures:
                 if f.startswith("word/media/") and f.split(".")[-1].lower() in IMAGES:
                     image_data = z.read(f)
                     if views is not None:
@@ -1273,7 +1360,9 @@ def scan(data, ext, art=False, nested=False, views=None):
                     with Image.open(io.BytesIO(image_data)) as im:
                         parts.append(sample(im, art))
     elif ext == "doc" and data.startswith(bytes.fromhex("d0cf11e0a1b11ae1")):
-        if not art:
+        if art:
+            parts.extend(word97_art(data))
+        else:
             result = subprocess.run(
                 ["antiword", "-m", "UTF-8.txt", "-"],
                 input=data,
@@ -1287,7 +1376,14 @@ def scan(data, ext, art=False, nested=False, views=None):
     else:
         raise ValueError
     if art:
-        return [{"picture": (parts or [""])[0]}]
+        if not parts:
+            raise ValueError
+        return [
+            dict(
+                picture=picture, location=f"第 {i} 页" if ext == "pdf" else f"图片 {i}"
+            )
+            for i, picture in enumerate(parts, 1)
+        ]
     # Keep each PDF page and each embedded image independent. A label on one
     # page must not borrow a number, a version or a diagnosis from another.
     result = []
@@ -1300,7 +1396,9 @@ def scan(data, ext, art=False, nested=False, views=None):
         if confirmed is not None:
             item["indices"] = confirmed if len(part) <= remaining else {}
         if views is not None and sum(len(v.get("image", "")) for v in views) < 16 * M:
-            view = preview_page(data, ext, number, media, part[:remaining], item, nested)
+            view = preview_page(
+                data, ext, number, media, part[:remaining], item, nested
+            )
             if view:
                 views.append(view)
         remaining -= len(part)
@@ -1316,7 +1414,10 @@ if __name__ == "__main__":
             resource.setrlimit(resource.RLIMIT_AS, (1500 * M, 1500 * M))
         views = [] if sys.argv[2] == "preview" else None
         result = scan(
-            sys.stdin.buffer.read(32 * M + 1), sys.argv[1], sys.argv[2] == "art", views=views
+            sys.stdin.buffer.read(32 * M + 1),
+            sys.argv[1],
+            sys.argv[2] == "art",
+            views=views,
         )
         print(json.dumps(views if views is not None else result, ensure_ascii=False))
     except Exception:  # noqa: BLE001 - no document details leave this worker

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from evidence import Evidence
-from rules import COMPULSION, FLAGS, A, E, B, S, R, G, validate
+from rules import COMPULSION, FLAGS, A, E, B, S, R, G, validate, analysis_fields
 from strategy import complete
 
 
@@ -49,9 +49,16 @@ class Review(Evidence):
         model=None,
     ):
         validate(answers)
+        if answers.get("scale") == "four-v2":
+            self.version = "2026.12.18.four.2"
+            answers = analysis_fields(answers)
         if not isinstance(observed, Observations) or minimum not in (3, 7, None):
             raise ValueError("请核对观察记录和对照条件")
-        if len(works) > 1:
+        if len(works) > 1 and not (
+            answers.get("scale") == "four-v2"
+            and len(works) <= 32
+            and all(w.get("location") for w in works)
+        ):
             raise ValueError("作品须逐件配对完成时间和帮助情况")
         super().__init__(answers, reports, works, None, model)
         self.obs = observed

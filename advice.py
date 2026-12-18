@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 
-from rules import NAMES, ROOT
+from rules import NAMES, ROOT, analysis_fields, labels_for, automatic
 from strategy import PROMPT as EVIDENCE, packet, normalize, render_prompt
 
 QA = json.loads((ROOT / "qna.json").read_text())
@@ -67,7 +67,7 @@ def chat(instruction, data, picture=""):
             thinking={"type": "disabled"},
             stream=False,
         ),
-        timeout=25,
+        timeout=12 if picture else 25,
         trust_env=False,
     )
     response.raise_for_status()
@@ -158,7 +158,7 @@ PROMPT = """选一组能在家比较的学习表现，按勾选细化。小测�
 
 
 def inspect_evidence(d, reports, works):
-    if not d.get("ai"):
+    if not (automatic(d) or d.get("ai")):
         return None
     try:
         data = packet(d, reports, works)
@@ -180,6 +180,7 @@ def inspect_evidence(d, reports, works):
 
 
 def recommend(d, r, reports, works):
+    enabled = automatic(d) or d.get("ai")
     types = r["types"]
     # Balance both directions and keep new indices pinned to their edition.
     by_type = [[i for i, q in enumerate(QA) if q["for"] == [kind]] for kind in types]
@@ -187,10 +188,11 @@ def recommend(d, r, reports, works):
     r.update(
         qaVersion="six-20261218",
         qa=pool[:4],
-        aiState="未授权" if not d["ai"] else "暂未生成",
+        aiState="未授权" if not enabled else "暂未生成",
     )
-    if not d["ai"]:
+    if not enabled:
         return
+    d = analysis_fields(d)
     signals = {
         NAMES[k]: [v, d.get("detail", {}).get(k, [])]
         for k, v in d["scores"].items()
@@ -207,9 +209,9 @@ def recommend(d, r, reports, works):
         "问答": [[i, QA[i]["q"]] for i in pool],
     }
     try:
-        if d.get("scale") == "four-v1":
+        if d.get("scale") in ("four-v1", "four-v2"):
             body["量表"] = (
-                "1没有和2偶尔都算无，3经常和4严重算有。缺失未知，正向项目高表示强项。"
+                "1、2 档均未达到明显程度，3、4 档为明显。缺失未知。兴趣和互动按喜爱程度或频率理解，不能表述成严重。"
             )
         res = chat(PROMPT, body)
         if res.get("types", types) != types:
@@ -248,8 +250,10 @@ def recommend(d, r, reports, works):
             comparison=[
                 f"{k} "
                 + (
-                    ["", "没有", "偶尔", "经常", "严重"][signals[k][0]]
-                    if d.get("scale") == "four-v1"
+                    labels_for(next(key for key in NAMES if NAMES[key] == k))[
+                        signals[k][0] - 1
+                    ]
+                    if d.get("scale") in ("four-v1", "four-v2")
                     else f"{signals[k][0]} 分"
                 )
                 for k in focus

@@ -3,7 +3,7 @@
 import re
 
 from patterns import differences, effective, select
-from rules import FLAGS, ITEMS, NAMES, W4, W5, grade, quiz_level
+from rules import FLAGS, ITEMS, NAMES, W4, W5, grade, quiz_level, analysis_fields
 
 PROMPT = """逐项独立核对六个候选，允许同时命中。符合一条完整规则填1，否则0。缺条件不推断。只回JSON
 {"注意":0,"2E":0,"边缘":0,"谱系":0,"读写":0,"天赋":0,"delta":@DELTA@}
@@ -103,6 +103,16 @@ def render_prompt(template, item):
         if "数学档" in item and "语文档" in item:
             text.append(
                 "天赋另一路需两科均3档，19项困难明确无，回应协商均有，前五项0。"
+            )
+        if item["四档"] == 2:
+            text = [
+                line.replace("回应或协商无", "回应无").replace(
+                    "19项困难明确无，回应协商均有", "16项困难明确无，对话回应有"
+                )
+                for line in text
+            ]
+            text.append(
+                "启动、分心、收尾各一题，按勾选场景核实。未列的场景不推断，同题不作两次评分。"
             )
         return "\n".join(text + ["指数差原样保留@DELTA@，不混用项间差。"]).replace(
             "@DELTA@", str(item["指数差"])
@@ -208,6 +218,7 @@ def complete(ix):
 
 
 def packet(answers, reports=(), works=(), legacy=None):
+    answers = analysis_fields(answers)
     flags, blocks = report_fields(reports)
     s = answers["scores"]
     out = {NAMES[k]: s[k] for k in ITEMS if type(s.get(k)) is int and 0 <= s[k] <= 10}
@@ -232,11 +243,12 @@ def packet(answers, reports=(), works=(), legacy=None):
         ]
         out["韦氏"] = blocks
         out["总分减90乘项数"] = [sum(ix.values()) - 90 * len(ix) for ix in blocks]
-    if answers.get("scale") == "four-v1":
-        out["四档"] = 1
+    if answers.get("scale") in ("four-v1", "four-v2"):
+        joined = answers["scale"] == "four-v2"
+        out["四档"] = 2 if joined else 1
         if answers.get("attention") == "明确诊断":
             out["已核注意诊断"] = 1
-        diff = differences(effective(s))
+        diff = differences(effective(s), joined=joined)
     else:
         diff = differences(s)
     if diff:

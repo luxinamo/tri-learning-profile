@@ -32,6 +32,40 @@ def number(n, lo, hi):
     return type(n) in (int, float) and lo <= n <= hi
 
 
+REVISION = FORM["revision"]
+TASKS = REVISION["tasks"]
+CONTEXTS = REVISION["contexts"]
+CURRENT = set(ITEMS) - set(REVISION["remove"]) - {key + "Life" for key in TASKS}
+
+
+def labels_for(key):
+    group = (
+        "logic"
+        if key == "logic"
+        else ("frequency" if key in REVISION["frequency"] else "difficulty")
+    )
+    return REVISION["labels"][group]
+
+
+def analysis_fields(d):
+    """Expand task contexts only in memory. Never synthesize a rating for an omitted context."""
+    if d.get("scale") != "four-v2":
+        return d
+    scores, choices = d["scores"].copy(), d.get("detail", {}).copy()
+    for key in TASKS:
+        selected = choices.pop(key, [])
+        value = scores[key]
+        for dest, label in zip((key, key + "Life"), CONTEXTS):
+            scores[dest] = value if not selected or label in selected else None
+    for key in REVISION["remove"]:
+        scores[key] = None
+    return dict(d, scores={k: scores[k] for k in ITEMS}, detail=choices)
+
+
+def automatic(d):
+    return d.get("scale") == "four-v2" and d.get("accept") is True
+
+
 def validate(d):
     need(isinstance(d, dict), "请重新检查答卷。")
     known = set(OPT) - {"grades"} | {
@@ -108,23 +142,41 @@ def validate(d):
         need(d["high"] >= d["low"], "请检查最高和最低指数。")
     if "solo" in d:
         need(d["solo"] in ("独立完成", "有人帮助", "不清楚", ""), "请核对作品说明。")
-    need(
-        d.get("accept") is True
-        and type(d.get("ai")) is bool
-        and type(d.get("imageConsent", False)) is bool,
-        "请确认授权。",
-    )
+    joined = d.get("scale") == "four-v2"
+    if joined:
+        need(
+            automatic(d) and "ai" not in d and "imageConsent" not in d,
+            "请确认答卷及材料用途。",
+        )
+        need(
+            all(d.get(k) for k in ("sex", "grade", "dob", "minutes")),
+            "请补全基本信息和学习时长。",
+        )
+        need(1 <= len(d.get("goals", [])) <= 2, "家庭期望请选择 1～2 项。")
+        sources = d.get("sources", [])
+        need(
+            sources and (OPT["sources"][-1] not in sources or len(sources) == 1),
+            "请核对已有评估。",
+        )
+    else:
+        need(
+            d.get("accept") is True
+            and type(d.get("ai")) is bool
+            and type(d.get("imageConsent", False)) is bool,
+            "请确认授权。",
+        )
+    expected = CURRENT if joined else set(ITEMS)
     s = d.get("scores")
     o = d.get("detail", {})
     need(
         type(s) is dict
-        and set(s) == set(ITEMS)
+        and set(s) == expected
         and type(o) is dict
-        and set(o) <= set(ITEMS),
+        and set(o) <= expected,
         "请逐项选择评分或不清楚。",
     )
     four = "scale" in d
-    need(not four or d["scale"] == "four-v1", "未知的问卷版本。")
+    need(not four or joined or d["scale"] == "four-v1", "未知的问卷版本。")
     for k, v in s.items():
         if four:
             need(
@@ -137,9 +189,18 @@ def validate(d):
                 "评分应为 0～10 或不清楚。",
             )
         a = o.get(k, [])
+        task = joined and k in TASKS
+        options = CONTEXTS if task else ITEMS[k]["choices"]
+        if joined and options and v in (3, 4):
+            need(
+                a,
+                "请选择学习任务、生活任务或两项都选。"
+                if task
+                else "请勾选符合的表现。",
+            )
         need(
             type(a) is list
-            and all(j in ITEMS[k]["choices"] for j in a)
+            and all(j in options for j in a)
             and len(set(a)) == len(a)
             and (not a or v is not None and v >= (3 if four else 1)),
             "请核对评分中的表现选项。",

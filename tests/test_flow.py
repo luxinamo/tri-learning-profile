@@ -722,3 +722,203 @@ def test_no_obsolete_home_panel():
     script = (app.ROOT / "static/app.js").read_text()
     for word in ("退出并移除此设备", "更换设备", "一次性链接", "演示用户", "restore=", "api('transfer')"):
         assert word not in script
+
+
+def current_form():
+    from rules import CURRENT
+
+    a = answer()
+    a.pop("ai")
+    a.update(
+        scale="four-v2",
+        scores=dict.fromkeys(CURRENT, 1),
+        goals=OPT["goals"][:1],
+        sources=[OPT["sources"][-1]],
+        dob=f"{app.date.today().year - 10}-01-01",
+        sex="女",
+        grade="四年级",
+        minutes=120,
+    )
+    return a
+
+
+def test_current_choices_and_evidence():
+    from rules import analysis_fields
+    from strategy import packet, render_prompt, PROMPT
+
+    a = current_form()
+    assert len(a["scores"]) == 21
+    for key in ["sex", "grade", "dob", "minutes", "goals", "sources", "accept"]:
+        with pytest.raises(ValueError):
+            validate({k: v for k, v in a.items() if k != key})
+    for bad in [
+        dict(goals=OPT["goals"][:3]),
+        dict(sources=OPT["sources"]),
+        dict(goals=[]),
+        dict(ai=True),
+    ]:
+        with pytest.raises(ValueError):
+            validate(dict(a, **bad))
+    for bad in [
+        dict(sex="888"),
+        dict(grade="55555"),
+        dict(grade="高一"),
+        dict(minutes=33333),
+        dict(minutes=90),
+        dict(hours=1),
+        dict(dob=f"{app.date.today().year}-01-01"),
+    ]:
+        with pytest.raises(ValueError):
+            app.check_identity(dict(a, **bad))
+    for h in range(1, 7):
+        app.check_identity(dict(a, minutes=h * 60))
+    for k in ["start", "focus", "finish", "logic"]:
+        a["scores"][k] = 4
+        with pytest.raises(ValueError):
+            validate(a)
+        a["detail"][k] = ["生活任务"] if k != "logic" else ["数独"]
+    a["goals"] = OPT["goals"][:2]
+    a["detail"]["finish"].append("学习任务")
+    validate(a)
+    fields = analysis_fields(a)
+    assert fields["scores"]["focus"] is None and fields["scores"]["focusLife"] == 4
+    assert fields["scores"]["finish"] == fields["scores"]["finishLife"] == 4
+    assert len(a["scores"]) == 21
+    result = classify(a)
+    assert not any("减生活" in k for k in result["patterns"])
+    assert result["steps"]["explicitAttention"]
+    m = packet(a)
+    assert m["生活分心"] == 4 and "学习分心" not in m
+    assert "协商" not in render_prompt(PROMPT, m)
+    a["scores"]["negotiate"] = 3
+    with pytest.raises(ValueError):
+        validate(a)
+
+
+def test_recent_list_and_same_scope(monkeypatch, tmp_path):
+    with app.db() as src, app.sqlite3.connect(tmp_path / "vault.sqlite") as dest:
+        src.backup(dest)
+    monkeypatch.setattr(app, "HOME", tmp_path)
+    monkeypatch.setattr(
+        app,
+        "verify_teacher",
+        lambda req, login: (
+            "staff",
+            dict(login=login, name=login, epoch=1, browser="test"),
+        ),
+    )
+    day, end = app.shanghai_day()
+    with app.db() as c:
+        c.execute("delete from records")
+        c.execute(
+            "insert into owners values(?,?,?,?)",
+            ("survey-v5:P001", "a", "b", app.seal("P001")),
+        )
+    t = client()
+    post(t, "teacher", dict(login="测试教师"))
+    q = dict(teacher=True, recent=True)
+    assert post(t, "history", q)["rows"] == []
+    post(client(), "history", q, 401)
+    post(t, "history", dict(q, phone="19900000001"), 422)
+    pay = app.seal(dict(result={"types": ["2E"]}, simulation={"example": 1}))
+    for count in (0, 170, 199, 200, 201, 350):
+        with app.db() as c:
+            c.execute("delete from records")
+            c.executemany(
+                "insert into records values (?,?,?,?)",
+                [
+                    (str(i), "survey-v5:P001", day - 1 if i < 0 else day, pay)
+                    for i in range(-240, count)
+                ],
+            )
+        r = post(t, "history", q)["rows"]
+        expected = list(range(count - 1, -241, -1))[: max(count, 200)]
+        assert [int(z["id"]) for z in r] == expected
+        assert all(z["simulated"] for z in r)
+        assert post(t, "read", dict(q, id=str(expected[-1])))["simulation"]
+        post(t, "read", dict(q, id=str(expected[-1] - 1)), 404)
+        assert len(post(t, "history", dict(teacher=True, today=True))["rows"]) == count
+    assert post(t, "read", dict(teacher=True, code="P001", id="-1"))["name"] == "P001"
+    post(t, "read", dict(teacher=True, code="P002", id="-1"), 404)
+
+
+def test_multipage_art_submission(monkeypatch):
+    from strategy import packet
+    from base64 import b64decode
+
+    parent = client()
+    post(parent, "enter", dict(phone="19900000875", nickname="画画"))
+    a = current_form()
+    a.update(solo="独立完成", artTime=35)
+    pages = [
+        Image.new("RGB", (110, 100), color) for color in ("white", "black", "gray")
+    ]
+    fp = io.BytesIO()
+    pages[0].save(fp, "PDF", save_all=True, append_images=pages[1:])
+    calls = []
+
+    def fake(pic):
+        r = Image.open(io.BytesIO(b64decode(pic))).getpixel((20, 20))[0]
+        calls.append(r)
+        if r > 225:
+            return {}
+        return dict(valid=True, complexity=8 if r > 25 else 2, detail=9, features=[])
+
+    monkeypatch.setattr(app, "artwork", fake)
+    inp = dict(guardian="true", kind="art", scale="four-v2")
+    ref = parent.post(
+        app.API + "file", data=inp, files={"file": ("test.pdf", fp.getvalue())}
+    )
+    assert ref.status_code == 200 and len(calls) == 3
+    assert "complexity" not in ref.text
+    saved = []
+
+    def model(prompt, data):
+        saved.append(data)
+        raise ValueError
+
+    monkeypatch.setattr(advice, "chat", model)
+    body = dict(requestId=uuid.uuid4().hex, answers=a, files=[ref.json()["id"]])
+    record = post(parent, "submit", body)
+    assert post(parent, "submit", body) == record
+    assert len(saved) == 2 and saved[0]["作品复杂和细节"] == [[2, 9], [8, 9]]
+    r = post(parent, "read", record)
+    assert r["answers"] == a and "works" not in r and "result" not in r
+    with app.db() as c:
+        y = app.unseal(
+            c.execute(
+                "select payload from records where id=?", (record["id"],)
+            ).fetchone()[0]
+        )
+    assert y["result"]["steps"]["art"]
+    assert [p["location"] for p in y["works"]] == ["第 2 页", "第 3 页"]
+    assert packet(a, [], y["works"]) == saved[0]
+    y["works"][1]["detail"] = 3
+    assert not classify(a, works=y["works"])["art"]
+    post(parent, "remove", record)
+
+
+def test_art_word_and_archive_order(monkeypatch):
+    doc = io.BytesIO()
+    with zipfile.ZipFile(doc, "w") as zf:
+        zf.writestr(
+            "word/document.xml",
+            '<doc xmlns:r="urn:r"><blip r:embed="two"/><blip r:embed="one"/></doc>',
+        )
+        zf.writestr(
+            "word/_rels/document.xml.rels",
+            '<rels><r Id="one" Type="a/image" Target="media/1.png"/><r Id="two" Type="a/image" Target="media/2.png"/></rels>',
+        )
+        for i in (1, 2, 3):
+            pic = io.BytesIO()
+            Image.new("RGB", (15 * i, 12)).save(pic, "PNG")
+            zf.writestr(f"word/media/{i}.png", pic.getvalue())
+    from base64 import b64decode
+
+    def inspect(pic):
+        return {"width": Image.open(io.BytesIO(b64decode(pic))).width}
+
+    monkeypatch.setattr(app, "artwork", inspect)
+    result = app.process(z("两图.docx", doc.getvalue()), "zip", "art", True)
+    assert [x["width"] for x in result] == [30, 15]
+    assert [x["location"] for x in result] == ["文件 1 · 图片 1", "文件 1 · 图片 2"]

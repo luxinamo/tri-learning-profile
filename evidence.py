@@ -1,7 +1,7 @@
 """Find evidence in the agreed order. Never consult a previous group or a target."""
 
 from patterns import effective, EXEC, MEMORY, ORDER, differences, joint, select
-from rules import FLAGS, NAMES, A, B, E, G, R, S, grade, need, quiz_level
+from rules import FLAGS, NAMES, A, B, E, G, R, S, grade, need, quiz_level, labels_for
 from strategy import LEGACY, complete, manual_pair, model_types, report_fields
 
 
@@ -36,10 +36,11 @@ class Evidence:
             self.notes.append(
                 "最高和最低项未能配对到同一版韦氏的两项主指数。请核对名称和分数。"
             )
-        self.four = form.get("scale") == "four-v1"
+        self.joined = form.get("scale") == "four-v2"
+        self.four = self.joined or form.get("scale") == "four-v1"
         self.unit = " 档" if self.four else " 分"
         self.values = effective(self.s) if self.four else self.s
-        self.diff = differences(self.values)
+        self.diff = differences(self.values, joined=self.joined)
         self.patterns = joint(self.values, self.diff, four=self.four)
         spans = [[min(x.values()), max(x.values())] for x in self.blocks]
         self.audit = dict(
@@ -86,7 +87,7 @@ class Evidence:
         if self.four:
             labels = ("没有", "偶尔", "经常", "严重")
             return "、".join(
-                f"{NAMES[k]}选了“{labels[self.s[k] - 1]}”"
+                f"{NAMES[k]}选了“{(labels_for(k) if self.joined else labels)[self.s[k] - 1]}”"
                 for k in keys
                 if self.s[k] is not None
             )
@@ -476,7 +477,7 @@ class Evidence:
         small = (
             all(self.low(k) for k in weak)
             and self.high("talk", 6)
-            and self.high("negotiate", 6)
+            and (self.joined or self.high("negotiate", 6))
         )
         if self.legacy is not None:
             from patterns import NINE
@@ -493,7 +494,9 @@ class Evidence:
             self.cite(
                 G,
                 "两科高分且未见明显困难",
-                weak + ["talk", "negotiate"] if self.legacy is None else NINE,
+                weak + (["talk"] if self.joined else ["talk", "negotiate"])
+                if self.legacy is None
+                else NINE,
                 other=["math", "chinese"],
             )
         return ok, (
@@ -535,7 +538,7 @@ class Evidence:
             trace.append("把同样难度的计算分成两段，看看休息后正确率有没有恢复。")
         if self.has("forget", "遗失物品") and not self.has("forget", "常忘记所学"):
             self.notes.append("勾选了物品遗失，不能直接推断学过的内容记不住。")
-        if sum(v is None for v in self.s.values()) >= 8:
+        if sum(v is None for v in self.s.values()) - int(self.joined) >= 8:
             self.notes.append("多项表现尚不清楚，可以补充一次具体任务的表现。")
         if (self.high("focus") or self.high("focusLife")) and A not in tags:
             self.notes.append("注意维持困难仍需支持，教学分组未把它另列一项。")

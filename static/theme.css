@@ -14,7 +14,7 @@ p{line-height:1.75;text-wrap:pretty}
 p+p{margin-top:10px}
 small,.muted{color:var(--muted);font-size:14px;font-weight:400}
 a,summary{color:var(--action);text-underline-offset:4px}
-button,input{color:inherit;font:inherit;accent-color:var(--action);min-width:0}
+button,input,select{color:inherit;font:inherit;accent-color:var(--action);min-width:0}
 button,summary,label:has(input:is([type=checkbox],[type=radio])){cursor:pointer}
 button{background:none;color:var(--action);border:0;font-weight:550;line-height:1.4;min-height:44px;padding:9px 16px;border-radius:8px;transition:background .15s}
 button:disabled{color:var(--muted);cursor:default}
@@ -23,10 +23,9 @@ button.primary,.scale input:checked+span{background:var(--action);color:var(--pa
 button.primary:hover{background:color-mix(in srgb,var(--action),var(--ink) 18%)}
 .outline{box-shadow:inset 0 0 0 1px var(--line)}
 .danger{color:var(--danger);padding-inline:0;margin-top:36px}
-input:not([type=radio],[type=checkbox],[type=file]){display:block;width:100%;min-width:0;height:46px;margin-top:7px;border:1px solid var(--strong);border-radius:7px;padding:6px 12px;background:var(--page);font-weight:400;font-size:16px}
+select,input:not([type=radio],[type=checkbox],[type=file]){display:block;width:100%;min-width:0;height:46px;margin-top:7px;border:1px solid var(--strong);border-radius:7px;padding:6px 12px;background:var(--page);font-weight:400;font-size:16px}
 input::placeholder{color:var(--muted);opacity:.85}
 input:is([type=checkbox],[type=radio]){width:17px;height:17px;flex:none;margin:0}
-input[type=date]{appearance:none}
 .wrap{width:min(1100px,94%);margin-inline:auto}
 header{background:var(--page);border-bottom:1px solid var(--line)}
 .bar,nav,.line,.actions,.search,.scoreline{display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -81,7 +80,13 @@ main{padding:32px 0 64px}
 .chapter h2 svg{width:22px;height:22px;stroke:var(--action);stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;fill:none}
 .chapter>p{margin:0 0 14px;color:var(--muted);font-size:14px}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-.identity{grid-template-columns:1fr .68fr 1.3fr}
+.identity{grid-template-columns:1.75fr .75fr 1.2fr;align-items:end}
+.birth>div{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:6px}
+select{cursor:pointer}
+select:disabled{background:var(--soft);color:var(--muted)}
+select:has(option[value=""]:checked){color:var(--muted)}
+select option{color:var(--ink)}
+.studyTime>.options{grid-template-columns:repeat(6,1fr)}
 .grid label,.chapter>label:not(.drop,.check),legend{font-size:15px;font-weight:550}
 fieldset{padding:0;margin:0;min-width:0;border:none}
 legend{padding:0;max-width:100%}
@@ -97,6 +102,7 @@ fieldset+.grid{display:grid}
 .options label:has(:checked),.parts label:has(:checked){color:var(--action);background:var(--accent);box-shadow:inset 0 0 0 1px var(--action);font-weight:550}
 .q-goals{margin:24px 0}
 .q-goals label{padding:16px}
+.q-goals label:has(:disabled){color:var(--muted);cursor:default;box-shadow:none;background:transparent}
 .q-goals .options{margin-top:20px;gap:12px}
 @media(min-width:861px){
  .question:not(.q-goals,.q-attention,.q-sources){display:flow-root}
@@ -138,7 +144,7 @@ details>.grid{margin-top:12px}
 .portraitText{padding:0 26px 24px}
 .portraitText h2{font-size:28px;color:white}
 .portraitText strong{color:#79ecdb;font-weight:550}
-.portraitText p{color:#e6f4fc;margin-top:12px}
+.portraitText p{color:#e6f4fc;margin-top:12px;white-space:pre-line;line-height:1.82}
 .portraitText p+p{padding-top:13px;border-top:1px solid #91ced738;color:#c6dde9}
 .stage .art{max-width:310px}
 .lookup,.teacherRecord{max-width:1100px}
@@ -245,8 +251,9 @@ dd{text-align:right}
  .progress button:not(:last-child)::after{margin:0 3px}
  .progress [aria-current] b{display:block;font-size:14px;white-space:nowrap}
  .grid{gap:12px}
- .identity{grid-template-columns:1.35fr 1fr}
- .identity label:last-child{grid-column:1/-1}
+ .identity{grid-template-columns:.8fr 1.3fr}
+ .identity .birth{grid-column:1/-1}
+ .studyTime .options{grid-template-columns:repeat(3,minmax(0,1fr))}
  .options.n6,.options.n4{grid-template-columns:repeat(2,minmax(0,1fr))}
  .options label,.parts label{padding:10px;gap:7px}
  .rating legend{float:none;width:100%;padding:0 0 10px;line-height:1.6}
@@ -299,13 +306,14 @@ dd{text-align:right}
  .scale{gap:3px}
  .scale span{font-size:13px}
  .options.n4,.options.n6{grid-template-columns:1fr}
+ .studyTime .options{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .identity select{padding-inline:5px}
  .search button{padding-inline:8px}
 }
 @media(prefers-reduced-motion:reduce){button{transition:none}}
 .recordRoles{margin-top:12px}
 .result h2:last-child{margin-bottom:0}
 .result h2:has(+p){margin-bottom:10px}
-input[type=date]:not([value=""]){color:var(--ink)}
 @media(max-width:760px){
  .progress [aria-current] b{display:none}
  .progress button:not(:last-child){flex:1 1 0}
@@ -318,8 +326,20 @@ input[type=date]:not([value=""]){color:var(--ink)}
  .row{grid-template-columns:1fr 1.25fr 1.9fr 105px}
  .familyRows .row{grid-template-columns:1fr 1fr 105px}
 }
-input[type=date][value=""]:not(:focus)::-webkit-date-and-time-value{color:transparent}
-input[type=date][value=""]:not(:focus)::-webkit-datetime-edit{opacity:0}
 .rating legend{padding-left:26px;text-indent:-26px}
 .rating legend span{text-indent:0}
 #survey>.check{margin-top:22px}
+.simMark{display:inline-block;margin-left:9px;font-size:13px;color:var(--warn);background:var(--warm);border-radius:4px;padding:2px 6px;white-space:nowrap}
+.recordTitle+p .simMark{margin-left:0}
+.scoreline strong{text-align:right}
+#search input::-webkit-search-cancel-button{display:none}
+@media(max-width:860px){
+ .birth>div{max-width:460px}
+}
+@media(max-width:560px){
+ .search{display:grid;grid-template-columns:minmax(0,1fr) auto}
+ #search input{padding-left:9px;padding-right:36px}
+ #search input::placeholder{font-size:14px}
+ #clearPhone{width:36px}
+ .daily small{margin-left:4px}
+}
