@@ -26,9 +26,18 @@ from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-from advice import QA, artwork, credential, recommend
+from advice import artwork, credential, recommend
 from roles import ROLES, cards, guide, names
 from rules import FORM, ROOT, classify, need, validate, valid_minutes
+from speech_guard import permits_script
+from speech_gen import (
+    PARA_INDEX,
+    SCRIPT_VERSION,
+    catalog_view,
+    evaluate_student_script,
+    hydrate_script,
+    type_script_view,
+)
 from strategy import diagnosis_labels
 
 BASE = "/learning-profile/"
@@ -73,7 +82,21 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None)
 pool = threading.BoundedSemaphore(2)
 preview_pool = threading.BoundedSemaphore(2)
+script_locks_guard = threading.Lock()
+script_locks: dict[str, threading.Lock] = {}
 MB = 1024**2
+
+
+def script_lock(record_id):
+    with script_locks_guard:
+        lock = script_locks.get(record_id)
+        if lock is None:
+            if len(script_locks) > 512:
+                for k in [k for k, v in script_locks.items() if not v.locked()]:
+                    script_locks.pop(k, None)
+            lock = threading.Lock()
+            script_locks[record_id] = lock
+        return lock
 
 
 def stamp():
@@ -136,6 +159,9 @@ def initialize():
     CREATE INDEX IF NOT EXISTS recent_time ON records(at);
     CREATE TABLE IF NOT EXISTS limits(bucket TEXT PRIMARY KEY, n INTEGER, expires INTEGER);
     CREATE TABLE IF NOT EXISTS events(at INTEGER, who TEXT, op TEXT, target TEXT);
+    CREATE TABLE IF NOT EXISTS scripts(record_id TEXT PRIMARY KEY, version TEXT NOT NULL, at INTEGER NOT NULL, payload BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS speech_votes(para_id TEXT NOT NULL, teacher_id TEXT NOT NULL, vote INTEGER NOT NULL CHECK(vote IN (1, -1)), at INTEGER NOT NULL, PRIMARY KEY(para_id, teacher_id));
+    CREATE INDEX IF NOT EXISTS speech_votes_para ON speech_votes(para_id);
         """)
         c.execute("BEGIN IMMEDIATE")
         migrate_contacts(c)
@@ -185,6 +211,7 @@ def clean():
             c.execute("DELETE FROM " + table + " WHERE expires<=?", (stamp(),))
         c.execute("DELETE FROM docs WHERE entry IS NULL AND at<?", (stamp() - 86400,))
         c.execute("DELETE FROM events WHERE at<?", (stamp() - 180 * 86400,))
+        c.execute("DELETE FROM scripts WHERE record_id NOT IN (SELECT id FROM records)")
         c.execute(
             "DELETE FROM owners WHERE id NOT IN (SELECT owner FROM devices UNION SELECT owner FROM records "
             "UNION SELECT owner FROM docs UNION SELECT subject FROM sessions WHERE role='parent')"
@@ -654,18 +681,88 @@ def resume(req: Request, role: str):
     return resp
 
 
-@app.post(API + "qna")
-def teacher_qna(req: Request):
-    teacher_id, _ = who(req, "teacher")
-    audit(teacher_id, "qna", "library")
-    return QA
+def vote_stats(teacher_id, para_ids=None):
+    voter = digest("vote:" + teacher_id)
+    with db() as c:
+        if para_ids is None:
+            rows = c.execute(
+                "SELECT para_id, "
+                "SUM(CASE WHEN vote=1 THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN vote=-1 THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN teacher_id=? THEN vote ELSE 0 END) "
+                "FROM speech_votes GROUP BY para_id",
+                (voter,),
+            ).fetchall()
+        else:
+            ids = list(dict.fromkeys(para_ids))
+            if not ids:
+                return {}
+            q = ",".join("?" * len(ids))
+            rows = c.execute(
+                "SELECT para_id, "
+                "SUM(CASE WHEN vote=1 THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN vote=-1 THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN teacher_id=? THEN vote ELSE 0 END) "
+                f"FROM speech_votes WHERE para_id IN ({q}) GROUP BY para_id",
+                (voter, *ids),
+            ).fetchall()
+    return {
+        r[0]: {"up": int(r[1] or 0), "down": int(r[2] or 0), "mine": int(r[3] or 0)}
+        for r in rows
+    }
+
+
+def cached_script(record_id):
+    with db() as c:
+        row = c.execute(
+            "SELECT version, payload FROM scripts WHERE record_id=?",
+            (record_id,),
+        ).fetchone()
+    if not row or row["version"] != SCRIPT_VERSION:
+        return None
+    try:
+        return unseal(row["payload"])
+    except Exception:
+        return None
 
 
 @app.post(API + "guide")
 def teacher_guide(req: Request):
     ident, _ = who(req, "teacher")
     audit(ident, "guide", "roles")
-    return guide()
+    return guide(votes=vote_stats(ident))
+
+
+@app.post(API + "speeches")
+def teacher_speeches(req: Request):
+    ident, _ = who(req, "teacher")
+    audit(ident, "speeches", "catalog")
+    return catalog_view(votes=vote_stats(ident))
+
+
+@app.post(API + "speech-vote")
+def speech_vote(req: Request, d: dict):
+    ident, _ = who(req, "teacher")
+    rate(req, "speech-vote", 600, subject=ident)
+    pid = d.get("paraId")
+    vote = d.get("vote")
+    need(type(pid) is str and pid in PARA_INDEX, "未找到该话术段落。")
+    need(type(vote) is int and vote in (-1, 0, 1), "请检查评价选项。")
+    voter = digest("vote:" + ident)
+    with db() as c:
+        if vote == 0:
+            c.execute(
+                "DELETE FROM speech_votes WHERE para_id=? AND teacher_id=?",
+                (pid, voter),
+            )
+        else:
+            c.execute(
+                "INSERT INTO speech_votes(para_id, teacher_id, vote, at) VALUES(?,?,?,?) "
+                "ON CONFLICT(para_id, teacher_id) DO UPDATE SET vote=excluded.vote, at=excluded.at",
+                (pid, voter, vote, stamp()),
+            )
+    stats = vote_stats(ident, [pid]).get(pid, {"up": 0, "down": 0, "mine": 0})
+    return {"paraId": pid, **stats}
 
 
 def teacher_view(d):
@@ -1236,7 +1333,74 @@ def read(req: Request, d: dict):
     if not staff:
         require_role_view(req, saved=True)
         r = family_record(r)
-    return dict(**r, at=row["at"], name=unseal(row["name"]), id=row["id"])
+        return dict(**r, at=row["at"], name=unseal(row["name"]), id=row["id"])
+    # Teacher-only speech payload: Part 1 type scripts (immediate) + cached Part 2 if ready.
+    stored = cached_script(row["id"])
+    votes = vote_stats(whoid)
+    type_scripts = type_script_view(r["result"]["types"], votes=votes)
+    can_generate = permits_script(r)
+    student_script = hydrate_script(stored, votes) if stored is not None else None
+    return dict(
+        **r,
+        at=row["at"],
+        name=unseal(row["name"]),
+        id=row["id"],
+        typeScripts=type_scripts,
+        studentScript=student_script,
+        studentScriptPending=(can_generate and student_script is None),
+    )
+
+
+@app.post(API + "script")
+def teacher_script(req: Request, d: dict):
+    check(teacher_view(d), 403, "请登录教师查询站。")
+    whoid, _ = who(req, "teacher")
+    scope = listing_scope(d)
+    need(type(d.get("id")) is str, "请检查记录编号。")
+    regenerate = d.get("regenerate") is True
+    with db() as c:
+        sql = "SELECT o.phone,o.name,r.* FROM records r JOIN owners o ON r.owner=o.id WHERE r.id=?"
+        params = (d["id"],)
+        if scope:
+            window, args = record_window(scope, d.get("code"))
+            sql += " AND r.rowid IN (" + window + ")"
+            params += args
+        row = c.execute(sql, params).fetchone()
+        if scope:
+            allowed = row is not None
+        else:
+            allowed = row and row["phone"] == phone(d.get("phone"))
+        check(allowed, 404, "未找到该记录。")
+        record_id = row["id"]
+        record_data = unseal(row["payload"])
+
+    if not regenerate:
+        stored = cached_script(record_id)
+        if stored is not None:
+            return hydrate_script(stored, vote_stats(whoid))
+
+    if not permits_script(record_data):
+        return {"supported": False, "version": SCRIPT_VERSION, "items": []}
+
+    rate(req, "script", 60, subject=whoid)
+    with script_lock(record_id):
+        if not regenerate:
+            stored = cached_script(record_id)
+            if stored is not None:
+                return hydrate_script(stored, vote_stats(whoid))
+        try:
+            generated = evaluate_student_script(record_data)
+        except Exception:
+            logger.exception("本生话术生成失败 record_id=%s", record_id)
+            raise HTTPException(503, "本生话术暂时无法生成，请稍后重试。")
+        with db() as c:
+            c.execute(
+                "INSERT INTO scripts(record_id, version, at, payload) VALUES(?,?,?,?) "
+                "ON CONFLICT(record_id) DO UPDATE SET version=excluded.version, at=excluded.at, payload=excluded.payload",
+                (record_id, SCRIPT_VERSION, stamp(), seal(generated)),
+            )
+    audit(whoid, "script", record_id)
+    return hydrate_script(generated, vote_stats(whoid))
 
 
 def render_file(record, file_row, request, actor, staff, viewing, thumb, preview):
@@ -1293,5 +1457,6 @@ def remove(req: Request, d: dict):
             record and on_origin(req, c, sub, unseal(record[0])), 404, "未找到该记录。"
         )
         c.execute("DELETE FROM docs WHERE entry=? AND owner=?", (d["id"], sub))
+        c.execute("DELETE FROM scripts WHERE record_id=?", (d["id"],))
         c.execute("DELETE FROM records WHERE id=? AND owner=?", (d["id"], sub))
     return {}

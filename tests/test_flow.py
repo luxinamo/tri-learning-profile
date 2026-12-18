@@ -242,7 +242,8 @@ def test_full(monkeypatch):
     assert set(summary["latest"][0]) == {"name", "theme", "scene", "story", "practice"}
     assert "types" not in post(c, "history")["rows"][0]
     assert all("parts" not in f for f in parent_result["files"])
-    post(c, "qna", {"teacher": True}, 401)
+    post(c, "speeches", {"teacher": True}, 401)
+    post(c, "qna", {"teacher": True}, 404)
     post(c2, "enter", login)
     assert post(c2, "history") == summary
     remote = post(c2, "read", dict(id=i))
@@ -300,7 +301,9 @@ def test_full(monkeypatch):
     assert len(teacher_result["steps"]["checks"]) == 6
     assert list(teacher_result["steps"]["support"]) == ["2E"]
     assert teacher_result["types"] == ["2E"] and teacher_result["evidence"]
-    assert post(teacher, "qna") == advice.QA
+    catalog = post(teacher, "speeches")
+    assert catalog["entries"] and catalog["canonicalCount"] >= 500
+    assert post(teacher, "qna", code=404) or True
     b = teacher.post(app.API + "read", json=dict(search, id=i, file=key))
     assert b.content == bundle
     post(teacher, "read", dict(search, id=i, phone="19900000002"), 404)
@@ -338,11 +341,11 @@ def test_full(monkeypatch):
         with app.db() as conn:
             conn.execute("DELETE FROM records WHERE id IN ('first','last','before','after')")
     data["blocked"] = True
-    post(teacher, "qna", code=403)
+    post(teacher, "speeches", code=403)
     post(teacher, "history", search, 403)
     post(teacher, "history", today, 403)
     data.update(blocked=False, epoch=2)
-    post(teacher, "qna", code=403)
+    post(teacher, "speeches", code=403)
     post(teacher, "read", dict(search, id=i), 403)
     post(c, "remove", dict(id=i))
     assert not post(c2, "history")["rows"]
@@ -455,21 +458,30 @@ def test_advice_questions_and_safety(monkeypatch):
             assert "plan" not in r
 
 
-def test_qna_public_boundary():
+def test_speech_library_public_boundary():
     c = client()
-    for name in ("qna_sources.json", "QNA.md", "build_qna.py"):
+    for name in ("qna_sources.json", "QNA.md", "build_qna.py", "entries.json", "tags.json", "type_scripts.json", "speech_audit.json"):
         assert c.get(app.BASE + "assets/" + name).status_code == 404
-    assert c.get(app.BASE + "tools/qna_sources.json").status_code == 404
+    assert c.get(app.BASE + "tools/speech_audit.json").status_code == 404
+    assert c.get(app.BASE + "tools/build_speech_library.py").status_code == 404
     for path in (
         "assets/qna.json",
         "static/qna.json",
         "qna.json",
         "assets/logo.svg",
         "QNA.md",
+        "speech_library/entries.json",
+        "speech_library/tags.json",
+        "speech_library/type_scripts.json",
     ):
         assert c.get(app.BASE + path).status_code == 404
-    post(c, "qna", code=401)
+    post(c, "qna", code=404)
+    post(c, "speeches", code=401)
+    post(c, "speech-vote", {"paraId": "C002:0", "vote": 1}, code=401)
+    post(c, "script", {"teacher": True, "id": "missing"}, code=401)
     assert not (app.ROOT / "static/qna.json").exists()
+    assert not (app.ROOT / "qna.json").exists()
+    assert not (app.ROOT / "QNA.md").exists()
 
 
 def test_entry_brand_and_motion():
@@ -484,7 +496,8 @@ def test_entry_brand_and_motion():
     assert c.get(app.BASE + "assets/map.svg").status_code == 200
     post(c, "enter", {"phone": "19900000009", "nickname": " "}, code=422)
     post(c, "enter", {"phone": "19900000009", "nickname": "样例"})
-    post(c, "qna", code=401)
+    post(c, "speeches", code=401)
+    post(c, "speech-vote", {"paraId": "C002:0", "vote": 1}, code=401)
     with pytest.raises(ValueError):
         validate(dict(answer(), accept=False))
 
@@ -538,7 +551,7 @@ def test_teacher_can_start_at_assessment_site(teacher_service):
     post(c, "history", {"teacher": True, "recent": True})
     assert calls == [("login", request), ("verify", request), ("verify", request)]
     reply["teacher"]["epoch"] = reply["principal"]["epoch"] = 2
-    post(c, "qna", code=403)
+    post(c, "speeches", code=403)
     reply["teacher"]["epoch"] = reply["principal"]["epoch"] = 1
     reply["teacher"]["stuhub_teacher_id"] = 16
     reply["principal"]["subject"] = "stuhub:16"
@@ -669,7 +682,7 @@ def test_verified_local_teacher_and_revocation(monkeypatch):
     login_reply = post(c, "teacher", login)
     assert login_reply["name"] == "lux" and login_reply["roleNames"]["2E"] == "驯兽师"
     assert app.teacher_subject("lux", local) == "local:pie:" + local["pie_teacher_id"]
-    assert post(c, "qna") == advice.QA
+    assert post(c, "speeches")["entries"]
     search = dict(teacher=True, phone="19900009998")
     assert not post(c, "history", search)["rows"]
     for change in [
@@ -682,13 +695,13 @@ def test_verified_local_teacher_and_revocation(monkeypatch):
         dict(name="another"),
     ]:
         response = teacher_reply({**local, **change})
-        post(c, "qna", code=403)
+        post(c, "speeches", code=403)
         post(c, "history", search, 403)
     response = teacher_reply(local)
     c.cookies.set("pie_web_browser", "d" * 43)
     post(c, "history", search, 403)
     post(c, "exit", {"teacher": True})
-    post(c, "qna", code=401)
+    post(c, "speeches", code=401)
 
 
 def test_local_name_or_malformed_proof_insufficient():
@@ -748,7 +761,7 @@ def test_retired_demo_numbers_and_directory(monkeypatch):
     with app.db() as db:
         assert db.execute("SELECT COUNT(*) FROM owners").fetchone()[0] == before
     assert "rows" in post(c, "history", dict(teacher=True, today=True))
-    assert post(c, "qna")
+    assert post(c, "speeches")["entries"]
 
 
 def test_retired_tabs_cannot_use_or_logout_family_session():
@@ -1127,6 +1140,10 @@ def test_guide_and_report_inventory(monkeypatch):
     for item in guide:
         assert item["criteria"] and item["story"] == ROLES[item["type"]][3]
         assert item["scene"] == ROLES[item["type"]][1]
+        secs = item["script"]["sections"]
+        assert [s["key"] for s in secs] == ["traits", "schoolMismatch", "approach"]
+        assert all(len(s["paragraphs"]) >= 3 for s in secs)
+        assert all({"id", "text", "entryId", "paraIndex", "up", "down", "mine"} <= set(p) for s in secs for p in s["paragraphs"])
     staff["epoch"] = 2
     post(teacher, "guide", {}, 403)
 
@@ -1996,3 +2013,168 @@ def test_numeric_observation_preserves_page_but_not_contact_numbers():
     note = "画面有3层建筑，门窗逐一排列。"
     assert advice.parse_artwork(dict(fields, observation=note))["observation"] == note
     assert "observation" not in advice.parse_artwork(dict(fields, observation="画面有12345678个小点。"))
+
+
+def test_api_script_caching_voting_and_parent_isolation(monkeypatch):
+    import speech_gen
+
+    parent, t1, t2 = client(), client(), client()
+    phone = "19900007788"
+    post(parent, "enter", {"phone": phone, "nickname": "话术测试娃"})
+    ans = current_form()
+    ans["scores"].update({"focus": 4, "start": 4, "write": 4, "calc": 3, "mood": 3})
+    ans["detail"].update({
+        "focus": ["学习任务", "生活任务"],
+        "start": ["学习任务"],
+        "write": ["写字极慢", "字迹难辨", "影响做题"],
+        "calc": ["前面算得好，后面正确率大幅下降"],
+        "mood": ["学习时焦虑"],
+    })
+    ans.pop("sources", None)
+    ans["diagnoses"] = ["ADHD"]
+    ans["attention"] = "明确诊断"
+    monkeypatch.setattr(app, "recommend", lambda *a, **kw: None)
+    rid = post(parent, "submit", {"answers": ans, "requestId": uuid.uuid4().hex})["id"]
+
+    # Parent read NEVER includes Part 1 typeScripts or Part 2 studentScript
+    p_read = post(parent, "read", {"id": rid})
+    assert "typeScripts" not in p_read
+    assert "studentScript" not in p_read
+    assert "studentScriptPending" not in p_read
+    post(parent, "script", {"teacher": True, "id": rid, "phone": phone}, 401)
+    post(parent, "speech-vote", {"paraId": "C002:0", "vote": 1}, 401)
+
+    # Two distinct teacher accounts
+    monkeypatch.setattr(
+        app,
+        "verify_teacher",
+        lambda req, login: (
+            "101" if login == "教师甲" else "102",
+            dict(name=login, login=login, epoch="1", browser="b"),
+        ),
+    )
+    post(t1, "teacher", {"login": "教师甲"})
+    post(t2, "teacher", {"login": "教师乙"})
+
+    # Teacher familyPreview NEVER exposes speech scripts
+    fp = post(t1, "read", {"teacher": True, "phone": phone, "id": rid, "familyPreview": True})
+    assert "typeScripts" not in fp and "studentScript" not in fp and "studentScriptPending" not in fp
+
+    # First teacher open: Part 1 present immediately, Part 2 pending
+    r1 = post(t1, "read", {"teacher": True, "phone": phone, "id": rid})
+    assert r1["typeScripts"] and [x["type"] for x in r1["typeScripts"]] == r1["result"]["types"]
+    assert r1["studentScript"] is None
+    assert r1["studentScriptPending"] is True
+
+    call_count = 0
+    picked_para = "C004:0"
+    assert picked_para in speech_gen.PARA_INDEX
+
+    def fake_eval(rec):
+        nonlocal call_count
+        call_count += 1
+        return {
+            "supported": True,
+            "version": speech_gen.SCRIPT_VERSION,
+            "generatedAt": app.stamp(),
+            "model": "mock",
+            "matchedTags": [{"id": "type:ADHD", "label": "ADHD", "category": "type", "highlighted": True, "signals": ["ADHD"]}],
+            "evaluatedCount": 5,
+            "items": [
+                {
+                    "entryId": "C004",
+                    "tagId": "trait:attention_start",
+                    "tagLabel": "专注、启动与收尾弱",
+                    "tagCategory": "trait",
+                    "shortTitle": "三五分钟断线与执行负荷",
+                    "entryTitle": speech_gen.ENTRY_BY_ID["C004"]["title"],
+                    "kind": "cross",
+                    "confidence": "high",
+                    "highGrade": "high",
+                    "gradeLabel": "高·高",
+                    "evidence": ["分心选了“严重”"],
+                    "reason": "直击分心痛点",
+                    "paragraphs": [speech_gen._para_payload(picked_para)],
+                }
+            ],
+        }
+
+    monkeypatch.setattr(app, "evaluate_student_script", fake_eval)
+
+    # First /api/script generates once and caches encrypted in vault.sqlite
+    s1 = post(t1, "script", {"teacher": True, "phone": phone, "id": rid})
+    assert call_count == 1
+    assert s1["supported"] is True and s1["items"][0]["paragraphs"][0]["id"] == picked_para
+
+    # Second /api/script hits cache without calling model again
+    s2 = post(t2, "script", {"teacher": True, "phone": phone, "id": rid})
+    assert call_count == 1
+    assert s2["items"][0]["paragraphs"][0]["id"] == picked_para
+
+    # Subsequent /api/read returns cached studentScript directly (no pending!)
+    r2 = post(t1, "read", {"teacher": True, "phone": phone, "id": rid})
+    assert r2["studentScriptPending"] is False
+    assert r2["studentScript"]["items"][0]["paragraphs"][0]["id"] == picked_para
+
+    # Regenerate invokes model again
+    post(t1, "script", {"teacher": True, "phone": phone, "id": rid, "regenerate": True})
+    assert call_count == 2
+
+    # Paragraph voting: Teacher 1 votes up, Teacher 2 votes down, counts sync EVERYWHERE
+    part1_para = r1["typeScripts"][0]["sections"][0]["paragraphs"][0]["id"]
+    v1 = post(t1, "speech-vote", {"paraId": part1_para, "vote": 1})
+    assert v1 == {"paraId": part1_para, "up": 1, "down": 0, "mine": 1}
+    v2 = post(t2, "speech-vote", {"paraId": part1_para, "vote": -1})
+    assert v2 == {"paraId": part1_para, "up": 1, "down": 1, "mine": -1}
+
+    # Teacher 2 mine=-1 verified in /api/guide, /api/speeches, and /api/read
+    guide_t2 = post(t2, "guide")
+    g_paras = [
+        p
+        for g in guide_t2
+        for s in g["script"]["sections"]
+        for p in s["paragraphs"]
+        if p["id"] == part1_para
+    ]
+    assert g_paras and all((p["up"], p["down"], p["mine"]) == (1, 1, -1) for p in g_paras)
+
+    cat_t1 = post(t1, "speeches")
+    c_paras = [p for e in cat_t1["entries"] for p in e["paragraphs"] if p["id"] == part1_para]
+    assert c_paras and all((p["up"], p["down"], p["mine"]) == (1, 1, 1) for p in c_paras)
+
+    r_t2 = post(t2, "read", {"teacher": True, "phone": phone, "id": rid})
+    r_paras = [
+        p
+        for ts in r_t2["typeScripts"]
+        for s in ts["sections"]
+        for p in s["paragraphs"]
+        if p["id"] == part1_para
+    ]
+    assert r_paras and all((p["up"], p["down"], p["mine"]) == (1, 1, -1) for p in r_paras)
+
+    # Vote on Part 2 paragraph also syncs to /api/read
+    post(t1, "speech-vote", {"paraId": picked_para, "vote": 1})
+    r_t1 = post(t1, "read", {"teacher": True, "phone": phone, "id": rid})
+    assert r_t1["studentScript"]["items"][0]["paragraphs"][0]["up"] == 1
+    assert r_t1["studentScript"]["items"][0]["paragraphs"][0]["mine"] == 1
+
+    # Toggle vote off back to 0
+    v_off = post(t1, "speech-vote", {"paraId": part1_para, "vote": 0})
+    assert v_off == {"paraId": part1_para, "up": 0, "down": 1, "mine": 0}
+
+    # Validation rejects unknown paraId and invalid vote values (including booleans)
+    post(t1, "speech-vote", {"paraId": "NOPE:99", "vote": 1}, 422)
+    post(t1, "speech-vote", {"paraId": part1_para, "vote": True}, 422)
+    post(t1, "speech-vote", {"paraId": part1_para, "vote": 2}, 422)
+
+    # Model outage returns 503 and does NOT overwrite or cache failure
+    def broken_eval(rec):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(app, "evaluate_student_script", broken_eval)
+    post(t1, "script", {"teacher": True, "phone": phone, "id": rid, "regenerate": True}, 503)
+
+    # Deleting the record also removes its cached script row
+    post(parent, "remove", {"id": rid})
+    with app.db() as con:
+        assert con.execute("SELECT 1 FROM scripts WHERE record_id=?", (rid,)).fetchone() is None

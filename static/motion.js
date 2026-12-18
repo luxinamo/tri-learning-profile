@@ -1,7 +1,53 @@
 'use strict';
 
-// Each figure is a cloud of points on three-dimensional, tapered tubes or shells.
-// The vertex shader relights the surfaces and moves the orbital trails in one draw.
+// Each figure is a luminous cloud of points on three-dimensional tapered tubes or shells.
+// Every archetype owns a distinct four-stop iridescent spectrum with crystalline sparkle
+// harmonics and optical four-point star flares in a single GPU draw call.
+const ROLE_PALETTES = {
+  orbit: [
+    [0.16, 0.56, 1.00], // electric cobalt
+    [0.04, 0.98, 0.90], // laser aqua
+    [0.78, 0.36, 1.00], // orchid violet
+    [1.00, 0.86, 0.34], // starlight gold
+  ],
+  bow: [
+    [0.08, 0.62, 1.00], // electric azure
+    [0.02, 0.98, 0.86], // neon aqua
+    [1.00, 0.68, 0.16], // solar amber
+    [1.00, 0.94, 0.56], // champagne spark
+  ],
+  moon: [
+    [0.36, 0.44, 1.00], // starlight indigo
+    [0.10, 0.94, 0.98], // ice cyan
+    [0.90, 0.28, 0.98], // prism magenta-violet
+    [0.98, 0.84, 1.00], // lunar diamond
+  ],
+  paw: [
+    [0.16, 0.50, 1.00], // deep sapphire
+    [0.12, 0.96, 0.68], // neon emerald-mint
+    [1.00, 0.38, 0.58], // luminous coral-rose
+    [1.00, 0.88, 0.66], // warm pearl
+  ],
+  hammer: [
+    [1.00, 0.50, 0.16], // molten copper-amber
+    [1.00, 0.86, 0.28], // radiant gold
+    [0.08, 0.92, 0.84], // luminous teal
+    [1.00, 0.96, 0.78], // forge glint
+  ],
+  compass: [
+    [0.04, 0.86, 0.62], // aurora emerald
+    [0.08, 0.95, 1.00], // cyan wave
+    [0.68, 0.42, 1.00], // iridescent violet
+    [0.82, 1.00, 0.92], // polar star
+  ],
+  summit: [
+    [0.24, 0.66, 1.00], // diamond ice-blue
+    [1.00, 0.84, 0.22], // prism gold
+    [0.94, 0.40, 0.98], // royal orchid
+    [1.00, 0.97, 0.78], // zenith flare
+  ],
+};
+
 function roleSurface(scene,add){
   const tau=Math.PI*2, sin=Math.sin, cos=Math.cos;
   function tube(n,point,radius,turn=0){
@@ -40,7 +86,7 @@ function roleSurface(scene,add){
         line([.60,.20*s],[1.09,0],t=>.018+.042*sin(t*Math.PI),turn);
         for(let i=0;i<4;i++)line([-.64-i*.085,0],[-.80-i*.085,s*.136],.023,turn);
       }
-      line([-.96,0],[1.08,0],.03,turn);break
+      line([-.96,0],[1.08,0],.03,turn);break;
     }
     case 'moon':{
       // A thick crescent surrounding a small stellar constellation.
@@ -118,44 +164,60 @@ window.startProfileMotion = (host, role=null) => {
   poster.src='assets/'+(role||'orbit')+'.webp';
   host.replaceChildren(poster);
   const shared=!!host.closest('.guide');
+  const pal=ROLE_PALETTES[role||'orbit']||ROLE_PALETTES.orbit;
   let surface,output;
   let disposed=false, visible=false, failed=false, loading=false;
   let frame, renderer, geometry, material, scene, camera, width=0, last=0;
   let mx=0,my=0;
-  const uniforms={clock:{value:0}, resolution:{value:1}};
+  const uniforms={
+    clock:{value:0},
+    resolution:{value:1},
+    colA:{value:new Float32Array(pal[0])},
+    colB:{value:new Float32Array(pal[1])},
+    colC:{value:new Float32Array(pal[2])},
+    colD:{value:new Float32Array(pal[3])},
+  };
   const vertexShader=`
     uniform float clock;
     uniform float resolution;
+    uniform vec3 colA;
+    uniform vec3 colB;
+    uniform vec3 colC;
+    uniform vec3 colD;
     attribute vec3 seed;
     varying vec3 tint;
     varying float alpha;
     varying float flare;
+    varying float glint;
     const float tau=6.283185307;
     mat2 rot(float x){float c=cos(x),s=sin(x);return mat2(c,s,-s,c);}
     void main(){
       float t=clock;
       float u=position.x, v=position.y, layer=position.z;
       float radius=1.0;
-      vec3 blue=vec3(.13,.53,1.);
-      vec3 aqua=vec3(.05,.98,.91);
-      vec3 violet=vec3(.54,.36,1.);
       vec3 p;
       flare=0.;
+      glint=0.;
       if(layer>4.2){
         p=vec3(u,v,layer-5.);
-        float ridge=sin(5.*p.y-3.*p.x+1.4*t);
+        float ridge=sin(5.*p.y-3.*p.x+1.45*t);
         p.xz=rot(.32*sin(.73*t)+.15*p.y)*p.xz;
         p.yz=rot(.19*cos(.54*t))*p.yz;
         p.xy=rot(.065*sin(.85*t))*p.xy;
         p+=.009*ridge*(seed-.5);
-        float sweep=pow(max(0.,cos(4.*p.y+2.*p.x-t*1.9)),8.);
-        tint=mix(blue,aqua,smoothstep(-.8,.73,p.y-.36*p.x+.16*ridge));
-        tint=mix(tint,violet,smoothstep(.51,1.07,p.x-.54*p.y));
-        tint+=vec3(.32,.23,.24)*sweep;
-        radius=1.5+.84*seed.x+.28*sweep;
-        alpha=(.59+.24*sweep+.13*ridge)*(.55+.45*smoothstep(-.23,.27,p.z));
+        float sweep=pow(max(0.,cos(4.*p.y+2.2*p.x-t*2.0)),7.);
+        float prism=smoothstep(-.82,.78,p.y-.32*p.x+.18*ridge);
+        float edge=smoothstep(.34,1.02,p.x-.46*p.y+.15*sin(t*.7+p.y*2.));
+        tint=mix(colA,colB,prism);
+        tint=mix(tint,colC,edge);
+        float twinkle=step(.82,seed.z)*pow(.5+.5*sin(t*(2.8+3.6*seed.y)+seed.x*43.),5.);
+        tint=mix(tint,colD,clamp(sweep*.55+twinkle*.78,0.,1.));
+        tint+=vec3(.11,.10,.09)*sweep+vec3(.32,.30,.28)*twinkle;
+        glint=twinkle;
+        radius=1.45+.88*seed.x+.36*sweep+1.45*twinkle;
+        alpha=(.54+.24*sweep+.10*ridge+.26*twinkle)*(.56+.44*smoothstep(-.25,.28,p.z));
       } else if(layer<.5){
-        // A rippling sphere. Variable shear creates folds and changing silhouettes.
+        // A rippling chromatic nebula sphere with crystalline sparkle waves.
         float a=tau*u+.19*t;
         float b=(v-.5)*3.14159;
         float ripple=sin(a*3.+4.*b-.67*t);
@@ -167,35 +229,44 @@ window.startProfileMotion = (host, role=null) => {
         p.yz=rot(.30*sin(.4*t)+.12)*p.yz;
         p.xy=rot(.46+.18*cos(.32*t))*p.xy;
         float wave=cos(b*9.-.64*t+a*2.);
-        float streak=pow(max(0.,cos(6.*b+2.*a-.76*t)),5.);
-        tint=mix(blue,aqua,smoothstep(-.84,.86,p.x+p.y+.36*wave));
-        tint=mix(tint,violet,smoothstep(.62,1.14,p.x-p.y));
-        tint+=vec3(.2,.17,.12)*streak;
-        radius=1.10+.78*seed.x+.52*streak;
-        alpha=(.38+.47*streak+.15*wave)*(.30+.70*smoothstep(-.65,.46,p.z))*smoothstep(.02,.26,z);
+        float streak=pow(max(0.,cos(6.*b+2.*a-.82*t)),5.);
+        float twinkle=step(.86,seed.z)*pow(.5+.5*sin(t*(3.1+3.2*seed.y)+seed.x*53.),6.);
+        tint=mix(colA,colB,smoothstep(-.82,.82,p.x+p.y+.34*wave));
+        tint=mix(tint,colC,smoothstep(.42,1.06,p.x-p.y+.18*sin(t*.6+b*3.)));
+        tint=mix(tint,colD,clamp(streak*.52+twinkle*.82,0.,1.));
+        tint+=vec3(.24,.22,.16)*streak+vec3(.38,.36,.30)*twinkle;
+        glint=twinkle;
+        radius=1.18+.82*seed.x+.62*streak+1.45*twinkle;
+        alpha=(.42+.48*streak+.14*wave+.24*twinkle)*(.34+.66*smoothstep(-.65,.46,p.z))*smoothstep(.02,.26,z);
       } else if(layer<1.5){
-        // Tiny drifting dust, outside the main surface.
-        p=vec3(2.*seed-1.)*vec3(1.93,1.46,1.1);
+        // Multi-colored drifting starfield dust outside the main sculpture.
+        p=vec3(2.*seed-1.)*vec3(1.98,1.50,1.12);
         p.xz=rot(.06*t)*p.xz;
-        p.y+=.052*sin(8.*seed.x+t*.5);
-        alpha=(.16+.35*pow(seed.z,4.))*(.73+.27*sin(t*1.8+u*42.))*smoothstep(.9,1.18,length(p.xy));
-        radius=1.05+seed.x*1.1;
-        tint=mix(blue,aqua,seed.y);
+        p.y+=.055*sin(8.*seed.x+t*.55);
+        float tw=pow(.5+.5*sin(t*(2.0+2.5*seed.y)+u*47.),3.);
+        alpha=(.20+.46*pow(seed.z,3.))*(.62+.38*tw)*smoothstep(.88,1.18,length(p.xy));
+        radius=1.12+seed.x*1.45+.9*tw*step(.75,seed.z);
+        tint=seed.y<.34?mix(colA,colB,seed.x):seed.y<.68?mix(colB,colC,seed.x):mix(colC,colD,seed.x);
+        glint=tw*step(.8,seed.z);
       } else {
         float j=floor(v);
         bool spark=layer>2.5;
-        float head=1.65+3.73*j+(.31+.054*j)*t;
-        float a=spark?head-u*.88:tau*u;
+        float head=1.65+3.73*j+(.32+.055*j)*t;
+        float a=spark?head-u*.92:tau*u;
         float r=1.32+.07*mod(j,3.)+.026*sin(a*3.+t*.3);
         p=vec3(r*cos(a),0.,r*sin(a));
         p.yz=rot(.18+.073*j+.11*sin(.23*t+j))*p.yz;
         p.xy=rot((mod(j,2.)<1.?-.42:.37)+.07*j+.10*cos(.18*t+j))*p.xy;
-        tint=mix(j<3.?blue:violet,aqua,.35+.32*sin(j*3.7+a));
-        float occ=mix(.07,1.,max(smoothstep(-.1,.24,p.z),smoothstep(.85,1.1,length(p.xy))));
-        alpha=occ*(spark?pow(1.-u,2.)*.87:.24);
-        radius=spark?2.85-1.7*u:1.;
+        vec3 baseOrbit=mod(j,3.)<1.?colB:mod(j,3.)<2.?colC:colD;
+        tint=mix(baseOrbit,j<3.?colA:colD,.30+.32*sin(j*3.7+a));
+        float occ=mix(.09,1.,max(smoothstep(-.1,.24,p.z),smoothstep(.85,1.1,length(p.xy))));
+        alpha=occ*(spark?pow(1.-u,1.85)*.94:.28);
+        radius=spark?3.15-1.85*u:1.05;
         if(layer>3.5){
-          flare=1.; radius=34.+4.*sin(1.8*t+j);alpha=occ;
+          flare=1.;
+          tint=mix(baseOrbit,colD,.48);
+          radius=38.+5.*sin(2.1*t+j);
+          alpha=occ;
         }
       }
       vec4 eye=modelViewMatrix*vec4(p,1.);
@@ -206,16 +277,24 @@ window.startProfileMotion = (host, role=null) => {
     varying vec3 tint;
     varying float alpha;
     varying float flare;
+    varying float glint;
     void main(){
       vec2 d=gl_PointCoord*2.-1.;
       float x=dot(d,d);
       if(x>1.)discard;
       if(flare>.5){
-        float g=.24*exp(-x*4.5)+.75*exp(-x*36.);
-        vec3 hot=vec3(.89,1.,1.)*(1.-smoothstep(.008,.026,x));
-        gl_FragColor=vec4(min(tint*g+hot,vec3(1.)),alpha);
+        float halo=.28*exp(-x*4.2)+.82*exp(-x*30.);
+        float rayH=exp(-abs(d.y)*13.)*exp(-abs(d.x)*2.4);
+        float rayV=exp(-abs(d.x)*13.)*exp(-abs(d.y)*2.4);
+        float crossRays=.62*(rayH+rayV);
+        vec3 hot=vec3(1.,.99,.95)*(1.-smoothstep(.008,.030,x));
+        vec3 col=min(tint*(halo+crossRays)+hot,vec3(1.));
+        gl_FragColor=vec4(col,clamp(alpha*(halo+crossRays+.45),0.,1.));
       }else{
-        gl_FragColor=vec4(tint,alpha*(1.-smoothstep(.035,1.,x)));
+        float core=1.-smoothstep(.03,1.,x);
+        float star=glint*.45*(exp(-abs(d.x)*9.)*exp(-abs(d.y)*3.5)+exp(-abs(d.y)*9.)*exp(-abs(d.x)*3.5));
+        vec3 col=min(tint+vec3(.45,.45,.42)*glint*exp(-x*8.),vec3(1.));
+        gl_FragColor=vec4(col,clamp(alpha*(core+star),0.,1.));
       }
     }`;
   function render(){
@@ -274,10 +353,10 @@ window.startProfileMotion = (host, role=null) => {
       const rand=()=>((state=Math.imul(1664525,state)+1013904223>>>0)/4294967296);
       function add(x,y,k){positions.push(x,y,k);seeds.push(rand(),rand(),rand())}
       const fine=host.clientWidth>300;
-      const rows=fine?120:86, cols=fine?238:165;
+      const rows=fine?124:88, cols=fine?244:168;
       if(role)roleSurface(role,add);
       else for(let i=0;i<rows;i++)for(let j=0;j<cols;j++)add((j+(i%2)*.5)/cols,(i+.5)/rows,0);
-      for(let i=0;i<500;i++)add(rand(),0,1);
+      for(let i=0;i<560;i++)add(rand(),0,1);
       for(let k=0;k<6;k++){
         for(let j=0;j<955;j++)add(j/955,k,2);
         for(let j=0;j<136;j++)add(j/136,k,3);

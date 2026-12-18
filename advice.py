@@ -10,7 +10,6 @@ import httpx
 from rules import ITEMS, NAMES, ROOT, TASKS, labels_for, automatic, quiz_level
 from strategy import PROMPT as EVIDENCE, packet, normalize, render_prompt
 
-QA = json.loads((ROOT / "qna.json").read_text())
 MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
 
 

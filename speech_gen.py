@@ -1,0 +1,926 @@
+"""Self-contained speech library loader, Part 1 type scripts, and Part 2 real-time generator.
+
+All tag definitions, speech entries, and 6-type three-section scripts live inside
+`speech_library/` in this repository, with zero external file references.
+Only PII-free structured learning indicators are sent to DeepSeek.
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import json
+import hashlib
+import os
+import re
+import time
+from typing import Any, Callable
+
+import httpx
+
+from advice import MODEL, credential, unique_fields
+from profile_review import project_archive
+from speech_guard import EVAL_SYSTEM_PROMPT, permits_script, validate_batch
+from rules import (
+    A,
+    B,
+    CONTEXTS,
+    CURRENT,
+    E,
+    FORM,
+    G,
+    ITEMS,
+    NAMES,
+    R,
+    ROOT,
+    S,
+    TASKS,
+    TYPES,
+    grade as score_band,
+    labels_for,
+    quiz_level,
+)
+
+LIB_DIR = ROOT / "speech_library"
+TAGS_DOC = json.loads((LIB_DIR / "tags.json").read_text(encoding="utf-8"))
+ENTRIES_DOC = json.loads((LIB_DIR / "entries.json").read_text(encoding="utf-8"))
+TYPE_SCRIPTS_DOC = json.loads((LIB_DIR / "type_scripts.json").read_text(encoding="utf-8"))
+
+LIB_VERSION: str = ENTRIES_DOC["version"]
+# Include the evidence contract, complete library and instructions in cache keys.
+_DEPENDENCIES = json.dumps(
+    [LIB_VERSION, TAGS_DOC, ENTRIES_DOC, TYPE_SCRIPTS_DOC, EVAL_SYSTEM_PROMPT, MODEL],
+    ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+).encode()
+SCRIPT_VERSION = "script-v2:" + hashlib.sha256(_DEPENDENCIES).hexdigest()
+del _DEPENDENCIES
+
+TAGS: list[dict[str, Any]] = TAGS_DOC["tags"]
+TAG_BY_ID: dict[str, dict[str, Any]] = {t["id"]: t for t in TAGS}
+ENTRIES: list[dict[str, Any]] = ENTRIES_DOC["entries"]
+ENTRY_BY_ID: dict[str, dict[str, Any]] = {e["id"]: e for e in ENTRIES}
+TYPE_SCRIPTS: dict[str, dict[str, list[str]]] = TYPE_SCRIPTS_DOC["types"]
+
+SECTION_META: tuple[tuple[str, str], ...] = (
+    ("traits", "这个分型的孩子的特点是什么"),
+    ("schoolMismatch", "为什么说学校的教育方式不适合咱们孩子"),
+    ("approach", "适合孩子的学习方式和方案是什么"),
+)
+SECTION_TITLE = dict(SECTION_META)
+TYPE_ORDER = {t: i for i, t in enumerate((A, S, E, B, R, G))}
+CATEGORY_PRIORITY = {"trait": 0, "type": 1, "goal": 2, "advice": 3, "stage": 4}
+HIGH_GRADE_RANK = {"high": 0, "medium": 1, "low": 2}
+HIGH_GRADE_LABEL = {"high": "高·高", "medium": "高·中", "low": "高·低"}
+
+
+def _build_para_index() -> dict[str, dict[str, Any]]:
+    """Build canonical paragraph index pointing back to exact original paragraphs."""
+    index: dict[str, dict[str, Any]] = {}
+    type_refs: dict[str, list[dict[str, str]]] = {}
+    for tname, sec_map in TYPE_SCRIPTS.items():
+        for sec_key, _ in SECTION_META:
+            for pid in sec_map.get(sec_key, ()):
+                type_refs.setdefault(pid, []).append(
+                    {"type": tname, "section": sec_key, "sectionTitle": SECTION_TITLE[sec_key]}
+                )
+
+    for entry in ENTRIES:
+        eid = entry["id"]
+        for p in entry["paragraphs"]:
+            pid = p["id"]
+            is_owner = pid == f"{eid}:{p['index']}"
+            rec = index.get(pid)
+            if rec is None:
+                index[pid] = {
+                    "id": pid,
+                    "text": p["text"],
+                    "entryId": eid,
+                    "entryTitle": entry["title"],
+                    "paraIndex": p["index"],
+                    "entries": [eid],
+                    "tagIds": list(entry["tagIds"]),
+                    "profileTypes": list(entry["profileTypes"]),
+                    "inTypeScripts": list(type_refs.get(pid, ())),
+                }
+            else:
+                if is_owner:
+                    rec["entryId"] = eid
+                    rec["entryTitle"] = entry["title"]
+                    rec["paraIndex"] = p["index"]
+                if eid not in rec["entries"]:
+                    rec["entries"].append(eid)
+                for tid in entry["tagIds"]:
+                    if tid not in rec["tagIds"]:
+                        rec["tagIds"].append(tid)
+                for pt in entry["profileTypes"]:
+                    if pt not in rec["profileTypes"]:
+                        rec["profileTypes"].append(pt)
+    return index
+
+
+PARA_INDEX: dict[str, dict[str, Any]] = _build_para_index()
+
+
+def _vote_info(para_id: str, votes: dict[str, dict[str, int]] | None) -> dict[str, int]:
+    if not votes or para_id not in votes:
+        return {"up": 0, "down": 0, "mine": 0}
+    v = votes[para_id]
+    return {
+        "up": int(v.get("up", 0)),
+        "down": int(v.get("down", 0)),
+        "mine": int(v.get("mine", 0)),
+    }
+
+
+def _para_payload(pid: str, votes: dict[str, dict[str, int]] | None = None) -> dict[str, Any]:
+    meta = PARA_INDEX[pid]
+    return {
+        "id": pid,
+        "text": meta["text"],
+        "entryId": meta["entryId"],
+        "entryTitle": meta["entryTitle"],
+        "paraIndex": meta["paraIndex"],
+        **_vote_info(pid, votes),
+    }
+
+
+def type_script_view(
+    types: list[str] | tuple[str, ...],
+    votes: dict[str, dict[str, int]] | None = None,
+) -> list[dict[str, Any]]:
+    """Return Part 1 three-section scripts for the given profile types (in order)."""
+    out = []
+    for kind in dict.fromkeys(types):
+        if kind not in TYPE_SCRIPTS:
+            continue
+        sec_map = TYPE_SCRIPTS[kind]
+        out.append(
+            {
+                "type": kind,
+                "sections": [
+                    {
+                        "key": sec_key,
+                        "title": sec_title,
+                        "paragraphs": [
+                            _para_payload(pid, votes) for pid in sec_map.get(sec_key, ())
+                        ],
+                    }
+                    for sec_key, sec_title in SECTION_META
+                ],
+            }
+        )
+    return out
+
+
+def catalog_view(votes: dict[str, dict[str, int]] | None = None) -> dict[str, Any]:
+    """Return complete self-contained cross-index catalog for the teacher 话术清单 page."""
+    entries_out = []
+    for entry in ENTRIES:
+        core_types = sorted(
+            {
+                ref["type"]
+                for p in entry["paragraphs"]
+                for ref in PARA_INDEX[p["id"]]["inTypeScripts"]
+            },
+            key=lambda x: TYPE_ORDER.get(x, 99),
+        )
+        entries_out.append(
+            {
+                "id": entry["id"],
+                "kind": entry["kind"],
+                "primaryTagId": entry["primaryTagId"],
+                "tagIds": list(entry["tagIds"]),
+                "profileTypes": list(entry["profileTypes"]),
+                "title": entry["title"],
+                "coreTypes": core_types,
+                "paragraphs": [
+                    {
+                        "id": p["id"],
+                        "index": p["index"],
+                        "text": p["text"],
+                        "ownerEntryId": PARA_INDEX[p["id"]]["entryId"],
+                        "ownerEntryTitle": PARA_INDEX[p["id"]]["entryTitle"],
+                        "ownerParaIndex": PARA_INDEX[p["id"]]["paraIndex"],
+                        "coreRefs": PARA_INDEX[p["id"]]["inTypeScripts"],
+                        **_vote_info(p["id"], votes),
+                    }
+                    for p in entry["paragraphs"]
+                ],
+            }
+        )
+    return {
+        "version": LIB_VERSION,
+        "tags": TAGS,
+        "types": [A, S, E, B, R, G],
+        "sections": [{"key": k, "title": t} for k, t in SECTION_META],
+        "canonicalCount": len(PARA_INDEX),
+        "entries": entries_out,
+    }
+
+
+def hydrate_script(
+    script: dict[str, Any], votes: dict[str, dict[str, int]] | None = None
+) -> dict[str, Any]:
+    """Attach live vote counts and canonical verbatim text onto a cached Part 2 script."""
+    if not script or not script.get("supported"):
+        return dict(script or {"supported": False, "version": SCRIPT_VERSION, "items": []})
+    items = []
+    for item in script.get("items", ()):
+        paras = []
+        for p in item.get("paragraphs", ()):
+            pid = p.get("id")
+            if pid in PARA_INDEX:
+                paras.append(_para_payload(pid, votes))
+            else:
+                paras.append({**p, **_vote_info(str(pid or ""), votes)})
+        items.append({**item, "paragraphs": paras})
+    return {**script, "items": items}
+
+
+# ---------------------------------------------------------------------------
+# Questionnaire normalization & tag matching (four-v2 / four-v1 only)
+# ---------------------------------------------------------------------------
+
+GRADE_STAGE = {
+    **{g: "stage:preschool" for g in FORM["identity"]["grade"]["幼儿园"]},
+    "一年级": "stage:lower",
+    "二年级": "stage:lower",
+    "三年级": "stage:middle",
+    "四年级": "stage:middle",
+    "五年级": "stage:upper",
+    "六年级": "stage:upper",
+    **{g: "stage:junior" for g in FORM["identity"]["grade"]["初中"]},
+}
+
+GOAL_TAGS = {
+    "建立学好数学的信心": ("goal:confidence", "advice:small_wins", "advice:beyond_scores"),
+    "跟上学校进度": ("goal:school_exam", "advice:prereq_preview", "advice:dual_goals"),
+    "提高计算能力": ("goal:capability", "trait:calc_fluency", "advice:fluency_shortcuts"),
+    "提高思维能力": ("goal:capability", "advice:visual_concrete"),
+    "让数学成为优势学科": ("goal:strength_subject", "advice:beyond_scores"),
+    "为初中做好准备": ("goal:junior_high", "goal:long_term_ahead"),
+    "参加奥数竞赛": ("goal:olympiad", "goal:strength_subject"),
+}
+
+DIFFICULTY_KEYS = (
+    "calc",
+    "concept",
+    "word",
+    "read",
+    "write",
+    "listen",
+    "express",
+    "forget",
+    "mood",
+    "resist",
+    "school",
+    "rigid",
+    "start",
+    "focus",
+    "finish",
+    "topic",
+)
+
+
+def _normalize_four(answers: dict[str, Any]) -> dict[str, Any] | None:
+    """Project four-v1 into four-v2 shape without mutating the source record."""
+    scale = answers.get("scale")
+    if scale not in ("four-v1", "four-v2"):
+        return None
+    if scale == "four-v2":
+        return answers
+    try:
+        return project_archive(answers)
+    except Exception:
+        # Fallback for older archived four-v1 snapshots missing newer identity fields.
+        old = answers.get("scores", {})
+        scores = {k: old.get(k) for k in CURRENT}
+        detail = {
+            k: list(v)
+            for k, v in answers.get("detail", {}).items()
+            if k in CURRENT and k not in TASKS
+        }
+        for k in TASKS:
+            pair = [old.get(k), old.get(k + "Life")]
+            high = [label for label, n in zip(CONTEXTS, pair) if n in (3, 4)]
+            if high:
+                detail[k] = high
+            scores[k] = (
+                max(n for n in pair if n is not None)
+                if high or None not in pair
+                else None
+            )
+        return dict(answers, scale="four-v2", scores=scores, detail=detail)
+
+
+def _item_label(key: str, val: int | None) -> str:
+    if val is None or not (1 <= val <= 4):
+        return "不清楚"
+    return labels_for(key)[val - 1]
+
+
+def _item_display_name(key: str) -> str:
+    return NAMES[key].removeprefix("学习") if key in TASKS else NAMES[key]
+
+
+def _format_signal(key: str, scores: dict[str, Any], detail: dict[str, list[str]]) -> str:
+    val = scores.get(key)
+    lbl = _item_label(key, val)
+    name = _item_display_name(key)
+    dets = detail.get(key) or []
+    suffix = f"（{'、'.join(dets)}）" if dets else ""
+    return f"{name}选了“{lbl}”{suffix}"
+
+
+def _safe_band(answers: dict[str, Any], subject: str) -> int:
+    try:
+        return score_band(answers, subject)
+    except Exception:
+        return -1
+
+
+def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
+    """Map a four-level student record to matched library tags and zero-truncation candidate entries."""
+    raw_answers = record.get("answers", {})
+    answers = _normalize_four(raw_answers)
+    if answers is None:
+        return None
+
+    scores = answers.get("scores", {})
+    detail = answers.get("detail", {})
+    result = record.get("result", {})
+    types = [t for t in result.get("types", ()) if t in TYPE_SCRIPTS]
+
+    # tag_id -> {"highlighted": bool, "signals": list[str]}
+    matched: dict[str, dict[str, Any]] = {}
+
+    def add(tid: str, signal: str = "", *, highlight: bool = False) -> None:
+        if tid not in TAG_BY_ID:
+            return
+        slot = matched.setdefault(tid, {"highlighted": False, "signals": []})
+        if highlight:
+            slot["highlighted"] = True
+        if signal and signal not in slot["signals"]:
+            slot["signals"].append(signal)
+
+    # 1. Profile types (primary & secondary)
+    for idx, t in enumerate(types):
+        add(f"type:{t}", f"评测分型第 {idx + 1} 方向：{t}", highlight=True)
+    if any(t in (B, S, E) for t in types):
+        add("goal:change_path", f"分型为 {' / '.join(types)}")
+
+    # A diagnosis is not itself a retained teaching direction.
+    # Only the local, ordered types above can activate a type-specific bucket.
+    # 2. Grade & school route
+    grade_str = answers.get("grade") or ""
+    if grade_str in GRADE_STAGE:
+        add(GRADE_STAGE[grade_str], f"当前年级：{grade_str}")
+    if answers.get("schoolType") == "国际":
+        add("bg:international", "学校类型：国际", highlight=True)
+
+    # 3. Four-level questionnaire items (3 = 经常/喜欢, 4 = 严重/总是/很喜欢)
+    math_band = _safe_band(answers, "math")
+    chinese_band = _safe_band(answers, "chinese")
+
+    def is_high(k: str) -> bool:
+        return scores.get(k) in (3, 4)
+
+    def is_sev(k: str) -> bool:
+        return scores.get(k) == 4
+
+    high_diff_count = sum(1 for k in DIFFICULTY_KEYS if is_high(k))
+
+    if is_high("calc"):
+        sig = _format_signal("calc", scores, detail)
+        sev = is_sev("calc") or math_band in (0, 1)
+        add("trait:calc_fluency", sig, highlight=sev)
+        add("advice:fluency_shortcuts", sig, highlight=is_sev("calc"))
+
+    if is_high("concept"):
+        sig = _format_signal("concept", scores, detail)
+        add("trait:concept_weak", sig, highlight=is_sev("concept"))
+        add("advice:visual_concrete", sig)
+        add("advice:split_burden", sig)
+        add("advice:prereq_preview", sig)
+
+    if is_high("word"):
+        sig = _format_signal("word", scores, detail)
+        add("trait:reading_semantics", sig, highlight=is_sev("word"))
+        add("advice:reading_structure", sig, highlight=is_sev("word"))
+        add("advice:visual_concrete", sig)
+
+    if is_high("read"):
+        sig = _format_signal("read", scores, detail)
+        add("trait:reading_semantics", sig, highlight=is_sev("read"))
+        add("advice:reading_structure", sig, highlight=is_sev("read"))
+
+    if is_high("write"):
+        sig = _format_signal("write", scores, detail)
+        add("trait:writing_burden", sig, highlight=is_sev("write"))
+        add("advice:writing_relief", sig, highlight=is_sev("write"))
+        add("advice:split_burden", sig)
+
+    if is_high("listen"):
+        sig = _format_signal("listen", scores, detail)
+        add("trait:sensory_pace", sig, highlight=is_sev("listen"))
+        add("advice:short_instructions", sig)
+
+    if is_high("express"):
+        sig = _format_signal("express", scores, detail)
+        add("trait:reading_semantics", sig)
+        add("advice:short_instructions", sig)
+
+    if is_high("forget"):
+        sig = _format_signal("forget", scores, detail)
+        add("trait:memory_wm", sig, highlight=is_sev("forget"))
+        add("advice:chunk_routine", sig)
+
+    if is_high("mood"):
+        sig = _format_signal("mood", scores, detail)
+        add("trait:anxiety_avoidance", sig, highlight=is_sev("mood") or math_band >= 2)
+        add("advice:emotion_coop", sig, highlight=is_sev("mood"))
+        add("advice:small_wins", sig)
+        add("family:parent_load", sig)
+        if math_band >= 2 or chinese_band >= 2:
+            add("advice:beyond_scores", f"{sig}，且成绩在中高段")
+
+    if is_high("resist"):
+        sig = _format_signal("resist", scores, detail)
+        add("trait:rules_rigid", sig, highlight=is_sev("resist"))
+        add("trait:school_refusal", sig, highlight=is_sev("resist"))
+        add("advice:parent_rules", sig, highlight=is_sev("resist"))
+        add("advice:home_division", sig)
+        add("family:parent_load", sig)
+
+    if is_high("school"):
+        sig = _format_signal("school", scores, detail)
+        add("trait:rules_rigid", sig, highlight=is_sev("school"))
+        add("advice:home_school", sig)
+
+    if is_high("rigid"):
+        sig = _format_signal("rigid", scores, detail)
+        add("trait:rules_rigid", sig, highlight=is_sev("rigid"))
+        add("advice:chunk_routine", sig)
+        add("advice:short_instructions", sig)
+
+    exec_highs = [k for k in ("start", "focus", "finish") if is_high(k)]
+    if exec_highs:
+        sigs = [_format_signal(k, scores, detail) for k in exec_highs]
+        sev = any(is_sev(k) for k in exec_highs)
+        for sig in sigs:
+            add("trait:attention_start", sig, highlight=sev)
+            add("advice:chunk_routine", sig, highlight=sev)
+            add("advice:accompany_focus", sig)
+            add("advice:one_two_goals", sig)
+            add("advice:small_wins", sig)
+
+    if is_high("absorb") or is_high("repeat"):
+        for k in ("absorb", "repeat"):
+            if is_high(k):
+                add("advice:interest_entry", _format_signal(k, scores, detail))
+
+    if is_high("logic"):
+        sig = _format_signal("logic", scores, detail)
+        add("trait:logic_strength", sig, highlight=is_sev("logic"))
+        add("advice:beyond_scores", sig)
+        add("advice:interest_entry", sig)
+
+    social_sigs = []
+    if scores.get("talk") in (1, 2):
+        social_sigs.append(_format_signal("talk", scores, detail))
+    if is_high("topic"):
+        social_sigs.append(_format_signal("topic", scores, detail))
+    if is_high("refuse"):
+        social_sigs.append(_format_signal("refuse", scores, detail))
+    if social_sigs:
+        sev = scores.get("talk") == 1 or is_sev("topic") or is_sev("refuse")
+        for sig in social_sigs:
+            add("trait:social_peer", sig, highlight=sev)
+            add("advice:social_scripts", sig, highlight=sev)
+
+    # Multi-difficulty / coordination advice when >= 3 difficulties are clear
+    if high_diff_count >= 3:
+        sig = f"量表中有 {high_diff_count} 项明显困难（3～4 档）"
+        add("advice:one_two_goals", sig)
+        add("advice:assess_level", sig)
+        add("advice:dual_goals", sig)
+        add("family:goal_alignment", sig)
+        add("family:parent_alignment", sig)
+
+    # 4. Family goals (explicit parent selection)
+    for goal in answers.get("goals", ()):
+        mapped = GOAL_TAGS.get(goal)
+        if not mapped:
+            continue
+        sig = f"家庭期望：{goal}"
+        for idx, tid in enumerate(mapped):
+            add(tid, sig, highlight=(idx == 0))
+
+    # 5. Collect 100% of standalone entries + 100% of triggered cross entries
+    # grouped by primaryTagId (every triggered cross entry's primaryTagId is
+    # guaranteed to be in matched_ids, ensuring 100% lossless coverage with
+    # zero duplicate evaluation across buckets).
+    matched_ids = set(matched)
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for entry in ENTRIES:
+        if entry["kind"] == "standalone":
+            if entry["primaryTagId"] in matched_ids:
+                buckets.setdefault(entry["primaryTagId"], []).append(entry)
+        else:
+            if set(entry["tagIds"]) <= matched_ids:
+                buckets.setdefault(entry["primaryTagId"], []).append(entry)
+
+    # Order tags deterministically: highlighted first, then category priority, then catalog order
+    tag_order = {t["id"]: i for i, t in enumerate(TAGS)}
+    ordered_tags = sorted(
+        matched,
+        key=lambda tid: (
+            0 if matched[tid]["highlighted"] else 1,
+            CATEGORY_PRIORITY.get(TAG_BY_ID[tid]["category"], 9),
+            tag_order.get(tid, 999),
+        ),
+    )
+
+    return {
+        "answers": answers,
+        "types": types,
+        "matched": matched,
+        "orderedTags": ordered_tags,
+        "buckets": buckets,
+    }
+
+
+def _score_display(answers: dict[str, Any], subject: str) -> str:
+    val = answers.get(subject, "")
+    if val == "填写得分和满分":
+        s, full = answers.get(subject + "Score"), answers.get(subject + "Full")
+        if s is not None and full:
+            pct = round(s * 100 / full)
+            return f"{s:g}/{full:g}（约 {pct}%）"
+    return str(val or "未填")
+
+
+def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> dict[str, Any]:
+    """Build a strictly PII-free structured profile packet for DeepSeek evaluation."""
+    scores = answers.get("scores", {})
+    detail = answers.get("detail", {})
+    result = record.get("result", {})
+
+    severe_issues = []
+    frequent_issues = []
+    mild_or_absent = []
+    for key in DIFFICULTY_KEYS:
+        val = scores.get(key)
+        if val == 4:
+            severe_issues.append(
+                {
+                    "item": _item_display_name(key),
+                    "question": TASKS[key] if key in TASKS else ITEMS[key]["text"],
+                    "level": _item_label(key, val),
+                    "details": list(detail.get(key, ())),
+                }
+            )
+        elif val == 3:
+            frequent_issues.append(
+                {
+                    "item": _item_display_name(key),
+                    "question": TASKS[key] if key in TASKS else ITEMS[key]["text"],
+                    "level": _item_label(key, val),
+                    "details": list(detail.get(key, ())),
+                }
+            )
+        elif val in (1, 2):
+            mild_or_absent.append(f"{_item_display_name(key)}（{_item_label(key, val)}）")
+
+    social_and_strengths = []
+    for key in ("talk", "refuse", "absorb", "repeat", "logic"):
+        val = scores.get(key)
+        if val is None:
+            continue
+        social_and_strengths.append(
+            {
+                "item": _item_display_name(key),
+                "question": ITEMS[key]["text"],
+                "level": _item_label(key, val),
+                "details": list(detail.get(key, ())),
+            }
+        )
+
+    minutes = answers.get("minutes")
+    study_hours = f"{minutes // 60} 小时" if isinstance(minutes, int) and minutes > 0 else "未填"
+
+    # Direct citations are built here. Separate absent difficulties and unknown
+    # answers from the evidence the model may cite. No medical or free-text records.
+    grade = answers.get("grade")
+    grade = grade if grade in GRADE_STAGE or grade in ("初中", "Year7", "幼儿园") else "未填"
+    levels = [f"年级为{grade}"] if grade != "未填" else []
+    for subject, label in (("math", "数学"), ("chinese", "语文")):
+        if _safe_band(answers, subject) >= 0:
+            levels.append(label + "成绩" + _score_display(answers, subject))
+    if answers.get("schoolType") in ("公办", "民办", "国际"):
+        levels.append("学校类型为" + answers["schoolType"])
+    if answers.get("minutes") and study_hours != "未填":
+        levels.append("工作日课后学习时长" + study_hours)
+    if "math" in answers and quiz_level(answers):
+        levels.append("课堂小测" + answers["quiz"])
+    levels.extend("期望" + goal for goal in answers.get("goals", ()))
+    levels.extend(f"第{i}方向为{v}" for i, v in enumerate(result.get("types", ()), 1)
+                  if v in TYPE_SCRIPTS)
+    for key in sorted(CURRENT):
+        if scores.get(key) in (3, 4) or (key == "talk" and scores.get(key) in (1, 2)):
+            levels.append(_format_signal(key, scores, detail))
+    return {
+        "可引用事实": {f"F{i}": text for i, text in enumerate(levels, 1)},
+        "基本信息": {
+            "年级": grade,
+            "学校类型": answers.get("schoolType") or "未填",
+            "学校层次": answers.get("schoolLevel") or "未填",
+            "工作日课后学习时长": study_hours,
+            "利手": answers.get("hand") or "未填",
+            "数学成绩": _score_display(answers, "math"),
+            "语文成绩": _score_display(answers, "chinese"),
+            "家庭期望": list(answers.get("goals", ())),
+        },
+        "分型结果": {
+            "匹配分型（主到次）": list(result.get("types", ())),
+            "项目反差": dict(result.get("patterns") or {}),
+        },
+        "家长勾选的最严重问题（4档）": severe_issues,
+        "家长勾选的明确问题（3档）": frequent_issues,
+        "同伴互动与兴趣优势表现": social_and_strengths,
+        "明确没有或偶尔的项目（请勿强行匹配这些困难）": mild_or_absent,
+    }
+
+
+def _default_call_deepseek(system_prompt: str, user_payload: dict[str, Any]) -> dict[str, Any]:
+    key = credential("DEEPSEEK_API_KEY_FILE", "deepseek-api-key")
+    if not key:
+        raise RuntimeError("未配置模型密钥")
+    response = httpx.post(
+        os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
+        + "/chat/completions",
+        headers={"Authorization": "Bearer " + key},
+        json={
+            "model": MODEL,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {
+                    "role": "user",
+                    "content": json.dumps(user_payload, ensure_ascii=False, separators=(",", ":")),
+                },
+            ],
+            "response_format": {"type": "json_object"},
+            "max_tokens": 2400,
+            "temperature": 0,
+            "thinking": {"type": "disabled"},
+            "stream": False,
+        },
+        timeout=45,
+        trust_env=False,
+    )
+    response.raise_for_status()
+    obj = response.json()
+    if obj["choices"][0].get("finish_reason") not in (None, "stop"):
+        raise ValueError("话术返回不完整")
+    content = obj["choices"][0]["message"]["content"]
+    return json.loads(content, object_pairs_hook=unique_fields)
+
+
+def _chunk_list(items: list[Any], size: int) -> list[list[Any]]:
+    return [items[i : i + size] for i in range(0, len(items), size)]
+
+
+def evaluate_student_script(
+    record: dict[str, Any],
+    *,
+    call_model: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    max_workers: int = 6,
+) -> dict[str, Any]:
+    """Run lossless per-tag DeepSeek evaluation and mount 100% verbatim paragraphs."""
+    plan = match_tags(record) if permits_script(record) else None
+    if plan is None:
+        return {
+            "supported": False,
+            "version": SCRIPT_VERSION,
+            "generatedAt": int(time.time()),
+            "items": [],
+        }
+
+    answers = plan["answers"]
+    types = plan["types"]
+    matched = plan["matched"]
+    ordered_tags = plan["orderedTags"]
+    buckets = plan["buckets"]
+    profile = build_student_profile(record, answers)
+    facts = profile.pop("可引用事实")
+
+    # Paragraphs already rendered in Part 1 right above on the same page
+    part1_paras: set[str] = {
+        pid
+        for kind in types
+        if kind in TYPE_SCRIPTS
+        for sec_key, _ in SECTION_META
+        for pid in TYPE_SCRIPTS[kind].get(sec_key, ())
+    }
+
+    # Build evaluation batches: every matched tag bucket, skipping entries whose
+    # paragraphs are already 100% rendered in Part 1 right above on the same page,
+    # and splitting at <=14 entries per batch so 100% of remaining candidates are
+    # evaluated without truncation.
+    batches: list[tuple[str, list[dict[str, Any]]]] = []
+    for tid in ordered_tags:
+        entries = [
+            e
+            for e in buckets.get(tid, [])
+            if any(p["id"] not in part1_paras for p in e["paragraphs"])
+        ]
+        if not entries:
+            continue
+        for chunk in _chunk_list(entries, 14):
+            batches.append((tid, chunk))
+
+    if not batches:
+        return {
+            "supported": True,
+            "version": SCRIPT_VERSION,
+            "generatedAt": int(time.time()),
+            "model": MODEL,
+            "matchedTags": [
+                {
+                    "id": tid,
+                    "label": TAG_BY_ID[tid]["label"],
+                    "category": TAG_BY_ID[tid]["category"],
+                    "highlighted": matched[tid]["highlighted"],
+                    "signals": matched[tid]["signals"][:4],
+                }
+                for tid in ordered_tags
+            ],
+            "evaluatedCount": 0,
+            "items": [],
+        }
+
+    invoker = call_model or _default_call_deepseek
+
+    def eval_batch(tid: str, chunk: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+        tag = TAG_BY_ID[tid]
+        payload = {
+            "当前评审标签": {
+                "id": tid,
+                "label": tag["label"],
+                "category": tag["category"],
+                "desc": tag["desc"],
+                "是否核心高亮": matched[tid]["highlighted"],
+                "本生触发线索": matched[tid]["signals"][:6],
+            },
+            "本生资料": profile,
+            "可引用事实": facts,
+            "候选话术": [
+                {
+                    "entryId": e["id"],
+                    "kind": e["kind"],
+                    "tags": [TAG_BY_ID[t]["label"] for t in e["tagIds"] if t in TAG_BY_ID],
+                    "title": e["title"],
+                    "paragraphs": [
+                        {"index": p["index"], "text": p["text"]} for p in e["paragraphs"]
+                    ],
+                }
+                for e in chunk
+            ],
+        }
+        last_err: Exception | None = None
+        for attempt in range(2):
+            try:
+                res = invoker(EVAL_SYSTEM_PROMPT, payload)
+                return tid, validate_batch(res, chunk, facts)
+            except Exception as exc:
+                last_err = exc
+                if attempt == 0 and call_model is None:
+                    time.sleep(0.6)
+        raise RuntimeError(f"标签 {tid} 评估失败: {last_err}")
+
+    raw_results: dict[str, list[dict[str, Any]]] = {}
+    failed = 0
+    evaluated_count = 0
+
+    worker_count = max(1, min(max_workers, len(batches)))
+    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+        future_map = {
+            pool.submit(eval_batch, tid, chunk): tid for tid, chunk in batches
+        }
+        for fut in as_completed(future_map):
+            tid = future_map[fut]
+            try:
+                _, evals = fut.result()
+                raw_results.setdefault(tid, []).extend(evals)
+                evaluated_count += len(evals)
+            except Exception:
+                failed += 1
+
+    # Fail closed if any batch failed after retry so incomplete scripts are never cached.
+    if failed > 0:
+        raise RuntimeError("本生话术生成服务暂时不可用，请稍后重试。")
+
+    # Collect high-confidence candidates strictly
+    tag_rank = {tid: idx for idx, tid in enumerate(ordered_tags)}
+    entry_rank = {e["id"]: idx for idx, e in enumerate(ENTRIES)}
+    candidates: list[dict[str, Any]] = []
+
+    for tid in ordered_tags:
+        tag = TAG_BY_ID[tid]
+        for ev in raw_results.get(tid, ()):
+            if ev["confidence"] != "high":
+                continue
+            eid = ev["entryId"]
+            hg = ev["highGrade"]
+            entry = ENTRY_BY_ID[eid]
+            valid_indices = ev["keepParagraphs"]
+            ev_list = ev["evidence"]
+            short_title = entry["title"]
+            reason = ""
+            candidates.append(
+                {
+                    "entryId": eid,
+                    "tagId": tid,
+                    "tagLabel": tag["label"],
+                    "tagCategory": tag["category"],
+                    "highlighted": matched[tid]["highlighted"],
+                    "highGrade": hg,
+                    "gradeLabel": HIGH_GRADE_LABEL[hg],
+                    "shortTitle": short_title,
+                    "entryTitle": entry["title"],
+                    "kind": entry["kind"],
+                    "evidence": ev_list,
+                    "evidenceIds": ev["evidenceIds"],
+                    "reason": reason,
+                    "keepIndices": valid_indices,
+                    "sortKey": (
+                        HIGH_GRADE_RANK[hg],
+                        0 if matched[tid]["highlighted"] else 1,
+                        CATEGORY_PRIORITY.get(tag["category"], 9),
+                        tag_rank.get(tid, 999),
+                        entry_rank.get(eid, 9999),
+                    ),
+                }
+            )
+
+    candidates.sort(key=lambda c: c["sortKey"])
+
+    # Global deduplication across entries and canonical paragraphs (excluding
+    # paragraphs already displayed right above in Part 1), with NO global cap.
+    claimed_entries: set[str] = set()
+    claimed_paras: set[str] = set(part1_paras)
+    final_items: list[dict[str, Any]] = []
+
+    for cand in candidates:
+        eid = cand["entryId"]
+        if eid in claimed_entries:
+            continue
+        entry = ENTRY_BY_ID[eid]
+        mounted_paras = []
+        for idx in cand["keepIndices"]:
+            p = entry["paragraphs"][idx]
+            pid = p["id"]
+            if pid in claimed_paras:
+                continue
+            mounted_paras.append(_para_payload(pid))
+        if not mounted_paras:
+            continue
+        claimed_entries.add(eid)
+        for mp in mounted_paras:
+            claimed_paras.add(mp["id"])
+        final_items.append(
+            {
+                "entryId": eid,
+                "tagId": cand["tagId"],
+                "tagLabel": cand["tagLabel"],
+                "tagCategory": cand["tagCategory"],
+                "shortTitle": cand["shortTitle"],
+                "entryTitle": cand["entryTitle"],
+                "kind": cand["kind"],
+                "confidence": "high",
+                "highGrade": cand["highGrade"],
+                "gradeLabel": cand["gradeLabel"],
+                "evidence": cand["evidence"],
+                "evidenceIds": cand["evidenceIds"],
+                "reason": cand["reason"],
+                "paragraphs": mounted_paras,
+            }
+        )
+
+    return {
+        "supported": True,
+        "version": SCRIPT_VERSION,
+        "generatedAt": int(time.time()),
+        "model": MODEL,
+        "matchedTags": [
+            {
+                "id": tid,
+                "label": TAG_BY_ID[tid]["label"],
+                "category": TAG_BY_ID[tid]["category"],
+                "highlighted": matched[tid]["highlighted"],
+                "signals": matched[tid]["signals"][:4],
+            }
+            for tid in ordered_tags
+        ],
+        "evaluatedCount": evaluated_count,
+        "items": final_items,
+    }

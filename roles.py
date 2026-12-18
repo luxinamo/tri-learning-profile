@@ -93,7 +93,15 @@ CRITERIA = {
 }
 
 
-def guide():
+def guide(votes=None):
+    from speech_gen import type_script_view
+
     return [
-        dict(cards([kind])[0], type=kind, criteria=CRITERIA[kind]) for kind in ROLES
+        dict(
+            cards([kind])[0],
+            type=kind,
+            criteria=CRITERIA[kind],
+            script=type_script_view([kind], votes=votes)[0],
+        )
+        for kind in ROLES
     ]

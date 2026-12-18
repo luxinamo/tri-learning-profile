@@ -1,0 +1,335 @@
+{
+  "version": "profile-lib-20261218.1",
+  "tags": [
+    {
+      "id": "type:ADHD",
+      "category": "type",
+      "label": "ADHD",
+      "desc": "注意维持短、易受干扰、执行启动与收尾偏弱"
+    },
+    {
+      "id": "type:谱系",
+      "category": "type",
+      "label": "谱系",
+      "desc": "规则安全感需求高、偏好固定路径、隐性社交线索难读懂"
+    },
+    {
+      "id": "type:2E",
+      "category": "type",
+      "label": "2E",
+      "desc": "理解推理优势与工作记忆、书写或执行输出存在显著落差"
+    },
+    {
+      "id": "type:边缘智力",
+      "category": "type",
+      "label": "边缘智力",
+      "desc": "抽象理解与信息加工整体节奏偏慢，需具象体验与分步实操"
+    },
+    {
+      "id": "type:读写障碍",
+      "category": "type",
+      "label": "读写障碍",
+      "desc": "读题漏读跳字、数学语义转化吃力或精细动作书写负担重"
+    },
+    {
+      "id": "type:天赋",
+      "category": "type",
+      "label": "高天赋",
+      "desc": "规律洞察与推理快、能力均衡，需要高阶深度思考与新知供给"
+    },
+    {
+      "id": "stage:preschool",
+      "category": "stage",
+      "label": "学前阶段",
+      "desc": "幼儿园及学前班"
+    },
+    {
+      "id": "stage:lower",
+      "category": "stage",
+      "label": "小学低年级",
+      "desc": "一、二年级"
+    },
+    {
+      "id": "stage:middle",
+      "category": "stage",
+      "label": "小学中年级",
+      "desc": "三、四年级"
+    },
+    {
+      "id": "stage:upper",
+      "category": "stage",
+      "label": "小学高年级",
+      "desc": "五、六年级"
+    },
+    {
+      "id": "stage:junior",
+      "category": "stage",
+      "label": "初中阶段",
+      "desc": "初一至初三"
+    },
+    {
+      "id": "bg:international",
+      "category": "stage",
+      "label": "国际或双语路线",
+      "desc": "国际学校或偏探究式教学体系"
+    },
+    {
+      "id": "trait:attention_start",
+      "category": "trait",
+      "label": "专注、启动与收尾弱",
+      "desc": "学习或生活容易分心、启动拖延、难以收尾"
+    },
+    {
+      "id": "trait:calc_fluency",
+      "category": "trait",
+      "label": "计算基础与算式不熟",
+      "desc": "数感弱、记不住基本计算、算错或后段下滑"
+    },
+    {
+      "id": "trait:concept_weak",
+      "category": "trait",
+      "label": "抽象概念理解弱",
+      "desc": "抽象概念、数学符号、解题步骤难以消化"
+    },
+    {
+      "id": "trait:reading_semantics",
+      "category": "trait",
+      "label": "读题与数学语义弱",
+      "desc": "读题漏读猜读、应用题或文字多的题目吃力"
+    },
+    {
+      "id": "trait:writing_burden",
+      "category": "trait",
+      "label": "书写吃力与输出负担",
+      "desc": "写字极慢、字迹难辨、书写直接影响做题"
+    },
+    {
+      "id": "trait:memory_wm",
+      "category": "trait",
+      "label": "记不牢与工作记忆弱",
+      "desc": "学过易忘、听后反应慢、难组织思路与口头表达"
+    },
+    {
+      "id": "trait:anxiety_avoidance",
+      "category": "trait",
+      "label": "情绪焦虑与怕错畏难",
+      "desc": "情绪波动大、学习时焦虑沮丧、低掌控感"
+    },
+    {
+      "id": "trait:rules_rigid",
+      "category": "trait",
+      "label": "规则敏感、固执或抵触",
+      "desc": "坚持原样、反复检查重做、难守校规或讲道理反抗"
+    },
+    {
+      "id": "trait:social_peer",
+      "category": "trait",
+      "label": "同伴互动与话题转换难",
+      "desc": "只讲自己兴趣、不愿参与不喜欢的游戏、对话接话弱"
+    },
+    {
+      "id": "trait:logic_strength",
+      "category": "trait",
+      "label": "偏爱规律与逻辑推理",
+      "desc": "喜欢找规律与推理游戏，或学科有明显高分优势"
+    },
+    {
+      "id": "trait:sensory_pace",
+      "category": "trait",
+      "label": "感官敏感与发育节奏偏慢",
+      "desc": "感官负荷高或部分抽象能力发育慢于同龄"
+    },
+    {
+      "id": "trait:school_refusal",
+      "category": "trait",
+      "label": "厌学抵触与逃避课堂",
+      "desc": "明显排斥学习或抗拒上学"
+    },
+    {
+      "id": "goal:confidence",
+      "category": "goal",
+      "label": "建立学习信心",
+      "desc": "建立学好数学的信心"
+    },
+    {
+      "id": "goal:capability",
+      "category": "goal",
+      "label": "构建学习能力",
+      "desc": "提高思维与底层学习能力"
+    },
+    {
+      "id": "goal:school_exam",
+      "category": "goal",
+      "label": "跟上校内进度",
+      "desc": "跟上学校进度与考试节奏"
+    },
+    {
+      "id": "goal:long_term_ahead",
+      "category": "goal",
+      "label": "前置补缺与提前衔接",
+      "desc": "补前置基础并适度提前熟悉"
+    },
+    {
+      "id": "goal:change_path",
+      "category": "goal",
+      "label": "调整学习路径",
+      "desc": "跳出无效机械刷题，按孩子特点切换路径"
+    },
+    {
+      "id": "goal:strength_subject",
+      "category": "goal",
+      "label": "成为优势学科",
+      "desc": "让数学成为孩子的优势学科"
+    },
+    {
+      "id": "goal:olympiad",
+      "category": "goal",
+      "label": "思维拓展与竞赛评估",
+      "desc": "评估小奥思维拓展与竞赛路线"
+    },
+    {
+      "id": "goal:junior_high",
+      "category": "goal",
+      "label": "为初中做好准备",
+      "desc": "聚焦分数、方程与几何三大核心衔接初中"
+    },
+    {
+      "id": "advice:chunk_routine",
+      "category": "advice",
+      "label": "拆短任务与固定流程",
+      "desc": "顺应专注窗口拆分任务，固定起止时间与节奏"
+    },
+    {
+      "id": "advice:accompany_focus",
+      "category": "advice",
+      "label": "陪起手与减少干扰",
+      "desc": "清空桌面干扰、辅助启动与温和旁伴"
+    },
+    {
+      "id": "advice:one_two_goals",
+      "category": "advice",
+      "label": "一次只抓一两项",
+      "desc": "聚焦核心目标，坚持完整周期不堆砌要求"
+    },
+    {
+      "id": "advice:short_instructions",
+      "category": "advice",
+      "label": "指令简短具体可执行",
+      "desc": "把抽象要求拆成能直接照做的具体动作"
+    },
+    {
+      "id": "advice:visual_concrete",
+      "category": "advice",
+      "label": "具象画图与生活体验",
+      "desc": "用实物、画图与生活场景建立数学概念"
+    },
+    {
+      "id": "advice:reading_structure",
+      "category": "advice",
+      "label": "读题拆解与题型归类",
+      "desc": "从条件找数量关系、文字转图与固定解题框架"
+    },
+    {
+      "id": "advice:split_burden",
+      "category": "advice",
+      "label": "负担剥离与分步教学",
+      "desc": "拆开理解、书写与计算负担，单步练稳"
+    },
+    {
+      "id": "advice:fluency_shortcuts",
+      "category": "advice",
+      "label": "熟算式与先想再算",
+      "desc": "背熟基础算式、放慢观察规律再巧算"
+    },
+    {
+      "id": "advice:writing_relief",
+      "category": "advice",
+      "label": "书写减负与口述替代",
+      "desc": "剥离抄写负担，低负荷慢写与口述心算并行"
+    },
+    {
+      "id": "advice:social_scripts",
+      "category": "advice",
+      "label": "社交规则拆解与演练",
+      "desc": "把隐性社交拆成清晰场景脚本并在家演练"
+    },
+    {
+      "id": "advice:small_wins",
+      "category": "advice",
+      "label": "小步成功与具体夸奖",
+      "desc": "从能做到的起步，具体夸行动、只奖不扣"
+    },
+    {
+      "id": "advice:beyond_scores",
+      "category": "advice",
+      "label": "看分数之外的优势",
+      "desc": "打破单一分数标尺，保护学习掌控感与自尊"
+    },
+    {
+      "id": "advice:emotion_coop",
+      "category": "advice",
+      "label": "情绪出口与合作纠错",
+      "desc": "帮孩子表达感受、用合作纠错替代批评罚抄"
+    },
+    {
+      "id": "advice:interest_entry",
+      "category": "advice",
+      "label": "从熟悉和兴趣切入",
+      "desc": "先降防御建信任，借孩子熟悉兴趣进入学习"
+    },
+    {
+      "id": "advice:assess_level",
+      "category": "advice",
+      "label": "实测定起点与动态调难",
+      "desc": "通过实测定位真实能力起点，动态调整难度"
+    },
+    {
+      "id": "advice:prereq_preview",
+      "category": "advice",
+      "label": "先补前置与适度预习",
+      "desc": "查清知识断层先补前置，适度预习防听天书"
+    },
+    {
+      "id": "advice:dual_goals",
+      "category": "advice",
+      "label": "兼顾目标与先后顺序",
+      "desc": "用知识前置链和先后顺序对齐短期与长期期待"
+    },
+    {
+      "id": "advice:parent_rules",
+      "category": "advice",
+      "label": "先给安全感再立规矩",
+      "desc": "体谅发育局限、全家口径统一、温和守边界"
+    },
+    {
+      "id": "advice:home_division",
+      "category": "advice",
+      "label": "家校分工家长不讲题",
+      "desc": "家长守习惯陪启动，讲题与专业调难交老师"
+    },
+    {
+      "id": "advice:home_school",
+      "category": "advice",
+      "label": "家校环境协同配合",
+      "desc": "区分孩子自身状态与环境负荷，合理沟通配合"
+    },
+    {
+      "id": "family:parent_load",
+      "category": "advice",
+      "label": "化解家长陪学焦虑",
+      "desc": "接住自责与灾难化焦虑，减轻陪学内耗"
+    },
+    {
+      "id": "family:parent_alignment",
+      "category": "advice",
+      "label": "多方带孩子口径一致",
+      "desc": "父母与长辈划清分工，守住统一核心规矩"
+    },
+    {
+      "id": "family:goal_alignment",
+      "category": "advice",
+      "label": "对齐学习目标与顺序",
+      "desc": "分清算术与数学、长期能力与短期分数的节奏"
+    }
+  ]
+}

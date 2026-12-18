@@ -7,19 +7,24 @@ let groups=[], roleNames={};
 const dual=t=>roleNames[t]?((t==='天赋'?'高天赋':t)+' · '+roleNames[t]):t;
 function portraits(roles,empty=false){
   if(!roles?.length)return empty?'<p class="muted">已保存答卷，本次暂未匹配到角色。</p>':'';
-  return `<div class="portraits" aria-label="部落角色">${roles.map(r=>`<article class="portrait">
+  return `<div class="portraits" aria-label="部落角色">${roles.map(r=>`<article class="portrait" data-role="${esc(r.scene)}">
     <div class="stage"><div class="art" aria-hidden="true" data-scene="${esc(r.scene)}"></div></div>
     <div class="portraitText"><h2>${esc(r.name)}</h2><strong>${esc(r.theme)}</strong><p>${esc(r.story)}</p><p>${esc(r.practice)}</p></div>
     </article>`).join('')}</div>`
 }
 let stopMotion,onLeave;
-let openAfterLogin=staff&&['#qna','#guide'].includes(location.hash)?location.hash:'';
-if(['#qna','#guide'].includes(location.hash))history.replaceState({},'',location.pathname+location.search);
+let openAfterLogin=staff&&['#guide','#speeches','#catalog'].includes(location.hash)?location.hash:'';
+if(['#qna','#guide','#speeches','#catalog'].includes(location.hash))history.replaceState({},'',location.pathname+location.search);
 let contextToken='';
-let form,opts,items,qa,user='',phone='',answers,files=[],verified=new Set(),step=0,requestId,historyRows=[],busy=false,returnPage,started=false;
+let form,opts,items,catalogData=null,user='',phone='',answers,files=[],verified=new Set(),step=0,requestId,historyRows=[],busy=false,returnPage,started=false;
+const voteState=new Map(),votingSet=new Set();
+const speechFilter={type:'全部',kind:'全部',sort:'default',tags:new Set(),query:''};
+const THUMB_UP='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 11v9H4v-9Zm3 9h7.3a2 2 0 0 0 1.9-1.5l1.3-5.2A2 2 0 0 0 18.6 11H14l.8-3.8a1.6 1.6 0 0 0-1.6-2h-.3L10 11Z"/></svg>';
+const THUMB_DOWN='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 13V4h3v9Zm-3-9H6.7a2 2 0 0 0-1.9 1.5L3.5 10.7A2 2 0 0 0 5.4 13H10l-.8 3.8a1.6 1.6 0 0 0 1.6 2h.3L14 13Z"/></svg>';
+const CAT_LABELS={trait:'孩子特征',goal:'教学目标',advice:'沟通与教法',stage:'学段与背景'};
 const button=(title,act,cls='plain',value='')=>`<button type="button" class="${cls}" data-action="${act}" data-value="${esc(value)}">${esc(title)}</button>`;
 const box=(name,title,checked=false)=>`<label class="check"><input type="checkbox" name="${name}" ${checked?'checked':''}><span>${title}</span></label>`;
-const chips=types=>types.map(t=>`<span class="chip">${esc(dual(t))}</span>`).join(' ')||'待补充观察';
+const chips=types=>types.map(t=>`<span class="chip" data-type="${esc(t)}">${esc(dual(t))}</span>`).join(' ')||'待补充观察';
 const titles=['基本信息与学习情况','学习与日常表现','家庭期望','评估与材料','核对并提交'];
 const familyURL=new URL('/learning-profile/',location.origin).href;
 async function copyFamilyURL(){
@@ -50,7 +55,7 @@ function draw(html){
   $('header').hidden=!user;
   main.classList.toggle('landing',!user);
   nav.innerHTML=user?`<span class="name">${esc(user)}</span>`+
-    (staff?button('查记录','home')+button('家长问答','faq')+button('分型说明','guide')+
+    (staff?button('查记录','home')+button('分型说明','guide')+button('话术清单','speeches')+
       `<a href="${familyURL}" data-action="share">分享家长页面</a>`:'')+button('退出','exit','signout'):'';
   if(staff&&user&&current?.familyPreview){
     nav.innerHTML=button('← 返回列表','closeFamily')+button('退出','exit','signout')
@@ -79,7 +84,7 @@ async function api(url,data={},blob=false,signal){
     const error=new Error(err.detail|| (r.status===413?'文件过大，请缩小后重试。':'请求未完成，请稍后重试。'));
     error.status=r.status;
     if(!authenticating&&(r.status===401||(staff&&[403,409].includes(r.status)))){
-      user='';contextToken='';current=null;started=false;answers=null;files=[];phone='';historyRows=[];qa=null;returnPage=null;login();
+      user='';contextToken='';current=null;started=false;answers=null;files=[];phone='';historyRows=[];catalogData=null;voteState.clear();speechFilter.tags.clear();returnPage=null;login();
       if(staff)showLoginError(error)
     }
     throw error;
@@ -91,16 +96,16 @@ function login(){
   previewOrigin=null;
   document.title=(staff?'教师查询 · ':'')+'学习问题分型评测';
   draw(`<section class="entry">
-    <div class="story"><h1>学习问题分型评测</h1>
-    <p>${staff?'查询历次评测、报告和作品':'从日常表现中，找到孩子学习时卡住的地方'}</p>
+    <div class="story"><div class="storyHead"><img class="brandMark" src="assets/map.svg" alt="" width="38" height="38"><h1>学习问题分型评测</h1></div>
+    <p>${staff?'查询历次评测、报告、作品与分型沟通话术':'从日常表现中，找到孩子学习时卡住的地方'}</p>
     <div class="art" aria-hidden="true"></div>
     </div>
     <form id="login" class="entryForm">
     <h2>${staff?'教师登录':'家长登录'}</h2>
-    ${staff?`<label>教师姓名或邮箱<input name="login" required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="loginError"></label>
+    ${staff?`<label>教师姓名或邮箱<input name="login" required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="请输入登记姓名或邮箱" aria-describedby="loginError"></label>
     <p id="loginError" role="alert" tabindex="-1"></p>`:`<label>家长手机号<input type="tel" name="phone" inputmode="numeric" pattern="1[3-9][0-9]{9}" autocomplete="tel-national" maxlength="11" required placeholder="11 位手机号"></label>
     <label>孩子昵称<input name="nickname" required maxlength="28" placeholder="请输入孩子昵称" autocomplete="off"></label><p id="loginError" role="alert" tabindex="-1"></p>`}
-    <button class="primary full" type="submit">${staff?'登录':'进入评测页'} <span aria-hidden="true">→</span></button>
+    <button class="primary full" type="submit">${staff?'登录教师后台':'进入评测页'}</button>
     </form></section>`);
   if(window.startProfileMotion)stopMotion=window.startProfileMotion($('.art'));
   else $('.art').innerHTML='<img alt="" src="assets/orbit.webp">';
@@ -150,6 +155,7 @@ async function home(restoreId){
       </div>
       <button type="submit" class="primary">查找记录</button>
      </form><div id="rows" aria-live="polite"></div></section>`);
+    $('#nav [data-action="home"]')?.setAttribute('aria-current','page');
     const field=$('#search input'),clear=$('#clearPhone');
     const reset=()=>{field.value='';clear.hidden=true;field.focus();search('')};
     clear.addEventListener('click',reset);
@@ -214,63 +220,285 @@ function rows(){
       <div class="rowActions">${button('查看记录','read','outline',r.id)}
       <button type="button" data-action="familyView" data-value="${esc(r.id)}" aria-label="查看${esc(r.name)}的家长视图">家长视图</button></div></div>`).join('')}</div>`
 }
+function rememberVote(p){
+  if(!p||!p.id)return {up:0,down:0,mine:0};
+  const stats={up:Number(p.up||0),down:Number(p.down||0),mine:Number(p.mine||0)};
+  voteState.set(p.id,stats);
+  return stats;
+}
+function liveVote(p){
+  return voteState.get(p.id)||rememberVote(p);
+}
+function syncVoteAcrossData(pid,stats){
+  voteState.set(pid,stats);
+  const patch=list=>{
+    for(const p of list||[])if(p.id===pid){p.up=stats.up;p.down=stats.down;p.mine=stats.mine}
+  };
+  if(catalogData){
+    for(const e of catalogData.entries)patch(e.paragraphs);
+  }
+  if(current?.typeScripts){
+    for(const ts of current.typeScripts)for(const s of ts.sections)patch(s.paragraphs);
+  }
+  if(current?.studentScript?.items){
+    for(const item of current.studentScript.items)patch(item.paragraphs);
+  }
+}
+function syncVoteDom(pid,stats){
+  syncVoteAcrossData(pid,stats);
+  for(const box of $$('.speechPara')){
+    if(box.dataset.paraId!==pid)continue;
+    const upBtn=box.querySelector('[data-vote="1"]');
+    const downBtn=box.querySelector('[data-vote="-1"]');
+    if(upBtn){
+      upBtn.setAttribute('aria-pressed',String(stats.mine===1));
+      upBtn.querySelector('.voteNum').textContent=stats.up;
+    }
+    if(downBtn){
+      downBtn.setAttribute('aria-pressed',String(stats.mine===-1));
+      downBtn.querySelector('.voteNum').textContent=stats.down;
+    }
+  }
+  if($('.speechCatalog'))updateCatalogSummary();
+}
+async function handleVote(btn){
+  if(!staff||!user)return;
+  const pid=btn.dataset.para,clicked=Number(btn.dataset.vote);
+  if(!pid||![1,-1].includes(clicked)||votingSet.has(pid))return;
+  const prev=voteState.get(pid)||{up:0,down:0,mine:0};
+  const nextVote=prev.mine===clicked?0:clicked;
+  votingSet.add(pid);
+  btn.disabled=true;
+  try{
+    const res=await api('speech-vote',{paraId:pid,vote:nextVote});
+    syncVoteDom(pid,{up:res.up,down:res.down,mine:res.mine});
+  }catch(e){
+    if(user)message(e.status?e.message:'评价保存失败，请稍后重试。',true);
+  }finally{
+    votingSet.delete(pid);
+    if(btn.isConnected)btn.disabled=false;
+  }
+}
+function speechPara(p,{inCatalog=false}={}){
+  const v=liveVote(p);
+  const eid=p.entryId||p.ownerEntryId||p.id.split(':')[0];
+  const pIdx=(p.paraIndex??p.ownerParaIndex??p.index??0)+1;
+  const refLabel=`原话术 ${eid} · 第 ${pIdx} 段`;
+  const refEl=inCatalog
+    ?`<span class="paraRef">${esc(refLabel)}</span>`
+    :`<button type="button" class="paraRefLink" data-action="jumpPara" data-value="${esc(p.id)}" title="在话术清单中查看原话术">${esc(refLabel)}</button>`;
+  return `<div class="speechPara" data-para-id="${esc(p.id)}">
+    <p class="paraBody">${esc(p.text)}</p>
+    <div class="paraFoot">
+      ${refEl}
+      <div class="voteBar" role="group" aria-label="本段话术评价">
+        <button type="button" class="voteBtn voteUp" data-action="vote" data-para="${esc(p.id)}" data-vote="1" aria-pressed="${v.mine===1}">${THUMB_UP}<span>有用</span><b class="voteNum">${v.up}</b></button>
+        <button type="button" class="voteBtn voteDown" data-action="vote" data-para="${esc(p.id)}" data-vote="-1" aria-pressed="${v.mine===-1}">${THUMB_DOWN}<span>没用</span><b class="voteNum">${v.down}</b></button>
+      </div>
+    </div>
+  </div>`;
+}
+function renderTypeScriptBlock(ts,{showTitle=false}={}){
+  if(!ts?.sections?.length)return '';
+  for(const sec of ts.sections)for(const p of sec.paragraphs)rememberVote(p);
+  return `<div class="typeScriptBlock" data-type="${esc(ts.type)}">
+    ${showTitle?`<h3 class="typeScriptHeading" data-type="${esc(ts.type)}">${esc(dual(ts.type))}</h3>`:''}
+    ${ts.sections.map(sec=>`<section class="speechSection">
+      <h4>${esc(sec.title)}</h4>
+      <div class="paraList">${sec.paragraphs.map(p=>speechPara(p)).join('')}</div>
+    </section>`).join('')}
+  </div>`;
+}
 async function openGuide(){
   const list=await api('guide');
   if(!staff||!user)return;
   draw(`<section class="paper guide">${button('← 返回','back')}<h1>分型说明</h1>
-    <div class="filters">${list.map((r,i)=>button(dual(r.type),'jumpRole','outline',i)).join('')}</div>
-    ${list.map((r,i)=>`<article class="guideRole" id="guide-${i}" tabindex="-1">
-      <div class="portrait"><div class="stage"><div class="art" aria-hidden="true" data-scene="${esc(r.scene)}"></div></div>
+    <div class="filters">${list.map((r,i)=>`<button type="button" class="outline roleJump" data-action="jumpRole" data-value="${i}" data-type="${esc(r.type)}">${esc(dual(r.type))}</button>`).join('')}</div>
+    ${list.map((r,i)=>`<article class="guideRole" id="guide-${i}" data-role="${esc(r.scene)}" data-type="${esc(r.type)}" tabindex="-1">
+      <div class="portrait" data-role="${esc(r.scene)}"><div class="stage"><div class="art" aria-hidden="true" data-scene="${esc(r.scene)}"></div></div>
       <div class="portraitText"><h2>${esc(dual(r.type))}</h2><strong>${esc(r.theme)}</strong></div></div>
       <div class="storyText"><h3>角色故事</h3><p>${esc(r.story)}</p><p>${esc(r.practice)}</p></div>
       <div class="criteria"><h3>分型依据</h3><ul>${r.criteria.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>
+      ${r.script?`<div class="guideScript"><h3>分型沟通话术</h3>${renderTypeScriptBlock(r.script)}</div>`:''}
     </article>`).join('')}
     <section class="criteria"><h2>多个方向同时符合时</h2>
     <p>2E 和边缘智力同时符合时保留边缘智力。其中一项与读写障碍同时符合时，先列能力方向，再列读写障碍。</p>
     <p>其余组合中，谱系排在 2E、边缘智力或读写障碍之前。只有 2E 和 ADHD 时，2E 在前。高天赋直接成立时单列。</p></section></section>`);
   $('#nav [data-action="guide"]').setAttribute('aria-current','page')
 }
-function faq(list){
-  if(!staff||!user||!qa)return '';
-  return list.map(i=>{
-    const q=qa[i];
-    if(!q)return '';
-    const answer=q.a.split('\n\n').map(text=>`<p>${esc(text)}</p>`).join('');
-    return `<details class="qa"><summary>${esc(q.q)}</summary><div class="answer">${answer}</div></details>`;
-  }).join('');
-}
-async function openLibrary(filter='全部'){
-  if(!staff||!user)return;
-  qa=await api('qna');
-  library(filter)
-}
-function library(filter='全部'){
-  if(!staff||!user||!qa)return;
-  const selected=groups.includes(filter)?filter:'全部';
-  const filters=['全部',...groups].map(t=>`<button type="button" class="${t===selected?'primary':'outline'}" data-action="filter" data-value="${esc(t)}" aria-pressed="${t===selected}">${esc(dual(t))}</button>`).join('');
-  const contents=groups.filter(t=>selected==='全部'||selected===t).map(t=>{
-    const ids=qa.flatMap((q,i)=>q.for[0]===t?[i]:[]);
-    return `<section class="questionGroup"><h2>${esc(dual(t))} <small>${ids.length} 问</small></h2>${faq(ids)}</section>`;
-  }).join('');
-  draw(`<section class="paper library">${button('← 返回','back')}<h1>家长问答</h1>
-   <input id="questionSearch" type="search" aria-label="查找家长问答" placeholder="搜索问题或回答" autocomplete="off">
-   <div class="filters topics" role="group" aria-label="按分型筛选">${filters}</div>${contents}<p class="muted" id="emptyQuestions" hidden>这一组里没有匹配的问答，请试试其他词。</p></section>`)
-  const search=$('#questionSearch');
-  search.addEventListener('input',()=>{
-    const tokens=search.value.toLowerCase().trim().split(/\s+/);
-    let visible=0;
-    for(const section of $$('.questionGroup')){
-      let n=0;
-      for(const row of section.querySelectorAll('.qa')){
-        row.hidden=!tokens.every(word=>row.textContent.toLowerCase().includes(word));
-        if(!row.hidden)n++;
-      }
-      section.hidden=!n;
-      section.querySelector('small').textContent=n+' 问';
-      visible+=n;
+function filteredCatalog(){
+  if(!catalogData)return {entries:[],paragraphs:[]};
+  const tagById=Object.fromEntries(catalogData.tags.map(t=>[t.id,t]));
+  const tokens=speechFilter.query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const reqTags=[...speechFilter.tags];
+  const matchEntry=e=>{
+    if(speechFilter.type!=='全部'&&!e.profileTypes.includes(speechFilter.type)&&!e.coreTypes.includes(speechFilter.type))return false;
+    if(speechFilter.kind==='core'&&!e.coreTypes.length)return false;
+    if(speechFilter.kind==='standalone'&&e.kind!=='standalone')return false;
+    if(speechFilter.kind==='cross'&&e.kind!=='cross')return false;
+    if(reqTags.length&&!reqTags.every(tid=>e.tagIds.includes(tid)))return false;
+    if(tokens.length){
+      const hay=[
+        e.id,e.title,...e.profileTypes,
+        ...e.tagIds.map(tid=>tagById[tid]?.label||''),
+        ...e.paragraphs.map(p=>p.id+' '+p.text)
+      ].join(' ').toLowerCase();
+      if(!tokens.every(w=>hay.includes(w)))return false;
     }
-    $('#emptyQuestions').hidden=!!visible;
-  })
+    return true;
+  };
+  const entries=catalogData.entries.filter(matchEntry);
+  // Build deduplicated canonical paragraph list for ranked views and exact vote totals
+  const paraMap=new Map();
+  for(const e of entries){
+    for(const p of e.paragraphs){
+      const v=liveVote(p);
+      const existing=paraMap.get(p.id);
+      if(!existing){
+        paraMap.set(p.id,{
+          id:p.id,text:p.text,ownerEntryId:p.ownerEntryId,ownerEntryTitle:p.ownerEntryTitle,
+          ownerParaIndex:p.ownerParaIndex,coreRefs:p.coreRefs||[],
+          profileTypes:[...e.profileTypes],tagIds:[...e.tagIds],
+          up:v.up,down:v.down,mine:v.mine
+        });
+      }else{
+        for(const pt of e.profileTypes)if(!existing.profileTypes.includes(pt))existing.profileTypes.push(pt);
+        for(const tid of e.tagIds)if(!existing.tagIds.includes(tid))existing.tagIds.push(tid);
+      }
+    }
+  }
+  const paragraphs=[...paraMap.values()];
+  if(speechFilter.sort==='up'){
+    paragraphs.sort((a,b)=>(b.up-a.up)||(a.down-b.down)||a.id.localeCompare(b.id));
+  }else if(speechFilter.sort==='down'){
+    paragraphs.sort((a,b)=>(b.down-a.down)||(a.up-b.up)||a.id.localeCompare(b.id));
+  }else if(speechFilter.sort==='total'){
+    paragraphs.sort((a,b)=>((b.up+b.down)-(a.up+a.down))||(b.up-a.up)||a.id.localeCompare(b.id));
+  }
+  return {entries,paragraphs,tagById};
+}
+function updateCatalogSummary(){
+  const box=$('#catalogSummary');
+  if(!box||!catalogData)return;
+  const {entries,paragraphs}=filteredCatalog();
+  let totalUp=0,totalDown=0;
+  for(const p of paragraphs){
+    const v=liveVote(p);
+    totalUp+=v.up;totalDown+=v.down;
+  }
+  box.innerHTML=`<span>命中 <b>${entries.length}</b> 条话术</span><span>共 <b>${paragraphs.length}</b> 个规范段落</span><span class="sumUp">有用 <b>${totalUp}</b></span><span class="sumDown">没用 <b>${totalDown}</b></span>`;
+}
+function renderSpeechList(){
+  const listEl=$('#speechList'),activeEl=$('#activeTagBar');
+  if(!listEl||!catalogData)return;
+  const {entries,paragraphs,tagById}=filteredCatalog();
+  updateCatalogSummary();
+  // Active tag filter bar
+  const hasFilter=speechFilter.type!=='全部'||speechFilter.kind!=='全部'||speechFilter.tags.size>0||!!speechFilter.query.trim();
+  if(activeEl){
+    activeEl.hidden=!hasFilter;
+    const pills=[];
+    if(speechFilter.type!=='全部')pills.push(`<span class="activePill">分型：${esc(dual(speechFilter.type))}</span>`);
+    if(speechFilter.kind!=='全部'){
+      const kmap={core:'分型核心话术',standalone:'独立母条',cross:'交叉话术'};
+      pills.push(`<span class="activePill">类型：${kmap[speechFilter.kind]}</span>`);
+    }
+    for(const tid of speechFilter.tags){
+      pills.push(`<button type="button" class="activePill removable" data-action="spTag" data-value="${esc(tid)}">${esc(tagById[tid]?.label||tid)} ×</button>`);
+    }
+    if(speechFilter.query.trim())pills.push(`<span class="activePill">关键词：${esc(speechFilter.query.trim())}</span>`);
+    activeEl.innerHTML=`<div class="activePills">${pills.join('')}</div>${button('清空筛选','spClear','plain')}`;
+  }
+  // Update cross-tag pill counts against current filtered entries
+  const tagCounts=new Map();
+  for(const e of entries)for(const tid of e.tagIds)tagCounts.set(tid,(tagCounts.get(tid)||0)+1);
+  for(const pill of $$('.crossTagBtn')){
+    const tid=pill.dataset.value,n=tagCounts.get(tid)||0,on=speechFilter.tags.has(tid);
+    pill.setAttribute('aria-pressed',String(on));
+    pill.querySelector('em').textContent=n;
+    pill.classList.toggle('zero',!on&&n===0);
+  }
+  if(!paragraphs.length){
+    listEl.innerHTML='<p class="muted emptyCatalog">当前筛选条件下没有匹配的话术段落，请调整分型、标签或关键词。</p>';
+    return;
+  }
+  if(speechFilter.sort==='default'){
+    listEl.innerHTML=entries.map(e=>`<article class="speechCard" data-entry-id="${esc(e.id)}">
+      <div class="speechCardHead">
+        <div class="speechCardMeta">
+          <span class="entryCode">${esc(e.id)}</span>
+          <span class="kindTag ${e.kind}">${e.kind==='cross'?'交叉话术':'独立母条'}</span>
+          ${e.coreTypes.length?`<span class="kindTag core">分型核心 · ${esc(e.coreTypes.map(dual).join(' / '))}</span>`:''}
+        </div>
+        <h3>${esc(e.title)}</h3>
+        <div class="tagRow">
+          ${e.profileTypes.map(t=>`<button type="button" class="miniTag typeTag" data-action="spType" data-value="${esc(t)}">${esc(dual(t))}</button>`).join('')}
+          ${e.tagIds.filter(tid=>!tid.startsWith('type:')).map(tid=>`<button type="button" class="miniTag ${speechFilter.tags.has(tid)?'on':''}" data-action="spTag" data-value="${esc(tid)}">${esc(tagById[tid]?.label||tid)}</button>`).join('')}
+        </div>
+      </div>
+      <div class="paraList">${e.paragraphs.map(p=>speechPara(p,{inCatalog:true})).join('')}</div>
+    </article>`).join('');
+  }else{
+    const sortHint=speechFilter.sort==='up'?'按有用次数从高到低':speechFilter.sort==='down'?'按没用次数从高到低':'按总点击次数从高到低';
+    listEl.innerHTML=`<p class="muted rankHint">当前视图为规范段落排行（${sortHint}），同一原话术段落在全站共享统一计票。</p>`+
+      paragraphs.map((p,idx)=>`<article class="paraRankCard">
+        <div class="rankHead">
+          <span class="rankNum">#${idx+1}</span>
+          <div class="rankInfo">
+            <strong>${esc(p.ownerEntryTitle)}</strong>
+            <div class="tagRow">
+              ${p.profileTypes.map(t=>`<button type="button" class="miniTag typeTag" data-action="spType" data-value="${esc(t)}">${esc(dual(t))}</button>`).join('')}
+              ${p.coreRefs.length?`<span class="kindTag core">分型核心</span>`:''}
+              ${p.tagIds.filter(tid=>!tid.startsWith('type:')).slice(0,5).map(tid=>`<button type="button" class="miniTag ${speechFilter.tags.has(tid)?'on':''}" data-action="spTag" data-value="${esc(tid)}">${esc(tagById[tid]?.label||tid)}</button>`).join('')}
+            </div>
+          </div>
+        </div>
+        ${speechPara(p,{inCatalog:true})}
+      </article>`).join('');
+  }
+}
+async function openSpeeches(focusParaId=''){
+  if(!staff||!user)return;
+  catalogData=await api('speeches');
+  if(!staff||!user)return;
+  for(const e of catalogData.entries)for(const p of e.paragraphs)rememberVote(p);
+  if(focusParaId){
+    speechFilter.type='全部';speechFilter.kind='全部';speechFilter.sort='default';
+    speechFilter.tags.clear();speechFilter.query='';
+  }
+  const typeBtns=['全部',...catalogData.types].map(t=>`<button type="button" class="${t===speechFilter.type?'primary':'outline'}${t==='全部'?'':' roleJump'}" data-action="spType" data-value="${esc(t)}"${t==='全部'?'':` data-type="${esc(t)}"`} aria-pressed="${t===speechFilter.type}">${esc(t==='全部'?'全部分型':dual(t))}</button>`).join('');
+  const kindBtns=[['全部','全部条目'],['core','分型核心话术'],['standalone','独立母条'],['cross','交叉话术']].map(([k,lbl])=>`<button type="button" class="${k===speechFilter.kind?'primary':'outline'}" data-action="spKind" data-value="${k}" aria-pressed="${k===speechFilter.kind}">${lbl}</button>`).join('');
+  const sortBtns=[['default','按原库顺序'],['up','按有用次数'],['down','按没用次数'],['total','按总点击']].map(([k,lbl])=>`<button type="button" class="${k===speechFilter.sort?'primary':'outline'}" data-action="spSort" data-value="${k}" aria-pressed="${k===speechFilter.sort}">${lbl}</button>`).join('');
+  const catGroups=['trait','goal','advice','stage'].map(cat=>{
+    const list=catalogData.tags.filter(t=>t.category===cat);
+    if(!list.length)return '';
+    return `<div class="crossCatGroup"><small>${CAT_LABELS[cat]}</small><div class="crossTagRow">${list.map(t=>`<button type="button" class="crossTagBtn" data-action="spTag" data-value="${esc(t.id)}" aria-pressed="${speechFilter.tags.has(t.id)}" title="${esc(t.desc)}">${esc(t.label)} <em>0</em></button>`).join('')}</div></div>`;
+  }).join('');
+  draw(`<section class="paper speechCatalog">${button('← 返回','back')}
+    <div class="line catalogTop"><h1>话术清单</h1><div id="catalogSummary" class="catalogSummary"></div></div>
+    <p class="muted">全库共 ${catalogData.entries.length} 条原话术、${catalogData.canonicalCount} 个规范段落。在分型说明、评测结果页和本页点击“有用 / 没用”均实时同步到对应原段落。</p>
+    <div class="catalogControls">
+      <input id="speechSearch" type="search" aria-label="搜索话术清单" placeholder="搜索主题、段落正文、标签或编号（如 C026）" autocomplete="off" value="${esc(speechFilter.query)}">
+      <div class="controlRow"><span class="controlLabel">排序</span><div class="segGroup" role="group" aria-label="排序方式">${sortBtns}</div></div>
+      <div class="controlRow"><span class="controlLabel">分型</span><div class="segGroup" role="group" aria-label="按分型筛选">${typeBtns}</div></div>
+      <div class="controlRow"><span class="controlLabel">类型</span><div class="segGroup" role="group" aria-label="按条目类型筛选">${kindBtns}</div></div>
+      <details class="crossDrawer" ${speechFilter.tags.size?'open':''}><summary>交叉标签筛选（可多选求交集）</summary><div class="crossGrid">${catGroups}</div></details>
+      <div id="activeTagBar" class="activeTagBar" hidden></div>
+    </div>
+    <div id="speechList" class="speechList"></div>
+  </section>`);
+  $('#nav [data-action="speeches"]').setAttribute('aria-current','page');
+  const searchEl=$('#speechSearch');
+  searchEl.addEventListener('input',()=>{speechFilter.query=searchEl.value;renderSpeechList()});
+  renderSpeechList();
+  if(focusParaId){
+    const target=$$('.speechPara').find(el=>el.dataset.paraId===focusParaId);
+    if(target){
+      target.classList.add('paraHighlight');
+      target.scrollIntoView({block:'center'});
+      setTimeout(()=>target.classList.remove('paraHighlight'),3000);
+    }
+  }
 }
 function newForm(){
   answers={scale:'four-v2',scores:{},detail:{},goals:[],diagnoses:[]};
@@ -284,7 +512,7 @@ const symbols={
  report:'M6 3h8l4 4v14H6ZM14 3v5h4M9 12h6m-6 4h4',
  art:'M3 4h18v16H3ZM3 16l5-5 4 4 3-3 6 6M16 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0'
 }
-const chapter=(title,body,icon='')=>`<section class="chapter"><h2>${icon?`<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${symbols[icon]}"/></svg>`:''}${title}</h2>${body}</section>`;
+const chapter=(title,body,icon='')=>`<section class="chapter"><h2>${icon?`<span class="iconWell" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${symbols[icon]}"/></svg></span>`:''}${title}</h2>${body}</section>`;
 function choice(key,title,options=opts[key],multi=false){
   const v=answers[key];
   return `<fieldset class="question q-${key}"><legend>${title}</legend><div class="options n${options.length}">${options.map(t=>`<label><input type="${multi?'checkbox':'radio'}" name="${key}" value="${esc(t)}" ${(multi?v?.includes(t):v===t)?'checked':''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>`
@@ -569,10 +797,64 @@ function stepList(steps,types){
   });
   return `<section class="checkSteps"><h2>分型依据</h2><ol>${rows.join('')}</ol><p class="muted">${esc(review)}</p></section>`;
 }
+function renderStudentScriptInner(script){
+  if(!script||!script.supported)return '';
+  const items=script.items||[];
+  for(const item of items)for(const p of item.paragraphs||[])rememberVote(p);
+  const paraTotal=items.reduce((sum,it)=>sum+(it.paragraphs?.length||0),0);
+  const tags=script.matchedTags||[];
+  const body=items.length
+    ?items.map(item=>`<article class="scriptItem">
+      <div class="scriptItemHead">
+        <h4>${esc(item.shortTitle)}</h4>
+        <div class="scriptBadges">
+          <span class="confBadge conf-${esc(item.highGrade||'medium')}">${esc(item.gradeLabel||'高·中')}</span>
+          <span class="miniTag static">${esc(item.tagLabel)}</span>
+        </div>
+      </div>
+      ${item.evidence?.length?`<div class="evidenceBox"><small>家长量表依据</small><ul>${item.evidence.map(ev=>`<li>${esc(ev)}</li>`).join('')}</ul>${item.reason?`<p class="muted">${esc(item.reason)}</p>`:''}</div>`:''}
+      <div class="paraList">${(item.paragraphs||[]).map(p=>speechPara(p)).join('')}</div>
+    </article>`).join('')
+    :'<p class="muted">本次量表中未命中需要额外展开的高确信专项条目，可直接参考上方分型沟通话术。</p>';
+  return `<div class="line scriptHeader">
+    <div><h3>本生专属话术</h3><small>按家长四档量表实时匹配 · 仅保留高确信条目 · 共 ${items.length} 组 / ${paraTotal} 段原文${script.generatedAt?' · 生成于 '+dt(script.generatedAt):''}</small></div>
+    ${button('重新生成','regenScript','outline')}
+  </div>
+  ${tags.length?`<details class="matchedTagsDrawer"><summary>本次参与评估的标签（${tags.length} 项）</summary><div class="tagRow">${tags.map(t=>`<span class="miniTag static ${t.highlighted?'hi':''}" title="${esc((t.signals||[]).join('；'))}">${esc(t.label)}</span>`).join('')}</div></details>`:''}
+  <div class="scriptItems">${body}</div>`;
+}
+async function loadStudentScript(c,regenerate=false){
+  const slot=$('#studentScriptSlot');
+  if(!slot||!staff||!user||c.familyPreview)return;
+  const ctrl=new AbortController();
+  const prevLeave=onLeave;
+  onLeave=()=>{ctrl.abort();prevLeave?.()};
+  slot.innerHTML=`<div class="scriptLoading" aria-live="polite"><h3>本生专属话术</h3><p>${regenerate?'正在重新评估家长量表并生成话术，请稍候…':'正在根据家长量表实时匹配本生专属话术，首次打开生成一次后将自动缓存，请稍候…'}</p></div>`;
+  try{
+    const res=await api('script',{...readPayload(c.id),...(regenerate?{regenerate:true}:{})},false,ctrl.signal);
+    if(!slot.isConnected||current?.id!==c.id)return;
+    c.studentScript=res;
+    c.studentScriptPending=false;
+    if(!res.supported){slot.remove();return}
+    slot.innerHTML=renderStudentScriptInner(res);
+  }catch(e){
+    if(e.name==='AbortError'||!slot.isConnected||current?.id!==c.id)return;
+    slot.innerHTML=`<div class="scriptError"><h3>本生专属话术</h3><p>${esc(e.status?e.message:'话术暂时无法生成，请稍后重试。')}</p>${button('点击重试','retryScript','outline')}</div>`;
+  }
+}
 function resultBody(c){
   if(!staff)return '';
   const r=c.result;
-  return `<div class="result"><h2>${r.types.map(x=>'<span>'+esc(dual(x))+'</span>').join('')||'再观察几个具体情境'}</h2>
+  const part1=c.typeScripts?.length
+    ?`<section class="resultSpeeches"><h2>分型沟通话术</h2><p class="muted">按本次匹配分型主次顺序列出，每段均来自内置话术库原文，可逐段评价有用或没用。</p>${c.typeScripts.map(ts=>renderTypeScriptBlock(ts,{showTitle:true})).join('')}</section>`
+    :'';
+  let part2='';
+  if(c.studentScript?.supported){
+    part2=`<section id="studentScriptSlot" class="studentScriptSection">${renderStudentScriptInner(c.studentScript)}</section>`;
+  }else if(c.studentScriptPending){
+    part2=`<section id="studentScriptSlot" class="studentScriptSection"><div class="scriptLoading" aria-live="polite"><h3>本生专属话术</h3><p>正在根据家长量表实时匹配本生专属话术，首次打开生成一次后将自动缓存，请稍候…</p></div></section>`;
+  }
+  return `<div class="result"><h2>${r.types.map(x=>`<span class="resultRole" data-type="${esc(x)}">${esc(dual(x))}</span>`).join('')||'<span>再观察几个具体情境</span>'}</h2>
   ${r.evidence.filter(t=>!r.steps?.checks?.some(x=>x.reason===t)).map(t=>`<p>${esc(displayReason(t))}</p>`).join('')}</div>
   <div class="reviewGrid"><div>${stepList(r.steps,r.types)}</div><div class="notes">
   ${r.facts.length?'<h3>这次较明显的表现</h3>'+r.facts.map(f=>`<p>${esc(displayReason(f).replace(/^(.+?) (\d+) 分（\1）$/,'$1 $2 分'))}</p>`).join(''):''}
@@ -580,6 +862,7 @@ function resultBody(c){
   ${r.plan?`<h3>可以这样试一次</h3><small>DeepSeek 生成的教学建议${r.comparison.length?' · '+esc(r.comparison.map(displayReason).join(' / ')):''}</small><p>${esc(r.plan)}</p><p>${esc(r.observe)}</p>`:c.simulation||r.aiState==='未授权'?'':'<p class="muted">个性化建议暂未生成。</p>'}
   </div></div><section class="diffTable"><h3>${four(c.answers)?'项间档差':'项间分差'}</h3><dl>${Object.entries(r.patterns).map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${v>0?'+':''}${v}</dd></div>`).join('')}</dl>
   <p class="muted">${four(c.answers)?'前两档合并为一档，第三、四档依次升高。正值表示前一项更明显。':'正值表示前项评分较高。'}执行项取书写、读题、学习分心、遗忘中第二高分。理解项取计算、表达、听后处理的中位数。缺项不计算。</p></section>
+  ${part1}${part2}
   `
 }
 function fullForm(c){
@@ -893,6 +1176,7 @@ async function displayRecord(documentType){
  <div class="recordNav" ${c.scaleOnly?'hidden':''}>${Object.entries(sections).map(([k,title])=>`<button data-action="section" data-value="${k}" aria-pressed="${k===recordTab}">${title}</button>`).join('')}</div>
  <div id="pane">${recordTab==='answers'?fullForm(c):recordTab==='files'?documents(c):resultBody(c)}</div>
  ${!staff&&!c.scaleOnly?button('删除本次记录及附件','remove','danger',c.id):''}</section>`)
+ if(recordTab==='result'&&teacherMode&&c.studentScriptPending)void loadStudentScript(c,false);
  if(recordTab==='files'&&!imported)loadDocuments(c);
  if(recordTab==='files'&&imported&&amount)loadOriginals(c,documentType)
 }
@@ -944,7 +1228,7 @@ async function enterSite(res){
   user=res.name;
   if(!staff||!openAfterLogin)return home();
   returnPage=home;
-  if(openAfterLogin==='#guide')await openGuide();else await openLibrary();
+  if(openAfterLogin==='#guide')await openGuide();else await openSpeeches();
   openAfterLogin=''
 }
 async function restoreLogin(){
@@ -979,20 +1263,62 @@ document.addEventListener('click',e=>{
  const btn=e.target.closest('[data-action]');if(!btn)return;
  const {action:k,value:v}=btn.dataset;
  if(k==='share'&&staff&&user){e.preventDefault();void copyFamilyURL();return}
+ if(k==='vote'&&staff&&user){void handleVote(btn);return}
+ if(k==='retryScript'&&staff&&user&&current&&!current.familyPreview){void loadStudentScript(current,false);return}
+ if(k==='regenScript'&&staff&&user&&current&&!current.familyPreview){void loadStudentScript(current,true);return}
+ if(staff&&user&&$('.speechCatalog')&&['spType','spKind','spSort','spTag','spClear'].includes(k)){
+   if(k==='spType'){
+     speechFilter.type=v;
+     for(const b of $$('[data-action="spType"].primary,[data-action="spType"].outline')){
+       const on=b.dataset.value===v;b.className=on?'primary':'outline';b.setAttribute('aria-pressed',String(on));
+     }
+   }else if(k==='spKind'){
+     speechFilter.kind=v;
+     for(const b of $$('[data-action="spKind"]')){
+       const on=b.dataset.value===v;b.className=on?'primary':'outline';b.setAttribute('aria-pressed',String(on));
+     }
+   }else if(k==='spSort'){
+     speechFilter.sort=v;
+     for(const b of $$('[data-action="spSort"]')){
+       const on=b.dataset.value===v;b.className=on?'primary':'outline';b.setAttribute('aria-pressed',String(on));
+     }
+   }else if(k==='spTag'){
+     if(speechFilter.tags.has(v))speechFilter.tags.delete(v);else speechFilter.tags.add(v);
+   }else if(k==='spClear'){
+     speechFilter.type='全部';speechFilter.kind='全部';speechFilter.tags.clear();speechFilter.query='';
+     const s=$('#speechSearch');if(s)s.value='';
+     for(const b of $$('[data-action="spType"].primary,[data-action="spType"].outline')){
+       const on=b.dataset.value==='全部';b.className=on?'primary':'outline';b.setAttribute('aria-pressed',String(on));
+     }
+     for(const b of $$('[data-action="spKind"]')){
+       const on=b.dataset.value==='全部';b.className=on?'primary':'outline';b.setAttribute('aria-pressed',String(on));
+     }
+   }
+   renderSpeechList();
+   return;
+ }
  run(async()=>{
   if(k==='retrySession')await restoreLogin();
   else if(k==='jumpRole'&&staff&&user){
    const role=$('#guide-'+Number(v));role.scrollIntoView({block:'start'});requestAnimationFrame(()=>role.focus({preventScroll:true}))
   }else if(k==='guide'&&staff&&user){
-   if(!$('.topics,.guide'))returnPage=current&&$('.report')?readRecord.bind(null,current.id,recordTab):home;
+   if(!$('.speechCatalog,.guide'))returnPage=current&&$('.report')?readRecord.bind(null,current.id,recordTab):home;
    await openGuide()
-  }else if(k==='faq'&&staff&&user){
-   if(!$('.topics,.guide')){
+  }else if(k==='speeches'&&staff&&user){
+   if(!$('.speechCatalog,.guide')){
      if(current&&$('.report'))returnPage=readRecord.bind(null,current.id,recordTab);
      else returnPage=home
    }
-   await openLibrary()
-  }else if(k==='filter'&&staff&&user){const q=$('#questionSearch').value;library(v);$('#questionSearch').value=q;$('#questionSearch').dispatchEvent(new Event('input'));$('.topics [aria-pressed=true]').focus({preventScroll:true})}
+   await openSpeeches()
+  }else if(k==='jumpPara'&&staff&&user){
+   if(!$('.speechCatalog,.guide')){
+     if(current&&$('.report'))returnPage=readRecord.bind(null,current.id,recordTab);
+     else returnPage=home
+   }else if($('.guide')){
+     returnPage=openGuide;
+   }
+   await openSpeeches(v)
+  }
   else if(k==='back'&&staff&&user)await (returnPage||home)()
   else if(k==='home'){const top=btn.closest('nav');if(staff&&top)phone='';await home(staff&&!top?current?.id:null)}
   else if(k==='start')newForm()
