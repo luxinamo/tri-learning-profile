@@ -1133,6 +1133,29 @@ def record_window(scope, code):
     )
 
 
+def teacher_result_view(result):
+    # Adjust only explanations produced by older classifiers. Never rewrite
+    # stored assessments, free text, answers, diagnoses or attachments.
+    def wording(text):
+        return (text.replace("原表强项伴多项困难", "有突出强项，同时有多项困难")
+                    .replace("原表情绪表达组合", "情绪与表达表现")
+                    .replace("旧表情绪、表达与漏读符合原组合，需核同伴互动。", "情绪、表达与漏读需结合同伴互动情况核对。")
+                    .replace("读写两项表现与模型核对", "读写两项表现")
+                    .replace("，模型复核一致。", "。"))
+
+    out = dict(result)
+    for key in ("facts", "evidence", "flags", "comparison"):
+        if key in result:
+            out[key] = [wording(t) for t in result[key]]
+    steps = result.get("steps") or {}
+    if steps.get("checks"):
+        out["steps"] = dict(steps, checks=[
+            dict(item, reason=wording(item["reason"])) if item.get("reason") else item
+            for item in steps["checks"]
+        ])
+    return out
+
+
 def teacher_summary(data):
     a = data.get("answers", {})
     papers = [f for f in data.get("files", []) if f["kind"] == "report"]
@@ -1197,8 +1220,6 @@ def listed_records(ident, scope, code):
                 phone=None if data.get("simulation") else contact_number(r["phone"], r["number"]),
                 **teacher_summary(data),
             )
-            if data.get("simulation"):
-                row["simulated"] = True
             rows.append(row)
     return dict(rows=rows, people=len(seen))
 
@@ -1340,8 +1361,13 @@ def read(req: Request, d: dict):
     type_scripts = type_script_view(r["result"]["types"], votes=votes)
     can_generate = permits_script(r)
     student_script = hydrate_script(stored, votes) if stored is not None else None
+    # Import provenance stays in storage. Only the viewer mode is needed here.
+    view = {k: v for k, v in r.items() if k != "simulation"}
+    if r.get("simulation") or r.get("archive"):
+        view["materialGallery"] = True
+    view["result"] = teacher_result_view(r["result"])
     return dict(
-        **r,
+        **view,
         at=row["at"],
         name=unseal(row["name"]),
         id=row["id"],

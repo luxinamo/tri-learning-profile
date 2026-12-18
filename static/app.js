@@ -213,7 +213,7 @@ function rows(){
     return `<button type="button" class="present diagnoses" data-action="openPaper" data-field="${key}" data-value="${esc(r.id)}" aria-label="${esc((r.diagnoses||[]).join('、'))} 查看${esc(r.name)}的报告">${labels||'查看报告'}</button>`
   }
   return `<div class="rows roster"><div class="row muted">${columns.map(n=>`<span>${n}</span>`).join('')}<span></span></div>
-    ${historyRows.map(r=>`<div class="row"><b>${esc(r.name)}${r.simulated?'<small class="simMark">模拟填写</small>':''}</b>
+    ${historyRows.map(r=>`<div class="row"><b>${esc(r.name)}</b>
       ${cell(columns[1],esc(r.phone))}${cell(columns[2],esc(birthText(r.dob,r.at)))}
       ${cell(columns[3],esc(r.grade))}${cell(columns[4],esc(r.schoolType))}
       ${cell(columns[5],diagnoses(r))}${cell(columns[6],dt(r.at))}${cell(columns[7],chips(r.types))}
@@ -281,12 +281,7 @@ async function handleVote(btn){
 }
 function speechPara(p,{inCatalog=false}={}){
   const v=liveVote(p);
-  const eid=p.entryId||p.ownerEntryId||p.id.split(':')[0];
-  const pIdx=(p.paraIndex??p.ownerParaIndex??p.index??0)+1;
-  const refLabel=`原话术 ${eid} · 第 ${pIdx} 段`;
-  const refEl=inCatalog
-    ?`<span class="paraRef">${esc(refLabel)}</span>`
-    :`<button type="button" class="paraRefLink" data-action="jumpPara" data-value="${esc(p.id)}" title="在话术清单中查看原话术">${esc(refLabel)}</button>`;
+  const refEl=inCatalog?'':`<button type="button" class="paraRefLink" data-action="jumpPara" data-value="${esc(p.id)}">查看完整话术</button>`;
   return `<div class="speechPara" data-para-id="${esc(p.id)}">
     <p class="paraBody">${esc(p.text)}</p>
     <div class="paraFoot">
@@ -386,7 +381,7 @@ function updateCatalogSummary(){
     const v=liveVote(p);
     totalUp+=v.up;totalDown+=v.down;
   }
-  box.innerHTML=`<span>命中 <b>${entries.length}</b> 条话术</span><span>共 <b>${paragraphs.length}</b> 个规范段落</span><span class="sumUp">有用 <b>${totalUp}</b></span><span class="sumDown">没用 <b>${totalDown}</b></span>`;
+  box.innerHTML=`<span>共 <b>${entries.length}</b> 条话术</span><span>共 <b>${paragraphs.length}</b> 段话术</span><span class="sumUp">有用 <b>${totalUp}</b></span><span class="sumDown">没用 <b>${totalDown}</b></span>`;
 }
 function renderSpeechList(){
   const listEl=$('#speechList'),activeEl=$('#activeTagBar');
@@ -440,7 +435,7 @@ function renderSpeechList(){
     </article>`).join('');
   }else{
     const sortHint=speechFilter.sort==='up'?'按有用次数从高到低':speechFilter.sort==='down'?'按没用次数从高到低':'按总点击次数从高到低';
-    listEl.innerHTML=`<p class="muted rankHint">当前视图为规范段落排行（${sortHint}），同一原话术段落在全站共享统一计票。</p>`+
+    listEl.innerHTML=`<p class="muted rankHint">${sortHint}</p>`+
       paragraphs.map((p,idx)=>`<article class="paraRankCard">
         <div class="rankHead">
           <span class="rankNum">#${idx+1}</span>
@@ -476,7 +471,7 @@ async function openSpeeches(focusParaId=''){
   }).join('');
   draw(`<section class="paper speechCatalog">${button('← 返回','back')}
     <div class="line catalogTop"><h1>话术清单</h1><div id="catalogSummary" class="catalogSummary"></div></div>
-    <p class="muted">全库共 ${catalogData.entries.length} 条原话术、${catalogData.canonicalCount} 个规范段落。在分型说明、评测结果页和本页点击“有用 / 没用”均实时同步到对应原段落。</p>
+    <p class="muted">共 ${catalogData.entries.length} 条话术，${catalogData.canonicalCount} 段。</p>
     <div class="catalogControls">
       <input id="speechSearch" type="search" aria-label="搜索话术清单" placeholder="搜索主题、段落正文、标签或编号（如 C026）" autocomplete="off" value="${esc(speechFilter.query)}">
       <div class="controlRow"><span class="controlLabel">排序</span><div class="segGroup" role="group" aria-label="排序方式">${sortBtns}</div></div>
@@ -784,18 +779,13 @@ async function readRecord(id,section,documentType){
 }
 function stepList(steps,types){
   if(!staff||!Array.isArray(steps?.checks))return '';
-  const m=steps.model;
-  const review=!m?'本次仅按问卷和已确认的材料核对。':
-    m.invalid?'模型返回不完整，本次按原始证据计算。':
-    !m.deltaMatch?'模型回传的韦氏分差与原分项不符，本次按原分项计算。':
-    m.disagree?.length?'模型与规则的判断有差异，已按原始证据复核 '+m.disagree.join('、')+'。':'模型与规则的六项判断一致。';
   const rank=x=>x.kept?types.indexOf(x.name):types.length;
   const rows=[...steps.checks].sort((a,b)=>rank(a)-rank(b)).map(item=>{
     const status=item.kept?'已列入':!item.matched?'未列入':
       '符合条件，按顺序未保留';
     return `<li><b>${esc(dual(item.name))}</b><span class="${item.kept?'kept':''}">${status}</span><p>${esc(displayReason(item.reason))}</p></li>`;
   });
-  return `<section class="checkSteps"><h2>分型依据</h2><ol>${rows.join('')}</ol><p class="muted">${esc(review)}</p></section>`;
+  return `<section class="checkSteps"><h2>分型依据</h2><ol>${rows.join('')}</ol></section>`;
 }
 function renderStudentScriptInner(script){
   if(!script||!script.supported)return '';
@@ -815,9 +805,9 @@ function renderStudentScriptInner(script){
       ${item.evidence?.length?`<div class="evidenceBox"><small>家长量表依据</small><ul>${item.evidence.map(ev=>`<li>${esc(ev)}</li>`).join('')}</ul>${item.reason?`<p class="muted">${esc(item.reason)}</p>`:''}</div>`:''}
       <div class="paraList">${(item.paragraphs||[]).map(p=>speechPara(p)).join('')}</div>
     </article>`).join('')
-    :'<p class="muted">本次量表中未命中需要额外展开的高确信专项条目，可直接参考上方分型沟通话术。</p>';
+    :'<p class="muted">暂无专属话术。</p>';
   return `<div class="line scriptHeader">
-    <div><h3>本生专属话术</h3><small>按家长四档量表实时匹配 · 仅保留高确信条目 · 共 ${items.length} 组 / ${paraTotal} 段原文${script.generatedAt?' · 生成于 '+dt(script.generatedAt):''}</small></div>
+    <div><h3>本生专属话术</h3><small>共 ${items.length} 组 / ${paraTotal} 段原文${script.generatedAt?' · 生成于 '+dt(script.generatedAt):''}</small></div>
     ${button('重新生成','regenScript','outline')}
   </div>
   ${tags.length?`<details class="matchedTagsDrawer"><summary>本次参与评估的标签（${tags.length} 项）</summary><div class="tagRow">${tags.map(t=>`<span class="miniTag static ${t.highlighted?'hi':''}" title="${esc((t.signals||[]).join('；'))}">${esc(t.label)}</span>`).join('')}</div></details>`:''}
@@ -829,7 +819,7 @@ async function loadStudentScript(c,regenerate=false){
   const ctrl=new AbortController();
   const prevLeave=onLeave;
   onLeave=()=>{ctrl.abort();prevLeave?.()};
-  slot.innerHTML=`<div class="scriptLoading" aria-live="polite"><h3>本生专属话术</h3><p>${regenerate?'正在重新评估家长量表并生成话术，请稍候…':'正在根据家长量表实时匹配本生专属话术，首次打开生成一次后将自动缓存，请稍候…'}</p></div>`;
+  slot.innerHTML=`<div class="scriptLoading" aria-live="polite"><h3>本生专属话术</h3><p>${regenerate?'正在重新匹配话术…':'正在匹配话术…'}</p></div>`;
   try{
     const res=await api('script',{...readPayload(c.id),...(regenerate?{regenerate:true}:{})},false,ctrl.signal);
     if(!slot.isConnected||current?.id!==c.id)return;
@@ -846,20 +836,20 @@ function resultBody(c){
   if(!staff)return '';
   const r=c.result;
   const part1=c.typeScripts?.length
-    ?`<section class="resultSpeeches"><h2>分型沟通话术</h2><p class="muted">按本次匹配分型主次顺序列出，每段均来自内置话术库原文，可逐段评价有用或没用。</p>${c.typeScripts.map(ts=>renderTypeScriptBlock(ts,{showTitle:true})).join('')}</section>`
+    ?`<section class="resultSpeeches"><h2>分型沟通话术</h2>${c.typeScripts.map(ts=>renderTypeScriptBlock(ts,{showTitle:true})).join('')}</section>`
     :'';
   let part2='';
   if(c.studentScript?.supported){
     part2=`<section id="studentScriptSlot" class="studentScriptSection">${renderStudentScriptInner(c.studentScript)}</section>`;
   }else if(c.studentScriptPending){
-    part2=`<section id="studentScriptSlot" class="studentScriptSection"><div class="scriptLoading" aria-live="polite"><h3>本生专属话术</h3><p>正在根据家长量表实时匹配本生专属话术，首次打开生成一次后将自动缓存，请稍候…</p></div></section>`;
+    part2=`<section id="studentScriptSlot" class="studentScriptSection"><div class="scriptLoading" aria-live="polite"><h3>本生专属话术</h3><p>正在匹配话术…</p></div></section>`;
   }
   return `<div class="result"><h2>${r.types.map(x=>`<span class="resultRole" data-type="${esc(x)}">${esc(dual(x))}</span>`).join('')||'<span>再观察几个具体情境</span>'}</h2>
   ${r.evidence.filter(t=>!r.steps?.checks?.some(x=>x.reason===t)).map(t=>`<p>${esc(displayReason(t))}</p>`).join('')}</div>
   <div class="reviewGrid"><div>${stepList(r.steps,r.types)}</div><div class="notes">
   ${r.facts.length?'<h3>这次较明显的表现</h3>'+r.facts.map(f=>`<p>${esc(displayReason(f).replace(/^(.+?) (\d+) 分（\1）$/,'$1 $2 分'))}</p>`).join(''):''}
   ${r.flags.map(t=>`<p class="note">${esc(t)}</p>`).join('')}
-  ${r.plan?`<h3>可以这样试一次</h3><small>DeepSeek 生成的教学建议${r.comparison.length?' · '+esc(r.comparison.map(displayReason).join(' / ')):''}</small><p>${esc(r.plan)}</p><p>${esc(r.observe)}</p>`:c.simulation||r.aiState==='未授权'?'':'<p class="muted">个性化建议暂未生成。</p>'}
+  ${r.plan?`<h3>可以这样试一次</h3>${r.comparison.length?'<small>'+esc(r.comparison.map(displayReason).join(' / '))+'</small>':''}<p>${esc(r.plan)}</p><p>${esc(r.observe)}</p>`:''}
   </div></div><section class="diffTable"><h3>${four(c.answers)?'项间档差':'项间分差'}</h3><dl>${Object.entries(r.patterns).map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${v>0?'+':''}${v}</dd></div>`).join('')}</dl>
   <p class="muted">${four(c.answers)?'前两档合并为一档，第三、四档依次升高。正值表示前一项更明显。':'正值表示前项评分较高。'}执行项取书写、读题、学习分心、遗忘中第二高分。理解项取计算、表达、听后处理的中位数。缺项不计算。</p></section>
   ${part1}${part2}
@@ -869,13 +859,12 @@ function fullForm(c){
  const teacherMode=staff&&!c.familyPreview;
  const a=c.answers;
  const list=a.scale==='four-v2'?items:form.items;
- const source=teacherMode&&c.simulation;
  const ratings=` <h3>学习与日常表现 <small>${Object.values(a.scores).filter(n=>n!=null).length} / ${list.length} 项有记录</small></h3>
  ${grouped(({id,text,choices},i)=>{
    const n=a.scores[id], v=a.detail?.[id]||[];
    return `<div class="scoreline"><div><span class="ordinal">${i+1}.</span>${esc(text)}
-     ${choices.length&&(teacherMode|| (four(a)?n>=3:n))?`<small>${v.length?'已选　'+esc(v.map(t=>source?t+'（'+source.options[id][t]+'）':t).join('、')):'未勾选具体表现'}</small>`:''}</div>
-     <strong>${ratingLabel(a,n,id)}${source?`<small>${source.original[id]!=null?'原表 '+esc(source.original[id])+' 分':esc(source.scores[id])}</small>`:''}</strong></div>`
+     ${choices.length&&(teacherMode|| (four(a)?n>=3:n))?`<small>${v.length?'已选　'+esc(v.join('、')):'未勾选具体表现'}</small>`:''}</div>
+     <strong>${ratingLabel(a,n,id)}</strong></div>`
  },list)}
 `
  if(c.scaleOnly)return ratings
@@ -1105,7 +1094,7 @@ function loadOriginals(c,documentType){
 }
 function documents(c){
  const teacherMode=staff&&!c.familyPreview;
-  if(teacherMode&&c.simulation)return importedMaterials(c);
+  if(teacherMode&&(c.materialGallery||c.archive))return importedMaterials(c);
   const cards=[...c.files].sort((a,b)=>a.kind.localeCompare(b.kind)).map(f=>{
     const inline=teacherMode&&f.kind==='report'||f.kind==='art';
     const notes=teacherMode?paperNotes(c,f):'';
@@ -1168,10 +1157,10 @@ async function displayRecord(documentType){
  const c=current,teacherMode=staff&&!c.familyPreview,sections=c.scaleOnly?{answers:'历史量表'}:{...(teacherMode?{result:'评测结果'}:{}),answers:'完整答卷',files:'作品与报告'};
  if(!Object.hasOwn(sections,recordTab))recordTab='answers';
  const back=c.familyPreview?button('← 返回家长视图','familyView','plain',c.id):button('← 返回记录','home');
- const imported=teacherMode&&c.simulation;
+ const imported=teacherMode&&(c.materialGallery||c.archive);
  const amount=c.files.length;
  draw(`<section class="paper report ${teacherMode?'teacherRecord':''}">${back}<div class="line recordTitle"><h1>${esc(c.name)}的评测</h1>${teacherMode&&recordTab!=='result'?'<span>'+chips(c.result.types)+'</span>':''}</div>
- <p class="muted recordMeta">${imported?'<small class="simMark">模拟填写</small>':''}<span>${imported?'入库于':'提交于'} ${dt(c.at)}</span>${c.scaleOnly?'':`<span>${amount} 份材料</span>`}</p>
+ <p class="muted recordMeta"><span>评测时间 ${dt(c.at)}</span>${c.scaleOnly?'':`<span>${amount} 份材料</span>`}</p>
  ${!teacherMode&&c.roles?.length?`<div class="recordRoles">${c.roles.map(r=>`<span class="chip">${esc(r.name)}</span>`).join(' ')}</div>`:''}
  <div class="recordNav" ${c.scaleOnly?'hidden':''}>${Object.entries(sections).map(([k,title])=>`<button data-action="section" data-value="${k}" aria-pressed="${k===recordTab}">${title}</button>`).join('')}</div>
  <div id="pane">${recordTab==='answers'?fullForm(c):recordTab==='files'?documents(c):resultBody(c)}</div>
@@ -1206,8 +1195,7 @@ async function search(value,restoreId){
     if(turn!==searchRun||!panel.isConnected)return;
     historyRows=res.rows;
     const heading=value?'查询结果':'最近评测';
-    const simulated=historyRows.filter(r=>r.simulated).length;
-    const count=historyRows.length+' 条'+(simulated?' · 其中 '+simulated+' 条模拟填写':'');
+    const count=historyRows.length+' 条';
     panel.innerHTML=`<h2 class="daily">${heading} <small>${esc(count)}</small></h2>`+
       (value||historyRows.length?rows():'<p class="muted">还没有评测记录。</p>');
     if(restoreId){

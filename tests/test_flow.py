@@ -997,8 +997,9 @@ def test_recent_list_and_same_scope(monkeypatch, tmp_path):
         r = post(t, "history", q)["rows"]
         expected = list(range(count - 1, -241, -1))[: max(count, 200)]
         assert [int(z["id"]) for z in r] == expected
-        assert all(z["simulated"] and z["phone"] is None for z in r)
-        assert post(t, "read", dict(q, id=str(expected[-1])))["simulation"]
+        assert all("simulated" not in z and z["phone"] is None for z in r)
+        details = post(t, "read", dict(q, id=str(expected[-1])))
+        assert "simulation" not in details and details["materialGallery"] is True
         post(t, "read", dict(q, id=str(expected[-1] - 1)), 404)
         assert len(post(t, "history", dict(teacher=True, today=True))["rows"]) == count
     assert post(t, "read", dict(teacher=True, code="P001", id="-1"))["name"] == "P001"
@@ -2178,3 +2179,16 @@ def test_api_script_caching_voting_and_parent_isolation(monkeypatch):
     post(parent, "remove", {"id": rid})
     with app.db() as con:
         assert con.execute("SELECT 1 FROM scripts WHERE record_id=?", (rid,)).fetchone() is None
+
+
+def test_legacy_explanations_keep_answers_and_drop_source_labels():
+    reason = "旧表情绪、表达与漏读符合原组合，需核同伴互动。"
+    result = dict(
+        types=["谱系"], evidence=[reason], facts=["情绪 0 分"],
+        steps={"checks": [{"reason": reason}]}, flags=[],
+    )
+    view = app.teacher_result_view(result)
+    assert view["evidence"][0] == view["steps"]["checks"][0]["reason"]
+    assert "旧表" not in view["evidence"][0] and "同伴互动" in view["evidence"][0]
+    assert view["facts"] == ["情绪 0 分"] and view["types"] == result["types"]
+    assert result["evidence"][0] == result["steps"]["checks"][0]["reason"] == reason
