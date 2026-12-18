@@ -243,7 +243,11 @@ def test_full(monkeypatch):
     post(c, "exit")
     post(c, "enter", login)
     assert post(c, "history")["rows"][0]["id"] == i
-    assert b"19900000001" not in (d / "vault.sqlite").read_bytes()
+    with app.db() as con:
+        number = login["phone"]
+        assert con.execute("SELECT number FROM contacts WHERE lookup=?", (app.phone(number),)).fetchone()[0] == number
+        for table in ("owners", "records", "events", "sessions", "limits", "devices"):
+            assert all(number not in str(tuple(r)) for r in con.execute(f"SELECT * FROM {table}"))
     post(teacher, "teacher", {"login": "test"}, 403)
     teacher.cookies.set("pie_web_browser", "registered")
     data = dict(
@@ -266,7 +270,7 @@ def test_full(monkeypatch):
     monkeypatch.setattr(app.httpx, "post", bridge)
     post(teacher, "teacher", {"login": "mock@example.org"})
     search = dict(teacher=True, phone=login["phone"])
-    assert len(post(teacher, "history", search)["rows"]) == 1
+    assert [r["phone"] for r in post(teacher, "history", search)["rows"]] == [login["phone"]]
     teacher_result = post(teacher, "read", dict(search, id=i))["result"]
     family = dict(search, id=i, familyPreview=True)
     assert post(teacher, "read", family) == dict(parent_result, familyPreview=True)
@@ -300,7 +304,8 @@ def test_full(monkeypatch):
         subset = [r for r in day["rows"] if r["name"] == login["nickname"]]
         assert {r["id"] for r in subset} == {"first", i, "last"}
         assert [r["at"] for r in subset] == sorted((start, at, start + 86399), reverse=True)
-        assert all(set(r) == {"at", "name", "types", "id", "dob", "grade", "schoolType", "diagnosis", "iq"} for r in day["rows"])
+        assert all(r["phone"] == login["phone"] for r in subset)
+        assert all(set(r) == {"at", "name", "phone", "types", "id", "dob", "grade", "schoolType", "diagnosis", "iq"} for r in day["rows"])
         assert day["people"] == len({r["name"] for r in day["rows"]})
         assert post(teacher, "read", dict(today, id=i))["result"] == teacher_result
         for rid in ("before", "after"):
@@ -833,7 +838,7 @@ def test_recent_list_and_same_scope(monkeypatch, tmp_path):
         r = post(t, "history", q)["rows"]
         expected = list(range(count - 1, -241, -1))[: max(count, 200)]
         assert [int(z["id"]) for z in r] == expected
-        assert all(z["simulated"] for z in r)
+        assert all(z["simulated"] and z["phone"] is None for z in r)
         assert post(t, "read", dict(q, id=str(expected[-1])))["simulation"]
         post(t, "read", dict(q, id=str(expected[-1] - 1)), 404)
         assert len(post(t, "history", dict(teacher=True, today=True))["rows"]) == count
@@ -1146,3 +1151,36 @@ def test_thumbnail_preserves_orientation_and_flattens_transparency():
     small = base64.b64decode(thumbnail(buf.getvalue(), "image/jpeg")["image"])
     with Image.open(io.BytesIO(small)) as im:
         assert im.size == (320, 213)
+
+
+def test_teacher_phone_column_and_legacy_login(monkeypatch):
+    monkeypatch.setattr(
+        app, "verify_teacher",
+        lambda req, login: ("teacher", dict(login=login, name=login, epoch=1, browser="test")),
+    )
+    parent, staff = client(), client()
+    number = "19900009731"
+    entered = dict(phone="199 0000-9731", nickname="测试昵称")
+    post(parent, "enter", entered)
+    ref = post(parent, "submit", dict(answers=answer(), requestId=uuid.uuid4().hex))
+    post(staff, "teacher", dict(login="测试教师"))
+    recent = dict(teacher=True, recent=True)
+
+    def listed():
+        return next(r for r in post(staff, "history", recent)["rows"] if r["id"] == ref["id"])
+
+    assert listed()["phone"] == number
+    assert "phone" not in post(parent, "history")["rows"][0]
+    assert "phone" not in post(staff, "read", dict(recent, **ref, familyPreview=True))
+    post(parent, "history", recent, 401)
+    with app.db() as con:
+        key = app.phone(number)
+        assert con.execute("SELECT number FROM contacts WHERE lookup=?", (key,)).fetchone()[0] == number
+        con.execute("DELETE FROM contacts WHERE lookup=?", (key,))
+    assert listed()["phone"] is None
+    result = post(staff, "history", dict(teacher=True, phone=number))
+    assert result["rows"][0]["phone"] == number
+    assert not post(staff, "history", dict(teacher=True, phone="19900009732"))["rows"]
+    post(client(), "enter", dict(entered, phone=number))
+    assert listed()["phone"] == number
+    post(parent, "remove", ref)

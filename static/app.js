@@ -134,7 +134,7 @@ function familyRows(list,action='read'){
 function rows(){
   if(!historyRows.length)return '<p>未找到对应评测，请核对手机号或编号。</p>';
   if(!staff)return familyRows(historyRows);
-  const columns=['昵称或编号','出生日期','年级','学校类型','诊断报告','智商评测','评测时间','教学方向'];
+  const columns=['昵称或编号','手机号','出生日期','年级','学校类型','诊断报告','智商评测','评测时间','教学方向'];
   function cell(title,value){
     return `<span class="datum"><small>${title}</small><span>${value||'—'}</span></span>`
   }
@@ -145,9 +145,10 @@ function rows(){
   }
   return `<div class="rows roster"><div class="row muted">${columns.map(n=>`<span>${n}</span>`).join('')}<span></span></div>
     ${historyRows.map(r=>`<div class="row"><b>${esc(r.name)}${r.simulated?'<small class="simMark">模拟填写</small>':''}</b>
-      ${cell(columns[1],esc(birthText(r.dob,r.at)))}${cell(columns[2],esc(r.grade))}${cell(columns[3],esc(r.schoolType))}
-      ${cell(columns[4],state(r,'dx'))}${cell(columns[5],state(r,'iq'))}
-      ${cell(columns[6],dt(r.at))}${cell(columns[7],chips(r.types))}
+      ${cell(columns[1],esc(r.phone))}${cell(columns[2],esc(birthText(r.dob,r.at)))}
+      ${cell(columns[3],esc(r.grade))}${cell(columns[4],esc(r.schoolType))}
+      ${cell(columns[5],state(r,'dx'))}${cell(columns[6],state(r,'iq'))}
+      ${cell(columns[7],dt(r.at))}${cell(columns[8],chips(r.types))}
       <div class="rowActions">${button('查看记录','read','outline',r.id)}
       <button type="button" data-action="familyView" data-value="${esc(r.id)}" aria-label="查看${esc(r.name)}的家长视图">家长视图</button></div></div>`).join('')}</div>`
 }

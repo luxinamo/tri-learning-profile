@@ -99,6 +99,7 @@ with db() as c:
     PRAGMA journal_mode=WAL;
     PRAGMA secure_delete=ON;
     CREATE TABLE IF NOT EXISTS owners(id TEXT PRIMARY KEY, phone TEXT, family TEXT, name BLOB);
+    CREATE TABLE IF NOT EXISTS contacts(lookup TEXT PRIMARY KEY, number TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS search_phone ON owners(phone);
     CREATE INDEX IF NOT EXISTS find_family ON owners(family,phone);
     CREATE TABLE IF NOT EXISTS devices(token TEXT, owner TEXT, expires INTEGER, PRIMARY KEY(token,owner));
@@ -131,6 +132,7 @@ def clean():
         c.execute(
             "DELETE FROM owners WHERE id NOT IN (SELECT owner FROM devices UNION SELECT owner FROM records UNION SELECT owner FROM docs)"
         )
+        c.execute("DELETE FROM contacts WHERE NOT EXISTS (SELECT 1 FROM owners WHERE phone=contacts.lookup)")
 
 
 clean()
@@ -349,10 +351,14 @@ def who(req, role="parent"):
     return row["subject"], info
 
 
-def phone(x):
+def phone_number(x):
     n = re.sub(r"[\s-]", "", str(x or ""))
     need(re.fullmatch("1[3-9][0-9]{9}", n), "请填写 11 位手机号。")
-    return digest("tel:" + n)
+    return n
+
+
+def phone(x):
+    return digest("tel:" + phone_number(x))
 
 
 @app.get(BASE + "health")
@@ -392,7 +398,8 @@ def login(req: Request, d: dict):
     need(isinstance(d.get("nickname"), str), "请填写孩子昵称。")
     nickname = unicodedata.normalize("NFKC", str(d.get("nickname", ""))).strip()
     need(1 <= len(nickname) <= 28, "请填写孩子昵称，最多 28 个字。")
-    no = phone(d.get("phone"))
+    number = phone_number(d.get("phone"))
+    no = phone(number)
     rate(req, "family-login", 12, 600, subject=no)
     family = digest(no + "|" + nickname.casefold())
     device = req.cookies.get("lp_device") or uid()
@@ -417,6 +424,12 @@ def login(req: Request, d: dict):
                 "UPDATE devices SET expires=? WHERE token=? AND owner=? AND expires>?",
                 (stamp() + 31536000, digest(device), sub, stamp()),
             )
+        # Keep the original search and family keys. A successful login also
+        # supplies the number for older records with the same lookup key.
+        c.execute(
+            "INSERT INTO contacts(lookup,number) VALUES(?,?) ON CONFLICT(lookup) DO NOTHING",
+            (no, number),
+        )
     res = JSONResponse({"name": nickname})
     put(res, "lp_device", device, 31536000)
     session(req, res, "parent", sub, {"name": nickname})
@@ -843,8 +856,9 @@ def listed_records(ident, scope, code):
     seen, rows = set(), []
     with db() as c:
         for r in c.execute(
-            "SELECT r.id,r.at,o.name,r.payload,o.family FROM records r "
-            "JOIN owners o ON r.owner=o.id WHERE r.rowid IN (" + window + ") "
+            "SELECT r.id,r.at,o.name,r.payload,o.family,t.number FROM records r "
+            "JOIN owners o ON r.owner=o.id LEFT JOIN contacts t ON t.lookup=o.phone "
+            "WHERE r.rowid IN (" + window + ") "
             "ORDER BY r.at DESC,r.rowid DESC",
             params,
         ):
@@ -854,6 +868,7 @@ def listed_records(ident, scope, code):
                 id=r["id"],
                 at=r["at"],
                 name=unseal(r["name"]),
+                phone=None if data.get("simulation") else r["number"],
                 **teacher_summary(data),
             )
             if data.get("simulation"):
@@ -876,7 +891,8 @@ def history(req: Request, d: dict):
     val = ident
     if staff:
         rate(req, "search", 150)
-        val = phone(d.get("phone"))
+        number = phone_number(d.get("phone"))
+        val = phone(number)
         field = "o.phone"
         audit(ident, "search", val)
     with db() as c:
@@ -901,7 +917,7 @@ def history(req: Request, d: dict):
                 "at": r[1],
                 "name": unseal(r[2]),
                 **(
-                    teacher_summary(unseal(r[3]))
+                    dict(phone=number, **teacher_summary(unseal(r[3])))
                     if staff
                     else {"roles": names(unseal(r[3])["result"]["types"])}
                 ),
