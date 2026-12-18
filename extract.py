@@ -1225,6 +1225,53 @@ def preview_image(image):
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+def pdf_image(page, longest, max_scale=None):
+    w, h = page.get_size()
+    if not all(math.isfinite(value) and value > 0 for value in (w, h)):
+        raise ValueError
+    scale = longest / max(w, h)
+    if max_scale:
+        scale = min(max_scale, scale)
+    if not math.isfinite(scale):
+        raise ValueError
+    return page.render(scale=scale).to_pil().copy()
+
+
+def pdf_report_page(page):
+    import pypdfium2 as pdf
+
+    textpage = page.get_textpage()
+    text = textpage.get_text_bounded()[:30000]
+    heading = _compact(text)
+    if len(heading) < 25:
+        return sample(pdf_image(page, 1900, 2.5), False)
+
+    # A searchable letterhead can sit over a complete raster report. Keep the
+    # digital layer and read the visible page, without pooling across pages.
+    has_image = any(page.get_objects(filter=[pdf.raw.FPDF_PAGEOBJ_IMAGE]))
+    native = None
+    if "合成分数" in heading and "知觉推理指数" in heading and W4[1] in _version(heading):
+        rows = _pdf_index_rows(textpage)
+        if rows:
+            native = select("WISC-IV\n" + "\n".join(rows))["indices"]
+        elif not has_image:
+            return _with_grid(pdf_image(page, 1900, 2.5), text)
+    if not has_image:
+        return (text, native) if native is not None else text
+    scanned = sample(pdf_image(page, 1900, 2.5), False)
+    visible, scores = scanned if isinstance(scanned, tuple) else (scanned, None)
+    if native is None:
+        native = select(text)["indices"]
+    if scores is None:
+        scores = select(visible)["indices"]
+    combined = text + "\n" + visible
+    if native:
+        return combined, {k: v for k, v in native.items() if scores.get(k, v) == v}
+    if scores or isinstance(scanned, tuple):
+        return combined, scores
+    return combined
+
+
 def preview_page(data, ext, number, media, part, item, nested):
     findings = current_report(part, {"flags": item["flags"]})
     if not (item["indices"] or findings["flags"] or findings.get("observations")):
@@ -1237,9 +1284,7 @@ def preview_page(data, ext, number, media, part, item, nested):
 
         with pdf.PdfDocument(data) as doc:
             page = doc[number]
-            w, h = page.get_size()
-            scale = min(2.5, 1800 / max(w, h))
-            record["image"] = preview_image(page.render(scale=scale).to_pil())
+            record["image"] = preview_image(pdf_image(page, 1800, 2.5))
     elif ext in IMAGES or number in media:
         with Image.open(io.BytesIO(media.get(number, data))) as im:
             record["image"] = preview_image(im)
@@ -1345,9 +1390,16 @@ def scan(data, ext, art=False, nested=False, views=None, inventory=None, *, curr
                     or PurePosixPath(f.filename).name.startswith(".")
                 ):
                     continue
+                suffix = PurePosixPath(f.filename).suffix.lower()
+                if not suffix:
+                    # Ignore small, plain-text companion files only. Never silently
+                    # accept an extensionless executable or a disguised upload.
+                    if f.file_size > 65536 or "\x00" in z.read(f).decode("utf-8-sig"):
+                        raise ValueError
+                    continue
                 entries = scan(
                     z.read(f),
-                    f.filename.split(".")[-1].lower(),
+                    suffix[1:],
                     art,
                     True,
                     views,
@@ -1378,32 +1430,14 @@ def scan(data, ext, art=False, nested=False, views=None, inventory=None, *, curr
     elif ext == "pdf" and data.startswith(b"%PDF-"):
         import pypdfium2 as pdf
 
-        doc = pdf.PdfDocument(data)
-        if not 1 <= len(doc) <= 24:
-            raise ValueError
-        for page in doc:
-            w, h = page.get_size()
-            if min(w, h) <= 0:
+        with pdf.PdfDocument(data) as doc:
+            if not 1 <= len(doc) <= 24:
                 raise ValueError
-            txt = page.get_textpage().get_text_bounded()[:30000] if not art else ""
-            if len(txt.strip()) < 25:
-                txt = sample(
-                    page.render(scale=min(2.5, 1900 / max(w, h))).to_pil(), art
-                )
-            elif (
-                "合成分数" in _compact(txt)
-                and "知觉推理指数" in _compact(txt)
-                and W4[1] in _version(_compact(txt))
-            ):
-                rows = _pdf_index_rows(page.get_textpage())
-                if rows:
-                    txt = txt, select("WISC-IV\n" + "\n".join(rows))["indices"]
+            for page in doc:
+                if art:
+                    parts.append(sample(pdf_image(page, 1900, 2.5), True))
                 else:
-                    txt = _with_grid(
-                        page.render(scale=min(2.5, 1900 / max(w, h))).to_pil(), txt
-                    )
-            parts.append(txt)
-        doc.close()
+                    parts.append(pdf_report_page(page))
     elif ext == "docx":
         with archive(data, True) as z:
             root = fromstring(z.read("word/document.xml"))
@@ -1517,7 +1551,7 @@ def thumbnail(data, view):
 
         with pdf.PdfDocument(data) as doc:
             page = doc[0]
-            image = page.render(scale=320 / max(page.get_size())).to_pil().copy()
+            image = pdf_image(page, 320)
     else:
         with Image.open(io.BytesIO(data)) as original:
             original.draft("RGB", (320, 320))
@@ -1531,6 +1565,39 @@ def thumbnail(data, view):
     return {"image": base64.b64encode(buf.getvalue()).decode()}
 
 
+def page_image(data, ext, number, *, thumb=False):
+    if not 1 <= number <= 32:
+        raise ValueError
+    edge = 320 if thumb else 2100
+    if ext == "pdf":
+        import pypdfium2 as pdf
+
+        with pdf.PdfDocument(data) as doc:
+            if number > len(doc):
+                raise ValueError
+            image = pdf_image(doc[number - 1], edge)
+    elif ext in IMAGES:
+        with Image.open(io.BytesIO(data)) as im:
+            im.seek(number - 1)
+            if im.width * im.height > 30000000:
+                raise ValueError
+            im.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+            image = ImageOps.exif_transpose(im)
+    elif ext in {"doc", "docx", "zip"}:
+        # Reuse the upload ordering for embedded works, without calling a model.
+        pics = scan(data, ext, art=True)
+        raw = base64.b64decode(pics[number - 1]["picture"], validate=True)
+        return thumbnail(raw, "jpg") if thumb else {"image": pics[number - 1]["picture"]}
+    else:
+        raise ValueError
+    buf = io.BytesIO()
+    image = image.convert("RGBA")
+    white = Image.new("RGB", image.size, "white")
+    white.paste(image, mask=image.getchannel("A"))
+    white.save(buf, format="JPEG", quality=82 if thumb else 90)
+    return {"image": base64.b64encode(buf.getvalue()).decode()}
+
+
 if __name__ == "__main__":
     try:
         resource.setrlimit(resource.RLIMIT_CPU, (60, 61))
@@ -1539,19 +1606,10 @@ if __name__ == "__main__":
         if sys.argv[2] == "thumbnail":
             print(json.dumps(thumbnail(sys.stdin.buffer.read(96 * M + 1), sys.argv[1])))
             sys.exit(0)
-        if sys.argv[2].startswith("page-"):
-            import pypdfium2 as pdf
-
-            number = int(sys.argv[2][5:])
-            with pdf.PdfDocument(sys.stdin.buffer.read(96 * M + 1)) as doc:
-                if not 1 <= number <= len(doc):
-                    raise ValueError
-                page = doc[number - 1]
-                buf = io.BytesIO()
-                page.render(scale=2100 / max(page.get_size())).to_pil().convert(
-                    "RGB"
-                ).save(buf, format="JPEG", quality=90)
-                print(json.dumps({"image": base64.b64encode(buf.getvalue()).decode()}))
+        if sys.argv[2].startswith(("page-", "work-")):
+            thumb = sys.argv[2] == "work-thumb"
+            number = 1 if thumb else int(sys.argv[2][5:])
+            print(json.dumps(page_image(sys.stdin.buffer.read(96 * M + 1), sys.argv[1], number, thumb=thumb)))
             sys.exit(0)
         inventory = {} if sys.argv[2] in ("report", "report-v2") else None
         views = [] if sys.argv[2] == "preview" else None

@@ -13,8 +13,8 @@ function portraits(roles,empty=false){
     </article>`).join('')}</div>`
 }
 let stopMotion,onLeave;
-let openAfterLogin=staff&&['#qna','#qna-cross','#guide'].includes(location.hash)?location.hash:'';
-if(['#qna','#qna-cross','#guide'].includes(location.hash))history.replaceState({},'',location.pathname+location.search);
+let openAfterLogin=staff&&['#qna','#guide'].includes(location.hash)?location.hash:'';
+if(['#qna','#guide'].includes(location.hash))history.replaceState({},'',location.pathname+location.search);
 let contextToken='';
 let form,opts,items,qa,user='',phone='',answers,files=[],verified=new Set(),step=0,requestId,historyRows=[],busy=false,returnPage,started=false;
 const button=(title,act,cls='plain',value='')=>`<button type="button" class="${cls}" data-action="${act}" data-value="${esc(value)}">${esc(title)}</button>`;
@@ -417,7 +417,7 @@ function fileList(){
   }
 }
 function summary(d){
-  const fields={dob:'出生日期',sex:'性别',grade:'年级',hand:'惯用手',schoolType:'学校类型',schoolLevel:'学校水平',minutes:'工作日课后学习时长',math:'数学',chinese:'语文',quiz:'数学小测',goals:'家庭期望',diagnoses:'已有诊断',attention:'医院 ADHD 评估',med:'用药或干预',age:'测评年龄',iq:'总智商',lowName:'最低项',low:'最低分',highName:'最高项',high:'最高分',solo:'作品完成方式',artTime:'作品用时（分钟）'};
+  const fields={dob:'出生日期',sex:'性别',grade:'年级',hand:'惯用手',schoolType:'学校类型',schoolLevel:'学校水平',minutes:'工作日课后学习时长',math:'数学',chinese:'语文',quiz:'数学小测',goals:'家庭期望',diagnoses:'已有诊断',attention:'医院 ADHD 评估',med:'用药或干预',age:'测评年龄',iq:'总智商',lowName:'最低项',low:'最低分',highName:'最高项',high:'最高分'};
   return `<dl>${Object.entries(fields).map(([k,t])=>{
     let val=k==='minutes'&&d[k]?d[k]/60+' 小时':d[k]; if(!val&&val!==0||Array.isArray(val)&&!val.length)return '';
     if(val===opts.grades[5])val=d[k+'Score']+' / '+d[k+'Full'];
@@ -824,7 +824,7 @@ function documents(c){
  const teacherMode=staff&&!c.familyPreview;
   if(teacherMode&&c.simulation)return importedMaterials(c);
   const cards=[...c.files].sort((a,b)=>a.kind.localeCompare(b.kind)).map(f=>{
-    const inline=teacherMode&&f.kind==='report'||/\.(?:png|jpe?g|webp|gif|bmp)$/i.test(f.name)&&f.kind==='art';
+    const inline=teacherMode&&f.kind==='report'||f.kind==='art';
     const notes=teacherMode?paperNotes(c,f):'';
     return `<article class="doc"><div class="line"><h3><small>${f.kind==='art'?'孩子的作品':'评估报告'}</small>${esc(f.name)}</h3>${button('下载文件','download','outline',f.id)}</div>
       ${inline?`<div class="preview" data-file-index="${c.files.indexOf(f)}">正在加载…</div>`:''}
@@ -840,15 +840,19 @@ function pagePreview(v){
 async function loadDocuments(c){
  const teacherMode=staff&&!c.familyPreview;
   const base=filePayload(c);
-  const viewer=teacherMode?imageViewer():null;
+  const viewer=imageViewer(),stop=new AbortController(),urls=[];
   const entries=[];
-  if(viewer)onLeave=()=>viewer.dispose();
-  function clickable(img,f,src){
+  onLeave=()=>{stop.abort();viewer.dispose();urls.forEach(u=>URL.revokeObjectURL(u))};
+  function clickable(img,f,src,pages=1){
     const index=entries.length;
-    entries.push({id:f.id,name:f.name,pages:1,src:()=>src});
+    entries.push({id:f.id,name:f.name,pages,src:typeof src==='function'?src:()=>src});
     const tile=document.createElement('button');
     tile.type='button';tile.className='inlineThumb';tile.setAttribute('aria-label','放大查看 '+img.alt);
     img.replaceWith(tile);tile.append(img);
+    if(pages>1){
+      const tag=document.createElement('small');tag.textContent=pages+' 页';tile.append(tag);
+      tile.setAttribute('aria-label','放大查看 '+img.alt+'，共 '+pages+' 页')
+    }
     tile.onclick=()=>viewer.open(tile,entries,index)
   }
   for(const slot of $$('.preview[data-file-index]')){
@@ -856,21 +860,24 @@ async function loadDocuments(c){
     const f=c.files[Number(slot.dataset.fileIndex)],req={...base,file:f.id};
     try{
       if(teacherMode&&f.kind==='report'){
-        const pages=await api('read',{...req,preview:true});
+        const pages=await api('read',{...req,preview:true},false,stop.signal);
         if(!slot.isConnected)return;
         slot.innerHTML=pages.map(pagePreview).join('');
         for(const img of slot.querySelectorAll('img'))clickable(img,f,img.src);
         if(!pages.length)slot.textContent='未定位到分项或诊断页，可下载原件查看。';
         continue
       }
-      const data=await api('read',req,true);
+      const pages=f.pages||f.parts?.length||1;
+      const page=async(n,signal,thumbnail=false)=>{
+        const data=await api('read',{...req,workPage:n,...(thumbnail?{thumbnail:true}:{})},true,signal);
+        return data.slice(0,data.size,'image/jpeg')
+      };
+      const data=await page(1,stop.signal,true);
       if(!slot.isConnected)return;
       const image=document.createElement('img');image.alt=f.name;
-      const ext=f.name.split('.').pop().toLowerCase();
-      const imageBlob=data.slice(0,data.size,'image/'+(ext==='jpg'?'jpeg':ext));
-      const url=URL.createObjectURL(imageBlob);
-      try{image.src=url;await image.decode();if(slot.isConnected){slot.replaceChildren(image);if(viewer)clickable(image,f,imageBlob)}}
-      finally{URL.revokeObjectURL(url)}
+      image.src=URL.createObjectURL(data);urls.push(image.src);
+      await image.decode();
+      if(slot.isConnected){slot.replaceChildren(image);clickable(image,f,page,pages)}
     }catch(e){if(slot.isConnected)slot.innerHTML=button('重新加载预览','section','outline','files')}
   }
 }
@@ -1000,7 +1007,6 @@ document.addEventListener('click',e=>{
   else if(k==='openPaper'&&staff&&user)await readRecord(v,'files',btn.dataset.field)
   else if(k==='discard'){
     await api('discard',{id:v});files=files.filter(x=>x.id!==v);verified.forEach(x=>{if(x.startsWith(v+':'))verified.delete(x)});
-    if(!files.some(f=>f.kind==='art')){delete answers.solo;delete answers.artTime}
     fileList()
   }else if(k==='remove'&&confirm('将永久删除这次评测和附件，确定删除？')){await api('remove',{id:v});current=null;await home()}
   else if(k==='exit'){

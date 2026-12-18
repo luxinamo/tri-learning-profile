@@ -70,6 +70,10 @@ CONTEXTS = REVISION["contexts"]
 CURRENT = set(ITEMS) - set(REVISION["remove"]) - {key + "Life" for key in TASKS}
 
 
+def valid_minutes(value):
+    return type(value) is int and value in (h * 60 for h in FORM["identity"]["afterHours"])
+
+
 def labels_for(key):
     group = (
         "logic"
@@ -170,6 +174,8 @@ def validate(d):
     ]:
         if d.get(k) not in (None, ""):
             need(number(d[k], m, h), f"请检查填写的数值，范围为 {m}～{h}。")
+            if k in ("low", "high"):
+                need(int(d[k]) == d[k], "最高和最低指数请填写整数。")
     if d.get("high") and d.get("low"):
         need(d["high"] >= d["low"], "请检查最高和最低指数。")
     if "solo" in d:
@@ -181,9 +187,10 @@ def validate(d):
             "请确认答卷及材料用途。",
         )
         need(
-            all(d.get(k) for k in ("sex", "grade", "dob", "minutes")),
+            all(d.get(k) for k in ("sex", "grade", "dob")) and d.get("minutes") is not None,
             "请补全基本信息和学习时长。",
         )
+        need(valid_minutes(d["minutes"]), "请从列表中选择工作日课后学习时长。")
         need(1 <= len(d.get("goals", [])) <= 2, "家庭期望请选择 1～2 项。")
         if "diagnoses" in d:
             need("sources" not in d, "请核对已有诊断。")

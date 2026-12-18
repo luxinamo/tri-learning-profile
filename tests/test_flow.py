@@ -29,6 +29,9 @@ os.environ.update(
 import app  # noqa: E402 - the temporary vault must be configured before import
 
 
+app.initialize()
+
+
 def answer(**kw):
     a = {
         k: OPT[k][-1]
@@ -133,6 +136,7 @@ def client():
     return TestClient(
         app.app,
         base_url="https://testserver",
+        client=("127.0.0.1", 50000),
         headers={"Origin": app.ORIGIN, "X-Profile": "1", "X-Profile-View": "roles-v1"},
     )
 
@@ -258,7 +262,7 @@ def test_full(monkeypatch):
     assert post(c, "history")["rows"][0]["id"] == i
     with app.db() as con:
         number = login["phone"]
-        assert con.execute("SELECT number FROM contacts WHERE lookup=?", (app.phone(number),)).fetchone()[0] == number
+        assert app.unseal(con.execute("SELECT number FROM contacts WHERE lookup=?", (app.phone(number),)).fetchone()[0]) == number
         for table in ("owners", "records", "events", "sessions", "limits", "devices"):
             assert all(number not in str(tuple(r)) for r in con.execute(f"SELECT * FROM {table}"))
     post(teacher, "teacher", {"login": "test"}, 403)
@@ -291,7 +295,7 @@ def test_full(monkeypatch):
     post(teacher, "read", dict(family, phone="19900000002"), 404)
     post(c, "read", dict(id=i, familyPreview=True), 403)
     post(c, "read", family, 401)
-    assert teacher_result["qa"]
+    assert "qa" not in teacher_result and "qaVersion" not in teacher_result
     assert "steps" not in parent_result
     assert len(teacher_result["steps"]["checks"]) == 6
     assert list(teacher_result["steps"]["support"]) == ["2E"]
@@ -358,9 +362,9 @@ def test_model_input(monkeypatch):
 
     def mock(prompt, x):
         assert "保密" not in str(x) and "明确诊断" not in str(x)
+        assert "问答" not in x and "qa" not in prompt
         return {
             "types": r["types"],
-            "qa": [x["问答"][0][0]],
             "focus": ["读题", "书写"],
             "plan": "请先口述。",
             "observe": "观察漏字次数。",
@@ -438,7 +442,7 @@ def test_advice_questions_and_safety(monkeypatch):
         )
         monkeypatch.setattr(advice, "chat", lambda *args, res=res: res)
         advice.recommend(a, r, [], [])
-        assert {advice.QA[i]["for"][0] for i in r["qa"]} == set(r["types"])
+        assert "qa" not in r and "qaVersion" not in r
         assert r["plan"] == res["plan"] and r["comparison"] == ["听后处理 1 分"]
         for k in ("plan", "observe"):
             r = classify(a)
@@ -988,7 +992,7 @@ def test_recent_list_and_same_scope(monkeypatch, tmp_path):
     post(t, "read", dict(teacher=True, code="P002", id="-1"), 404)
 
 
-def test_multipage_art_submission(monkeypatch):
+def test_multipage_art_submission(monkeypatch, teacher_service):
     from base64 import b64decode
 
     parent = client()
@@ -1035,6 +1039,43 @@ def test_multipage_art_submission(monkeypatch):
                 "select payload from records where id=?", (record["id"],)
             ).fetchone()[0]
         )
+    assert not {"qa", "qaVersion"} & y["result"].keys() and "问答" not in saved[0]
+    page = dict(id=record["id"], file=ref.json()["id"], workPage=1)
+    thumb = parent.post(app.API+"read", json=dict(page, thumbnail=True))
+    assert thumb.status_code == 200 and max(Image.open(io.BytesIO(thumb.content)).size) <= 320
+    post(parent, "read", dict(page, workPage=4), 422)
+    other = client()
+    post(other, "enter", dict(phone="19900000875", nickname="画画"))
+    post(other, "read", page, 404)
+    teacher, calls, reply = teacher_service
+    teacher.get(app.BASE+"teacher/")
+    post(teacher, "teacher", dict(login="合成教师"))
+    original_process = app.process
+    from contextlib import contextmanager
+
+    connections = []
+    original_db = app.db
+
+    @contextmanager
+    def tracked_db(*args, **kwargs):
+        with original_db(*args, **kwargs) as conn:
+            connections.append(conn)
+            try:
+                yield conn
+            finally:
+                connections.pop()
+
+    def render(*args, **kwargs):
+        assert not connections
+        return original_process(*args, **kwargs)
+
+    monkeypatch.setattr(app, "db", tracked_db)
+    monkeypatch.setattr(app, "process", render)
+    for family_view in (True, False):
+        view = dict(page, teacher=True, recent=True, familyPreview=family_view, workPage=2)
+        full = teacher.post(app.API+"read", json=view)
+        assert full.status_code == 200 and Image.open(io.BytesIO(full.content)).getpixel((20, 20))[0] < 25
+    assert [op for op, _ in calls[-2:]] == ["verify", "verify"]
     assert y["result"]["steps"]["art"]
     assert [p["location"] for p in y["works"]] == ["第 2 页", "第 3 页"]
     assert "model" not in y["result"]["steps"]
@@ -1148,6 +1189,7 @@ def test_current_evidence_and_advice_have_same_task_count(monkeypatch, tmp_path)
     assert "执行第二高减理解中位数" not in items[-2]["项间差"]
     assert "执行第二高减理解中位数" in items[-1]["项间差"]
     def check_advice(_, data):
+        assert "问答" not in data
         assert len(data["项目"]) == 21
         assert data["项目"]["分心"] == [4, ["生活任务", "学习任务"]]
         return dict(focus=["分心"], qa=[], plan="先完成一道题。", observe="记录何时需要提示。")
@@ -1318,7 +1360,7 @@ def test_teacher_phone_column_and_legacy_login(monkeypatch):
     post(parent, "history", recent, 401)
     with app.db() as con:
         key = app.phone(number)
-        assert con.execute("SELECT number FROM contacts WHERE lookup=?", (key,)).fetchone()[0] == number
+        assert app.unseal(con.execute("SELECT number FROM contacts WHERE lookup=?", (key,)).fetchone()[0]) == number
         con.execute("DELETE FROM contacts WHERE lookup=?", (key,))
     assert listed()["phone"] is None
     result = post(staff, "history", dict(teacher=True, phone=number))
@@ -1586,7 +1628,7 @@ def test_persistent_roles_across_cleanup_and_separate_logout(teacher_service, mo
     }
     tokens = {role: c.cookies["lp_" + role] for role in logins}
     now = app.stamp()
-    for elapsed in (3601, 43201, 86400 * 800):
+    for elapsed in (3601, 43201, 86400 * 6):
         monkeypatch.setattr(app, "stamp", lambda: now + elapsed)
         app.clean()
         for role, original in logins.items():
@@ -1596,7 +1638,7 @@ def test_persistent_roles_across_cleanup_and_separate_logout(teacher_service, mo
             assert restored.headers["X-Profile-Context"] == original.headers["X-Profile-Context"]
             for response in (original, restored):
                 cookie = next(h for h in response.headers.get_list("set-cookie") if h.startswith("lp_" + role + "="))
-                assert all(t in cookie for t in ("HttpOnly", "Secure", "SameSite=strict", "expires=", "Path=" + app.BASE))
+                assert all(t in cookie for t in ("HttpOnly", "Secure", "SameSite=strict", "Max-Age=604800" if role == "parent" else "expires=", "Path=" + app.BASE))
             assert tokens[role] == c.cookies["lp_" + role]
         assert post(c, "history")["name"] == "合成家庭"
         post(c, "history", dict(teacher=True, recent=True))
@@ -1625,7 +1667,7 @@ def test_only_active_old_cookie_can_be_upgraded(monkeypatch, offset):
     r = resume_as(c, "parent", 200 if offset > 0 else 401)
     with app.db() as con:
         expires = con.execute("SELECT expires FROM sessions WHERE token=?", (k,)).fetchone()[0]
-    assert expires == (None if offset > 0 else now + offset)
+    assert expires == (now + 999 + app.PARENT_TTL if offset > 0 else now + offset)
     if offset <= 0:
         assert "set-cookie" not in r.headers
 
@@ -1693,3 +1735,264 @@ def test_resume_without_device_cannot_recover_original_grant():
     assert c.cookies["lp_device"] != old
     with app.db() as con:
         assert not con.execute("SELECT 1 FROM devices WHERE token=?", (app.digest(c.cookies["lp_device"]),)).fetchone()
+
+
+@pytest.fixture
+def isolated_vault(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "HOME", tmp_path)
+    app.initialize()
+    return tmp_path / "vault.sqlite"
+
+
+def test_import_has_no_database_or_process_side_effects(tmp_path):
+    import subprocess
+    import sys
+
+    target = tmp_path / "new"
+    env = dict(os.environ, PROFILE_DATA=str(target), PROFILE_KEY_FILE=str(tmp_path / "missing"))
+    subprocess.run(
+        [sys.executable, "-c", "import os; os.umask(0o022); import app; assert os.umask(0o022)==0o022"],
+        env=env, cwd=app.ROOT, check=True,
+    )
+    assert not target.exists()
+
+
+def test_contacts_legacy_upgrade_rollback_and_bad_key(isolated_vault):
+    from tools import rollback_contacts
+
+    a, b, wrong = "19900000201", "19900000202", "19900000203"
+    with app.db() as c:
+        c.execute("DROP TABLE contacts")
+        c.execute("CREATE TABLE contacts(lookup TEXT PRIMARY KEY, number TEXT NOT NULL)")
+        for i, n in enumerate((a, b)):
+            c.execute("INSERT INTO owners VALUES(?,?,?,?)",
+                      (str(i), app.phone(n), str(i), app.seal("示例")))
+            c.execute("INSERT INTO devices VALUES(?,?,?)", (str(i), str(i), app.stamp()+86400))
+            c.execute("INSERT INTO contacts VALUES(?,?)", (app.phone(n), n if i == 0 else wrong))
+    with pytest.raises(ValueError):
+        app.initialize()
+    with app.db() as c:
+        assert c.execute("SELECT count(*) FROM contacts WHERE typeof(number)='text'").fetchone()[0] == 2
+        c.execute("UPDATE contacts SET number=? WHERE lookup=?", (b, app.phone(b)))
+    app.initialize()
+    with app.db() as c:
+        original = dict(c.execute("SELECT lookup,number FROM contacts"))
+        for n in (a, b):
+            assert n.encode() not in original[app.phone(n)]
+            assert app.unseal(original[app.phone(n)]) == n
+    app.initialize()
+    with app.db() as c:
+        assert original == dict(c.execute("SELECT lookup,number FROM contacts"))
+    post(client(), "enter", dict(phone=wrong, nickname="升级后新增"))
+    assert rollback_contacts.run(isolated_vault)["encryptedBefore"] == 3
+    assert rollback_contacts.run(isolated_vault, True)["restored"] == 3
+    with app.db() as c:
+        assert {row[0] for row in c.execute("SELECT number FROM contacts")} == {a, b, wrong}
+    app.initialize()
+    assert rollback_contacts.run(isolated_vault)["encryptedBefore"] == 3
+
+
+def test_family_seven_days_cleanup_and_teacher_unlimited(isolated_vault, teacher_service, monkeypatch):
+    c, _, _ = teacher_service
+    start = app.stamp()
+    monkeypatch.setattr(app, "stamp", lambda: start)
+    c.get(app.BASE + "teacher/")
+    post(c, "teacher", dict(login="合成教师"))
+    post(c, "enter", dict(phone="19900000211", nickname="续登"))
+    with app.db() as db:
+        db.execute("UPDATE sessions SET expires=NULL WHERE role='parent'")
+    app.initialize()
+    t = start + 6 * 86400
+    monkeypatch.setattr(app, "stamp", lambda: t)
+    app.initialize()
+    with app.db() as db:
+        assert db.execute("SELECT expires FROM sessions WHERE role='parent'").fetchone()[0] == start+604800
+    post(c, "history")
+    with app.db() as db:
+        assert db.execute("SELECT expires FROM sessions WHERE role='parent'").fetchone()[0] == t+604800
+        assert db.execute("SELECT expires FROM devices").fetchone()[0] == t+31536000
+    monkeypatch.setattr(app, "stamp", lambda: t+604799)
+    post(c, "read", {"id": "missing"}, 404)
+    monkeypatch.setattr(app, "stamp", lambda: t+604800)
+    resume_as(c, "parent", 401)
+    app.clean()
+    with app.db() as db:
+        assert [tuple(x) for x in db.execute("SELECT role,expires FROM sessions")] == [("teacher", None)]
+    monkeypatch.setattr(app, "stamp", lambda: t+31536001)
+    app.clean()
+    with app.db() as db:
+        assert not db.execute("SELECT 1 FROM owners").fetchone()
+        assert not db.execute("SELECT 1 FROM contacts").fetchone()
+    assert resume_as(c, "teacher").json()["name"] == "合成教师"
+
+
+def test_resume_rate_and_trusted_peer(isolated_vault, teacher_service, monkeypatch):
+    from types import SimpleNamespace
+    c, calls, _ = teacher_service
+    now = app.stamp()
+    monkeypatch.setattr(app, "stamp", lambda: now)
+    c.get(app.BASE + "teacher/")
+    post(c, "teacher", dict(login="合成教师"))
+    for _ in range(30):
+        resume_as(c, "teacher")
+    resume_as(c, "teacher", 429)
+    assert len(calls) == 31
+    req = SimpleNamespace(client=SimpleNamespace(host="203.0.113.1"),headers={"x-profile-ip":"192.0.2.10"})
+    assert app.client_address(req) == req.client.host
+    req.client.host = "127.0.0.1"
+    assert app.client_address(req) == "192.0.2.10"
+
+
+def test_shared_verifier_and_maintenance_recovery(monkeypatch, isolated_vault):
+    import asyncio
+    from contextlib import contextmanager
+    hits = []
+    account = teacher_reply(dict(stuhub_teacher_id=15, name="合成教师", epoch=1,
+                                 active=True, blocked=False, is_employed=True))
+    @contextmanager
+    def stub():
+        hits.append("start")
+        class Service:
+            def post(self, url, **kwargs):
+                hits.append("verify")
+                return httpx.Response(200, json=account)
+        yield Service()
+        hits.append("closed")
+    monkeypatch.setattr(app, "teacher_client", stub)
+    with client() as c:
+        c.cookies.set(app.BROWSER_COOKIE, app.uid(), path="/")
+        post(c, "teacher", dict(login="合成教师"))
+        resume_as(c, "teacher")
+        post(c, "guide")
+    assert hits == ["start", "verify", "verify", "verify", "closed"]
+    cycles = []
+    async def delay(seconds):
+        assert seconds == 900
+        if len(cycles) == 2:
+            raise asyncio.CancelledError
+    def sometimes_locked():
+        cycles.append(1)
+        if len(cycles) == 1:
+            raise app.sqlite3.OperationalError("synthetic lock")
+    monkeypatch.setattr(app.asyncio, "sleep", delay)
+    monkeypatch.setattr(app, "clean", sometimes_locked)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(app.maintenance())
+    assert len(cycles) == 2
+
+
+def test_remote_art_does_not_block_extraction_or_thumbnails(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, Event
+    from types import SimpleNamespace
+
+    barrier, finish = Barrier(3), Event()
+    def wait_for_remote(_):
+        barrier.wait(5)
+        assert finish.wait(10)
+        return {}
+    def fake_extract(args, **kwargs):
+        response = b'[{"picture":"x","location":"one"}]' if args[-1]=="art" else b'{}'
+        return SimpleNamespace(returncode=0, stdout=response)
+    monkeypatch.setattr(app, "artwork", wait_for_remote)
+    monkeypatch.setattr(app.subprocess, "run", fake_extract)
+    with ThreadPoolExecutor(2) as workers:
+        requests = [workers.submit(app.process, b"x", "png", "art", True) for _ in range(2)]
+        try:
+            barrier.wait(5)
+            assert app.process(b"x", "pdf", "report", False) == {}
+            with app.pool, app.pool:
+                assert app.process(b"x", "pdf", "thumbnail", False) == {}
+                assert app.process(b"x", "pdf", "page-2", False) == {}
+        finally:
+            finish.set()
+        assert all(request.result() for request in requests)
+
+
+def test_report_version_enforced_for_current_submit(isolated_vault, monkeypatch):
+    c = client()
+    post(c, "enter", dict(phone="19900000400", nickname="报告"))
+    monkeypatch.setattr(app, "process", lambda *a, **kw: [{"indices": {}, "flags": []}])
+    ref = c.post(app.API+"file", data=dict(kind="report",guardian="true"), files={"file": ("old.pdf",b"old")})
+    r = post(c,"submit",dict(answers=current_form(), requestId=uuid.uuid4().hex,
+                             files=[ref.json()["id"]]),422)
+    assert "重新上传这份报告" in r["detail"]
+
+
+def test_boundaries_manual_pair_and_time():
+    from strategy import manual_pair
+
+    validate(dict(answer(), minutes=0))
+    current = dict(current_form(), lowName="VCI", highName="WMI", low=88.0, high=112.0)
+    validate(current)
+    assert manual_pair(current) == {W4[0]: 88, W4[2]: 112}
+    assert all(type(v) is int for v in manual_pair(current).values())
+    for bad in (dict(minutes=0), dict(minutes=61), dict(minutes=420), dict(low=88.5), dict(high=True)):
+        with pytest.raises(ValueError):
+            validate(dict(current, **bad))
+    assert not manual_pair(dict(current, low=88.5))
+
+
+def test_current_blind_worker_accepts_only_projected_observations(tmp_path):
+    import subprocess
+    import sys
+    from rules import ATTENTION_PROBLEM, INTEREST_FOCUS
+    from strategy import packet, render_prompt, PROMPT
+    from tools.freeze_blind import freeze
+
+    a = current_form()
+    findings = [ATTENTION_PROBLEM, INTEREST_FOCUS]
+    reports = [dict(flags=[], indices={}, observations=findings)]
+    works = [dict(valid=True, complexity=2, detail=2, features=["重复单元"])]
+    item = packet(a, reports, works)
+    for key in findings + ["手工重复图案"]:
+        assert item[key] == 1 and key in render_prompt(PROMPT, item)
+    assert "手工重复图案" not in packet(a, [], [dict(works[0], valid=False)])
+    incomplete = dict(a, scores=dict(a["scores"], start=3), detail={})
+    assert "勾选启动" not in packet(incomplete)
+    row = dict(key="local-key", answers=a, verifiedReports=reports, works=works)
+    dest = tmp_path/"worker"
+    freeze([row], dest)
+    raw = (dest/"blind.json").read_text()
+    assert all(s not in raw for s in ("local-key", a["dob"], a["grade"]))
+    subprocess.run([sys.executable, "run_blind.py", "--check"], cwd=dest, check=True)
+    with pytest.raises(ValueError):
+        freeze([dict(row, verifiedReports=[dict(observations=["自由正文"])])], tmp_path/"bad")
+
+
+def test_missing_and_summary_count_merged_answers_once():
+    from rules import CURRENT, TASKS, NAMES
+
+    a = current_form()
+    a["scores"].update(dict.fromkeys(TASKS, 4))
+    a["detail"] = {k: ["学习任务"] for k in TASKS}
+    remaining = sorted(CURRENT - set(TASKS))
+    for n in (5, 7, 8):
+        a["scores"].update(dict.fromkeys(remaining[:n]))
+        validate(a)
+        assert any("多项表现" in f for f in classify(a)["flags"]) == (n >= 8)
+    a["detail"] = {k: ["学习任务", "生活任务"] for k in TASKS}
+    facts = classify(a)["facts"]
+    for k in TASKS:
+        assert sum(NAMES[k] in x and NAMES[k+"Life"] in x for x in facts) == 1
+
+
+def test_direct_gift_and_report_twice_label_are_separate():
+    from rules import TWICE_DX
+    from strategy import diagnosis_labels
+
+    a = current_form()
+    plain = [dict(indices={}, flags=[TWICE_DX])]
+    assert "2E" in diagnosis_labels(a, plain)
+    assert "2E" not in classify(a, plain)["types"]
+    full = [dict(indices=dict.fromkeys(W4, 131), flags=[TWICE_DX, FLAGS[1], FLAGS[2]])]
+    r = classify(a, full)
+    assert "2E" in diagnosis_labels(a, full) and r["types"] == ["天赋"]
+    assert r["steps"]["signals"][3:5] == [1, 1]
+
+
+def test_numeric_observation_preserves_page_but_not_contact_numbers():
+    fields = dict(valid=True, complexity=8, detail=7, features=["多栋建筑"])
+    note = "画面有3层建筑，门窗逐一排列。"
+    assert advice.parse_artwork(dict(fields, observation=note))["observation"] == note
+    assert "observation" not in advice.parse_artwork(dict(fields, observation="画面有12345678个小点。"))

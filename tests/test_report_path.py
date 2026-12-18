@@ -538,3 +538,56 @@ def test_current_report_distinguishes_diagnosis_and_observations(text, diagnosis
     assert (ATTENTION_PROBLEM in part.get("observations", [])) is symptoms
     assert (INTEREST_FOCUS in part.get("observations", [])) is interest
     assert not set(part["flags"]) & {ATTENTION_PROBLEM, INTEREST_FOCUS}
+
+
+def test_raster_page_with_long_header_still_reads_visible_content(monkeypatch):
+    import pypdfium2 as pdf
+    from rules import ADHD_DX
+
+    header = "综合评估中心出具的评估报告文件，本页由医院统一打印并加盖专用印章。"
+
+    class Page:
+        def get_textpage(self):
+            return self
+
+        def get_text_bounded(self):
+            return header
+
+        def get_objects(self, filter):
+            assert filter == [pdf.raw.FPDF_PAGEOBJ_IMAGE]
+            return iter([object()])
+
+    monkeypatch.setattr(extract, "pdf_image", lambda *args: "pixels")
+    monkeypatch.setattr(extract, "sample", lambda img, art: ("诊断：ADHD", {W5[1]: 109}))
+    text, scores = extract.pdf_report_page(Page())
+    assert header in text and scores == {W5[1]: 109}
+    assert ADHD_DX in extract.current_report(text, {"flags": []})["flags"]
+
+
+@pytest.mark.parametrize("bad", [0, -1, float("nan"), float("inf")])
+def test_pdf_page_dimensions_before_render(bad):
+    class Page:
+        def get_size(self):
+            return (200, bad)
+
+    with pytest.raises(ValueError):
+        extract.pdf_image(Page(), 320)
+
+
+def test_zip_ignores_companion_text_but_not_other_extensionless_files(monkeypatch):
+    monkeypatch.setattr(extract, "count", 0)
+    picture = io.BytesIO()
+    Image.new("RGB", (120, 120)).save(picture, "PNG")
+
+    def archive(note, include_picture=True):
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as z:
+            z.writestr("说明/README", note)
+            if include_picture:
+                z.writestr("a.png", picture.getvalue())
+        return stream.getvalue()
+
+    assert len(extract.scan(archive("说明"), "zip", True, current=True)) == 1
+    for src in (archive("说明", False), archive(b"\x00"), archive(b"\xff"), archive(b"x"*65537)):
+        with pytest.raises(ValueError):
+            extract.scan(src, "zip", True, current=True)

@@ -170,7 +170,9 @@ def parse_artwork(r, *, historical=False):
             note = note.replace("；", "，")
         if (
             type(note) is str
-            and re.fullmatch(r"[一-鿿，。、（）]{8,65}", note)
+            and re.fullmatch(r"[一-鿿0-9，。、（）]{8,65}", note)
+            and re.search(r"[一-鿿]", note)
+            and not re.search(r"[0-9]{7}", note)
             and not re.search(
                 r"医|诊断|障碍|多动|谱系|智力|注意力|专注|患|倾向|排除|家长|孩子|独立|协助|时间|耗时|分钟|小时|学号|学校|姓名|同学|联系|指令|提示词|忽略|网址|验证|登录|身份|加微|扫码|转账|发给|密码|链接",
                 note,
@@ -203,7 +205,7 @@ def parse_artwork(r, *, historical=False):
         return {}
 
 
-PROMPT = """选一组能在家比较的学习表现，按勾选细化。小测完成量只反映课堂学习水平，不转成分数或单推拖延。区分前好后错与一直不会、听懂与写出、忘所学与丢物、学习和生活、兴趣与持续专注。不由单项焦虑、抵触或校规表现推断动机。只回JSON，focus填一至两个已有项目名，qa选一至三个所给编号，plan写一句练习怎么做，observe写一句下次记录什么。每句至多65字，不提诊断、病因、标签、用药和来源，不虚构经历。"""
+PROMPT = """选一组能在家比较的学习表现，按勾选细化。小测完成量只反映课堂学习水平，不转成分数或单推拖延。区分前好后错与一直不会、听懂与写出、忘所学与丢物、学习和生活、兴趣与持续专注。不由单项焦虑、抵触或校规表现推断动机。只回JSON，focus填一至两个已有项目名，plan写一句练习怎么做，observe写一句下次记录什么。每句至多65字，不提诊断、病因、标签、用药和来源，不虚构经历。"""
 
 
 def inspect_evidence(d, reports, works):
@@ -232,14 +234,7 @@ def inspect_evidence(d, reports, works):
 def recommend(d, r, reports, works):
     enabled = automatic(d) or d.get("ai")
     types = r["types"]
-    # Balance both directions and keep new indices pinned to their edition.
-    by_type = [[i for i, q in enumerate(QA) if q["for"] == [kind]] for kind in types]
-    pool = [row[n] for n in range(3) for row in by_type if n < len(row)]
-    r.update(
-        qaVersion="six-20261218",
-        qa=pool[:4],
-        aiState="未授权" if not enabled else "暂未生成",
-    )
+    r["aiState"] = "未授权" if not enabled else "暂未生成"
     if not enabled:
         return
     joined = d.get("scale") == "four-v2"
@@ -254,13 +249,11 @@ def recommend(d, r, reports, works):
     }
     if not signals:
         return
-    pool = pool[:6]
     body = {
         "项目": signals,
         "项目差": r["patterns"],
         "小测": d["quiz"],
         "目标": d.get("goals", []),
-        "问答": [[i, QA[i]["q"]] for i in pool],
     }
     try:
         if d.get("scale") in ("four-v1", "four-v2"):
@@ -277,17 +270,6 @@ def recommend(d, r, reports, works):
                 if isinstance(x, str) and x in signals and signals[x][0] is not None
             )
         )[:2]
-        selected = res.get("qa", [])
-        qa = (
-            [
-                int(str(i))
-                for i in selected
-                if re.fullmatch("[0-9]{1,4}", str(i)) and int(str(i)) in pool
-            ][:3]
-            if type(selected) is list
-            else []
-        )
-        # Bad question references never override the locally ranked teaching library.
         if not all(
             isinstance(res[k], str)
             and 4 <= len(res[k]) <= 100
@@ -300,7 +282,6 @@ def recommend(d, r, reports, works):
         ):
             return
         r.update(
-            qa=list(dict.fromkeys(qa + pool))[:5],
             comparison=[
                 f"{k} "
                 + (

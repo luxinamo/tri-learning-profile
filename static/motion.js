@@ -102,13 +102,24 @@ function roleSurface(scene,add){
 }
 
 // Parametric surfaces, orbit paths and pulse trails share a single GPU draw.
+// Guide cards keep their own scene and pointer state. One off-screen renderer
+// draws visible cards, and is released when the last guide card is removed.
+let guideRenderer=null,guideUsers=0;
+function createRenderer(THREE){
+  const canvas=document.createElement('canvas');
+  const context=canvas.getContext('webgl2',{alpha:true,antialias:false,powerPreference:'low-power'});
+  if(!context)throw Error('webgl2');
+  return new THREE.WebGLRenderer({canvas,context,alpha:true,antialias:false})
+}
 window.startProfileMotion = (host, role=null) => {
   const reduce=matchMedia('(prefers-reduced-motion: reduce)');
   const poster=new Image();
   poster.alt='';
   poster.src='assets/'+(role||'orbit')+'.webp';
   host.replaceChildren(poster);
-  let disposed=false, visible=true, failed=false, loading=false;
+  const shared=!!host.closest('.guide');
+  let surface,output;
+  let disposed=false, visible=false, failed=false, loading=false;
   let frame, renderer, geometry, material, scene, camera, width=0, last=0;
   let mx=0,my=0;
   const uniforms={clock:{value:0}, resolution:{value:1}};
@@ -209,14 +220,22 @@ window.startProfileMotion = (host, role=null) => {
     }`;
   function render(){
     const w=host.clientWidth;
-    if(!renderer||!w)return;
+    if(!renderer||!w||!visible||document.hidden)return;
     const next=Math.round(w*Math.min(devicePixelRatio,2));
+    const height=Math.round(next*.8);
     if(width!==next){
       width=next;
-      renderer.setSize(width,Math.round(width*.8),false);
+      if(shared){surface.width=width;surface.height=height}
       uniforms.resolution.value=Math.max(.76,width/465);
     }
+    if(renderer.domElement.width!==width||renderer.domElement.height!==height){
+      renderer.setSize(width,height,false)
+    }
     renderer.render(scene,camera);
+    if(shared){
+      output.clearRect(0,0,width,height);
+      output.drawImage(renderer.domElement,0,0)
+    }
   }
   function tick(now){
     if(disposed||!visible||document.hidden||failed)return;
@@ -235,12 +254,18 @@ window.startProfileMotion = (host, role=null) => {
     loading=true;
     try{
       const THREE=await import('./three.module.js');
-      if(disposed||reduce.matches)return;
-      const canvas=document.createElement('canvas');
-      const context=canvas.getContext('webgl2',{alpha:true,antialias:false,powerPreference:'low-power'});
-      if(!context)throw Error('webgl2');
-      renderer=new THREE.WebGLRenderer({canvas,context,alpha:true,antialias:false});
-      canvas.addEventListener('webglcontextlost',lost);
+      if(disposed||reduce.matches||!visible||document.hidden)return;
+      if(shared){
+        surface=document.createElement('canvas');
+        output=surface.getContext('2d');
+        if(!output)throw Error('canvas');
+        renderer=guideRenderer??=createRenderer(THREE);
+        guideUsers++;
+      }else{
+        renderer=createRenderer(THREE);
+        surface=renderer.domElement
+      }
+      renderer.domElement.addEventListener('webglcontextlost',lost);
       scene=new THREE.Scene();
       camera=new THREE.PerspectiveCamera(31.5,1.25,.1,20);
       camera.position.z=5.15;
@@ -273,7 +298,7 @@ window.startProfileMotion = (host, role=null) => {
   function sync(){
     cancelAnimationFrame(frame);last=0;
     const still=failed||reduce.matches||!renderer;
-    const content=still?poster:renderer.domElement;
+    const content=still?poster:surface;
     if(host.firstChild!==content)host.replaceChildren(content);
     if(failed||reduce.matches||document.hidden||disposed||!visible)return;
     if(!renderer){if(!loading)start();return}
@@ -298,6 +323,10 @@ window.startProfileMotion = (host, role=null) => {
     host.removeEventListener('pointermove',aim);host.removeEventListener('pointerleave',reset);
     document.removeEventListener('visibilitychange',sync);reduce.removeEventListener('change',sync);
     renderer?.domElement.removeEventListener('webglcontextlost',lost);
-    geometry?.dispose();material?.dispose();renderer?.dispose();renderer?.forceContextLoss();
+    geometry?.dispose();material?.dispose();
+    if(renderer&&(!shared||--guideUsers===0)){
+      if(shared)guideRenderer=null;
+      renderer.dispose();renderer.forceContextLoss()
+    }
   };
 };

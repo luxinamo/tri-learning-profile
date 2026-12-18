@@ -73,7 +73,7 @@ def replay(rows, predictions=None):
             info = result["steps"].get("model", {})
             out["modelOnly"] = None
             if info.get("deltaMatch") is True:
-                if d.get("scale") == "four-v1":
+                if d.get("scale") in ("four-v1", "four-v2"):
                     out["modelOnly"] = choose(
                         info["signals"], allow_joint=result["steps"]["explicitAttention"]
                     )

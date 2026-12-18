@@ -2,6 +2,8 @@ import asyncio
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import hmac
+import ipaddress
+import logging
 import json
 import os
 import re
@@ -26,36 +28,51 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 
 from advice import QA, artwork, credential, recommend
 from roles import ROLES, cards, guide, names
-from rules import FORM, ROOT, classify, need, validate
+from rules import FORM, ROOT, classify, need, validate, valid_minutes
 from strategy import diagnosis_labels
 
 BASE = "/learning-profile/"
 API = BASE + "api/"
 HOME = Path(os.getenv("PROFILE_DATA", "/var/lib/tri-learning-profile"))
-HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
-os.umask(0o077)
-KEY = credential("PROFILE_KEY_FILE", "profile-key").encode()
-BOX = Fernet(KEY)
+KEY = BOX = None
+PARENT_TTL = 7 * 86400
+logger = logging.getLogger(__name__)
 ORIGIN = os.getenv("PROFILE_ORIGIN", "https://tri.havingstar.com")
 secure = ORIGIN.startswith("https:")
 
 
+async def maintenance():
+    while True:
+        await asyncio.sleep(900)
+        try:
+            await asyncio.to_thread(clean)
+        except Exception:
+            logger.exception("评测站定期清理失败，下个周期继续")
+
+
+def teacher_client():
+    return httpx.Client(timeout=7, trust_env=False)
+
+
 @asynccontextmanager
 async def lifespan(app):
-    async def maintenance():
-        while True:
-            await asyncio.sleep(900)
-            await asyncio.to_thread(clean)
-
-    task = asyncio.create_task(maintenance())
-    try:
-        yield
-    finally:
-        task.cancel()
+    os.umask(0o077)
+    initialize()
+    with teacher_client() as client, ThreadPoolExecutor(max_workers=8) as workers:
+        app.state.teacher_client = client
+        app.state.art_workers = workers
+        task = asyncio.create_task(maintenance())
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            del app.state.teacher_client, app.state.art_workers
 
 
 app = FastAPI(lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None)
 pool = threading.BoundedSemaphore(2)
+preview_pool = threading.BoundedSemaphore(2)
 MB = 1024**2
 
 
@@ -88,6 +105,7 @@ def check(b, code, msg):
 def db():
     con = sqlite3.connect(HOME / "vault.sqlite", timeout=10)
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA secure_delete=ON")
     try:
         with con:
             yield con
@@ -95,12 +113,17 @@ def db():
         con.close()
 
 
-with db() as c:
-    c.executescript("""
+def initialize():
+    global KEY, BOX
+    KEY = credential("PROFILE_KEY_FILE", "profile-key").encode()
+    BOX = Fernet(KEY)
+    HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with db() as c:
+        c.executescript("""
     PRAGMA journal_mode=WAL;
     PRAGMA secure_delete=ON;
     CREATE TABLE IF NOT EXISTS owners(id TEXT PRIMARY KEY, phone TEXT, family TEXT, name BLOB);
-    CREATE TABLE IF NOT EXISTS contacts(lookup TEXT PRIMARY KEY, number TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS contacts(lookup TEXT PRIMARY KEY, number BLOB NOT NULL);
     CREATE INDEX IF NOT EXISTS search_phone ON owners(phone);
     CREATE INDEX IF NOT EXISTS find_family ON owners(family,phone);
     CREATE TABLE IF NOT EXISTS devices(token TEXT, owner TEXT, expires INTEGER, PRIMARY KEY(token,owner));
@@ -113,7 +136,39 @@ with db() as c:
     CREATE INDEX IF NOT EXISTS recent_time ON records(at);
     CREATE TABLE IF NOT EXISTS limits(bucket TEXT PRIMARY KEY, n INTEGER, expires INTEGER);
     CREATE TABLE IF NOT EXISTS events(at INTEGER, who TEXT, op TEXT, target TEXT);
-    """)
+        """)
+        c.execute("BEGIN IMMEDIATE")
+        migrate_contacts(c)
+        # The one-time grace period starts only for former unlimited family sessions.
+        c.execute("UPDATE sessions SET expires=? WHERE role='parent' AND expires IS NULL",
+                  (stamp() + PARENT_TTL,))
+    clean()
+
+
+def contact_number(lookup, stored):
+    if stored is None:
+        return None
+    number = unseal(stored) if isinstance(stored, bytes) else stored
+    if not (isinstance(number, str) and re.fullmatch(r"1[3-9][0-9]{9}", number)
+            and hmac.compare_digest(phone(number), lookup)):
+        raise ValueError("联系人校验失败")
+    return number
+
+
+def migrate_contacts(c):
+    rows = c.execute(
+        "SELECT lookup,number,EXISTS(SELECT 1 FROM owners WHERE phone=lookup) FROM contacts"
+    ).fetchall()
+    for key, stored, linked in rows:
+        if not linked:
+            raise ValueError("联系人无关联家庭")
+        number = contact_number(key, stored)
+        if isinstance(stored, bytes):
+            continue
+        c.execute("UPDATE contacts SET number=? WHERE lookup=?", (seal(number), key))
+        migrated = c.execute("SELECT number FROM contacts WHERE lookup=?", (key,)).fetchone()[0]
+        if not isinstance(migrated, bytes) or contact_number(key, migrated) != number:
+            raise ValueError("联系人迁移校验失败")
 
 
 def audit(who, op, target):
@@ -127,7 +182,7 @@ def audit(who, op, target):
 def clean():
     with db() as c:
         for table in ("sessions", "transfers", "devices", "limits"):
-            c.execute("DELETE FROM " + table + " WHERE expires<?", (stamp(),))
+            c.execute("DELETE FROM " + table + " WHERE expires<=?", (stamp(),))
         c.execute("DELETE FROM docs WHERE entry IS NULL AND at<?", (stamp() - 86400,))
         c.execute("DELETE FROM events WHERE at<?", (stamp() - 180 * 86400,))
         c.execute(
@@ -137,14 +192,21 @@ def clean():
         c.execute("DELETE FROM contacts WHERE NOT EXISTS (SELECT 1 FROM owners WHERE phone=contacts.lookup)")
 
 
-clean()
+def client_address(req):
+    peer = req.client.host if req.client else ""
+    try:
+        if ipaddress.ip_address(peer).is_loopback:
+            return str(ipaddress.ip_address(req.headers.get("x-profile-ip", peer)))
+    except ValueError:
+        pass
+    return peer
 
 
 def rate(req, kind, max_n, span=3600, *, subject=None):
     bucket = digest(
         kind
         + ":"
-        + (subject or req.headers.get("x-profile-ip") or req.client.host)
+        + (subject or client_address(req))
         + ":"
         + str(stamp() // span)
     )
@@ -203,9 +265,18 @@ async def guard(req, next_handler):
     ):
         return Response(status_code=411)
     resp = await next_handler(req)
+    if resp.status_code < 400 and hasattr(req.state, "parent_session"):
+        token, subject = req.state.parent_session
+        if await asyncio.to_thread(renew_parent, token, subject, req.cookies.get("lp_device")):
+            req.state.renew_login = ("lp_parent", token)
     if hasattr(req.state, "renew_login") and resp.status_code < 400:
         key, token = req.state.renew_login
-        put(resp, key, token)
+        if key == "lp_parent":
+            put(resp, key, token, PARENT_TTL)
+            if req.cookies.get("lp_device"):
+                put(resp, "lp_device", req.cookies["lp_device"], 31536000)
+        else:
+            put(resp, key, token)
     if "lp_demo" in req.cookies:
         resp.delete_cookie("lp_demo", path=BASE)
     resp.headers.update(
@@ -233,15 +304,16 @@ def put(resp, k, v, ttl=None):
 def session(req, resp, role, sub, info):
     key = "lp_" + role
     tok = uid()
+    ttl = PARENT_TTL if role == "parent" else None
     with db() as c:
         c.execute(
             "DELETE FROM sessions WHERE token=?", (digest(req.cookies.get(key, "")),)
         )
         c.execute(
             "INSERT INTO sessions VALUES(?,?,?,?,?)",
-            (digest(tok), role, sub, seal(info), None),
+            (digest(tok), role, sub, seal(info), stamp() + ttl if ttl else None),
         )
-    put(resp, key, tok)
+    put(resp, key, tok, ttl)
     resp.headers["X-Profile-Context"] = digest("context:" + tok)
 
 
@@ -313,12 +385,13 @@ def verify_teacher(req, login, *, register=False):
             url = os.environ["PROFILE_TEACHER_VERIFY_URL"]
             token = credential("PROFILE_TEACHER_VERIFY_TOKEN_FILE", "teacher-verify-token")
         check(token, 503, VERIFY_DOWN)
-        resp = httpx.post(
+        client = getattr(req.app.state, "teacher_client", None)
+        post = client.post if client is not None else httpx.post
+        resp = post(
             url,
             headers={"Authorization": "Bearer " + token},
             json={"login": login, "browser": browser},
-            timeout=7,
-            trust_env=False,
+            **({} if client is not None else {"timeout": 7, "trust_env": False}),
         )
         if resp.status_code in (403, 409):
             code = resp.json().get("error")
@@ -364,6 +437,23 @@ def verify_teacher(req, login, *, register=False):
         raise HTTPException(503, VERIFY_DOWN)
 
 
+def renew_parent(token, subject, device):
+    # Only a successful, authorised request can extend its own live session.
+    now = stamp()
+    with db() as c:
+        active = c.execute(
+            "UPDATE sessions SET expires=? WHERE token=? AND subject=? AND role='parent' "
+            "AND (expires IS NULL OR expires>?)",
+            (now + PARENT_TTL, digest(token), subject, now),
+        ).rowcount
+        if active and device:
+            c.execute(
+                "UPDATE devices SET expires=? WHERE token=? AND owner=? AND expires>?",
+                (now + 31536000, digest(device), subject, now),
+            )
+    return bool(active)
+
+
 def check_context(req, token):
     ctx = req.headers.get("x-profile-context")
     if ctx is not None:
@@ -392,7 +482,9 @@ def who(req, role="parent", *, restoring=False):
             "权限已变化，请重新登录。",
         )
     legacy = row["expires"] is not None
-    if legacy or restoring:
+    if role == "parent":
+        req.state.parent_session = (token, row["subject"])
+    elif legacy or restoring:
         with db() as c:
             # Upgrade only a still-valid, verified session. Never recreate a
             # session removed by logout or account switching during verification.
@@ -500,7 +592,7 @@ def login(req: Request, d: dict):
         # supplies the number for older records with the same lookup key.
         c.execute(
             "INSERT INTO contacts(lookup,number) VALUES(?,?) ON CONFLICT(lookup) DO NOTHING",
-            (no, number),
+            (no, seal(number)),
         )
     info = {"name": nickname}
     res = login_response("parent", info)
@@ -549,14 +641,16 @@ def resume(req: Request, role: str):
     )
     need(role in ("parent", "teacher"), "请检查登录入口。")
     token = req.cookies.get("lp_" + role)
+    rate(req, "resume", 240, 60)
     if not token:
         return {}
+    rate(req, "resume-session", 30, 60, subject=digest(token))
     _, info = who(req, role, restoring=True)
     resp = login_response(role, info)
     resp.headers["X-Profile-Context"] = digest("context:" + token)
-    if role == "parent":
+    if role == "parent" and not req.cookies.get("lp_device"):
         # A missing device gets a fresh ID, never access to prior originals.
-        put(resp, "lp_device", req.cookies.get("lp_device") or uid(), 31536000)
+        put(resp, "lp_device", uid(), 31536000)
     return resp
 
 
@@ -613,7 +707,8 @@ def on_origin(req, c, sub, payload):
 
 
 def process(data, ext, kind, consent, *, current=False):
-    if not pool.acquire(timeout=3):
+    gate = preview_pool if kind == "thumbnail" or kind.startswith(("page-", "work-")) else pool
+    if not gate.acquire(timeout=3):
         raise HTTPException(503, "正在处理其他材料，请稍后重试。")
     try:
         env = {
@@ -640,22 +735,30 @@ def process(data, ext, kind, consent, *, current=False):
             "无法读取这份文件。请检查格式、页数、压缩包内容或密码后重试。",
         )
         files = json.loads(p.stdout)
-        if kind == "art":
-            need(1 <= len(files) <= 32, "请核对作品的图片或页数。")
-            if not consent:
-                return [{} for _ in files]
-
-            # Each page has its own scores. Never combine maxima from different pages.
-            def observe(page):
-                return {**artwork(page["picture"]), "location": page["location"]}
-
-            with ThreadPoolExecutor(max_workers=4) as executor:
-                return list(executor.map(observe, files))
-        return files
     except subprocess.TimeoutExpired:
         raise HTTPException(422, "处理时间过长，请只上传关键页。")
     finally:
-        pool.release()
+        gate.release()
+
+    if kind != "art":
+        return files
+    need(1 <= len(files) <= 32, "请核对作品的图片或页数。")
+    if not consent:
+        return [{} for _ in files]
+
+    def observe(page):
+        return {**artwork(page["picture"]), "location": page["location"]}
+
+    # Share the previous upper bound of eight remote calls without holding
+    # either local extraction slot. Submit at most four pages per upload.
+    workers = getattr(app.state, "art_workers", None)
+    if workers is None:
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            return list(executor.map(observe, files))
+    results = []
+    for start in range(0, len(files), 4):
+        results.extend(workers.map(observe, files[start:start + 4]))
+    return results
 
 
 @app.post(API + "file")
@@ -728,7 +831,10 @@ def family_record(payload):
         "answers": payload["answers"],
         "roles": cards(payload["result"]["types"]),
         "files": [
-            {key: f[key] for key in ("id", "name", "size", "kind")}
+            {
+                **{key: f[key] for key in ("id", "name", "size", "kind")},
+                **({"pages": len(f["parts"])} if f["kind"] == "art" and f.get("parts") else {}),
+            }
             for f in payload["files"]
             if not f.get("teacherOnly")
         ],
@@ -763,7 +869,7 @@ def check_identity(answers):
         "hours" not in answers
         and (
             "minutes" not in answers
-            or answers["minutes"] in [h * 60 for h in fields["afterHours"]]
+            or valid_minutes(answers["minutes"])
         ),
         "请从列表中选择工作日课后学习时长。",
     )
@@ -827,6 +933,9 @@ def submit(req: Request, d: dict):
             meta = unseal(f[0])
             check(on_origin(req, c, sub, meta), 404, "未找到附件。")
             files.append(meta)
+            if ans.get("scale") == "four-v2":
+                label = "报告" if meta["kind"] == "report" else "作品"
+                need(meta.get("scale") == "four-v2", f"请重新上传这份{label}。")
             if meta["kind"] == "report":
                 for i, p in enumerate(meta["parts"]):
                     if fid + ":" + str(i) in checked and (
@@ -834,7 +943,6 @@ def submit(req: Request, d: dict):
                     ):
                         reports.append(p)
             elif ans.get("scale") == "four-v2":
-                need(meta.get("scale") == "four-v2", "请重新上传这份作品。")
                 works.extend(w for w in meta["parts"] if w.get("valid"))
             elif ans.get("imageConsent") and meta.get("imageConsent"):
                 works.extend(w for w in meta["parts"] if w.get("valid"))
@@ -977,7 +1085,7 @@ def listed_records(ident, scope, code):
     seen, rows = set(), []
     with db() as c:
         for r in c.execute(
-            "SELECT r.id,r.at,o.name,r.payload,o.family,t.number FROM records r "
+            "SELECT r.id,r.at,o.name,r.payload,o.family,o.phone,t.number FROM records r "
             "JOIN owners o ON r.owner=o.id LEFT JOIN contacts t ON t.lookup=o.phone "
             "WHERE r.rowid IN (" + window + ") "
             "ORDER BY r.at DESC,r.rowid DESC",
@@ -989,7 +1097,7 @@ def listed_records(ident, scope, code):
                 id=r["id"],
                 at=r["at"],
                 name=unseal(r["name"]),
-                phone=None if data.get("simulation") else r["number"],
+                phone=None if data.get("simulation") else contact_number(r["phone"], r["number"]),
                 **teacher_summary(data),
             )
             if data.get("simulation"):
@@ -1054,19 +1162,21 @@ def read(req: Request, d: dict):
     whoid, info = who(req, "teacher" if staff else "parent")
     scope = listing_scope(d)
     preview = d.get("preview") is True
-    viewing = "view" in d
+    work_page = "workPage" in d
+    check("view" not in d or (staff and not work_page), 403, "请重新选择材料。")
+    viewing = "view" in d or work_page
     thumb = d.get("thumbnail") is True
     if "thumbnail" in d:
-        need(thumb and viewing and d["view"] == 1, "请从材料列表查看。")
+        need(thumb and viewing and d.get("workPage" if work_page else "view") == 1, "请从材料列表查看。")
     family_preview = d.get("familyPreview") is True
     if family_preview:
-        check(staff and not preview and not viewing, 403, "请从教师列表打开家长视图。")
+        check(staff and not preview and "view" not in d, 403, "请从教师列表打开家长视图。")
     if viewing:
-        check(staff and d.get("file") and not preview, 403, "请重新选择材料。")
+        check(d.get("file") and not preview, 403, "请重新选择材料。")
         if thumb:
             rate(req, "thumbnail", 2400, subject=whoid)
         else:
-            rate(req, "preview", 300)
+            rate(req, "preview", 300, subject=whoid)
     if preview:
         check(staff and d.get("file"), 403, "请重新选择报告。")
         rate(req, "preview", 300)
@@ -1091,86 +1201,83 @@ def read(req: Request, d: dict):
         r = unseal(row["payload"])
         if r.get("simulation") or row["owner"].startswith("survey-v5:"):
             check(staff, 404, "未找到该记录。")
-        if staff:
-            r.pop("_origin", None)
-            audit(whoid, "read", row["id"])
-            if family_preview:
-                family = family_record(r)
-                if not d.get("file"):
-                    return dict(**family, familyPreview=True, id=row["id"],
-                                at=row["at"], name=unseal(row["name"]))
-                check(any(f["id"] == d["file"] for f in family["files"]), 404, "未找到附件。")
-        elif not on_origin(req, c, whoid, r):
+        limited = not staff and not on_origin(req, c, whoid, r)
+        if limited:
             check(not d.get("file"), 404, "未找到附件。")
-            require_role_view(req, saved=True)
-            # No identity details, diagnoses, file references, or internal reasoning.
-            a = r["answers"]
-            return dict(
-                id=row["id"],
-                at=row["at"],
-                name=info["name"],
-                scaleOnly=True,
-                answers={k: a[k] for k in ("scale", "scores", "detail") if k in a},
-                roles=cards(r["result"]["types"]),
-                files=[],
-            )
+        f = None
         if d.get("file"):
+            if not staff or family_preview:
+                check(any(x["id"] == d["file"] and not x.get("teacherOnly")
+                          for x in r["files"]), 404, "未找到附件。")
             f = c.execute(
                 "SELECT data,info FROM docs WHERE entry=? AND owner=? AND id=?",
                 (row["id"], row["owner"], d["file"]),
             ).fetchone()
             check(f, 404, "未找到附件。")
-            if viewing:
-                info = unseal(f["info"])
-                rendition = info.pop("_preview", None)
-                check(
-                    r.get("archive")
-                    and info.get("view")
-                    and info.get("id") == d["file"]
-                    and info in r["files"],
-                    404,
-                    "未找到材料。",
-                )
-                page = d["view"]
-                need(type(page) is int and 1 <= page <= info["pages"], "请核对页码。")
-                audit(whoid, "preview", d["file"])
-                raw = (
-                    base64.b64decode(rendition, validate=True)
-                    if rendition
-                    else BOX.decrypt(f["data"])
-                )
-                if thumb or info["view"] == "pdf":
-                    kind = "thumbnail" if thumb else f"page-{page}"
-                    raw = base64.b64decode(
-                        process(raw, info["view"], kind, False)["image"],
-                        validate=True,
-                    )
-                return Response(raw, media_type="application/octet-stream")
-            if preview:
-                check(not r.get("archive"), 404, "请使用原件预览。")
-                info = unseal(f["info"])
-                check(info["kind"] == "report", 404, "未找到报告。")
-                audit(whoid, "preview", d["file"])
-                return process(
-                    BOX.decrypt(f["data"]),
-                    info["name"].rsplit(".", 1)[-1].lower(),
-                    "preview",
-                    False,
-                )
-            if staff:
-                audit(whoid, "file", d["file"])
-            return Response(
-                BOX.decrypt(f[0]),
-                media_type="application/octet-stream",
-                headers={
-                    "Content-Disposition": "attachment; filename*=UTF-8''"
-                    + quote(unseal(f[1])["name"], safe="")
-                },
-            )
-        if not staff:
-            require_role_view(req, saved=True)
-            r = family_record(r)
-        return dict(**r, at=row["at"], name=unseal(row["name"]), id=row["id"])
+
+    # Keep this single authorised snapshot. No open connection while auditing,
+    # decrypting the original, performing OCR or rendering a page.
+    if staff:
+        r.pop("_origin", None)
+        audit(whoid, "read", row["id"])
+        if family_preview and not f:
+            return dict(**family_record(r), familyPreview=True, id=row["id"],
+                        at=row["at"], name=unseal(row["name"]))
+    elif limited:
+        require_role_view(req, saved=True)
+        a = r["answers"]
+        return dict(
+            id=row["id"], at=row["at"], name=info["name"], scaleOnly=True,
+            answers={k: a[k] for k in ("scale", "scores", "detail") if k in a},
+            roles=cards(r["result"]["types"]), files=[],
+        )
+    if f:
+        return render_file(r, f, d, whoid, staff, viewing, thumb, preview)
+    if not staff:
+        require_role_view(req, saved=True)
+        r = family_record(r)
+    return dict(**r, at=row["at"], name=unseal(row["name"]), id=row["id"])
+
+
+def render_file(record, file_row, request, actor, staff, viewing, thumb, preview):
+    meta = unseal(file_row["info"])
+    fid = request["file"]
+    ext = meta["name"].rsplit(".", 1)[-1].lower()
+    if viewing:
+        page = request.get("workPage", request.get("view"))
+        if record.get("archive"):
+            rendition = meta.pop("_preview", None)
+            check(staff and "view" in request and meta.get("view") and meta.get("id") == fid
+                  and meta in record["files"], 404, "未找到材料。")
+            pages = meta["pages"]
+            ext = meta["view"]
+            mode = "thumbnail" if thumb else f"page-{page}" if ext == "pdf" else None
+        else:
+            check(meta["kind"] == "art" and meta.get("id") == fid
+                  and any(f["id"] == fid and f["kind"] == "art" for f in record["files"]),
+                  404, "未找到作品。")
+            pages = len(meta.get("parts", ()))
+            rendition = None
+            mode = "work-thumb" if thumb else f"work-{page}"
+        need(type(page) is int and 1 <= page <= pages, "请核对页码。")
+        if staff:
+            audit(actor, "preview", fid)
+        raw = base64.b64decode(rendition, validate=True) if rendition else BOX.decrypt(file_row["data"])
+        if mode:
+            raw = base64.b64decode(process(raw, ext, mode, False)["image"], validate=True)
+        return Response(raw, media_type="application/octet-stream")
+    if preview:
+        check(not record.get("archive"), 404, "请使用原件预览。")
+        check(meta["kind"] == "report", 404, "未找到报告。")
+        audit(actor, "preview", fid)
+        return process(BOX.decrypt(file_row["data"]), ext, "preview", False)
+    if staff:
+        audit(actor, "file", fid)
+    return Response(
+        BOX.decrypt(file_row["data"]),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(meta["name"], safe="")},
+    )
 
 
 @app.post(API + "remove")

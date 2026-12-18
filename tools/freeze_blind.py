@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from rules import FLAGS, ITEMS, NAMES, W4, W5, validate
+from rules import FLAGS, ITEMS, NAMES, W4, W5, validate, ATTENTION_PROBLEM, INTEREST_FOCUS, REPORT_FLAGS
 from strategy import PROMPT, manual_pair, render_prompt
 from tools import runner_template as worker
 from tools.assess_profiles import blind, sha
@@ -45,23 +45,31 @@ def check_source(row):
     works = row.get("works", [])
     if any(type(v) is not list or len(v) > 8 for v in (reports, works)):
         raise ValueError("Invalid evidence list")
+    joined = d.get("scale") == "four-v2"
     for report in reports:
-        if type(report) is not dict or not set(report) <= {"indices", "flags"}:
+        allowed = {"indices", "flags", "observations"} if joined else {"indices", "flags"}
+        if type(report) is not dict or not set(report) <= allowed:
             raise ValueError("Unexpected report field")
+        observations = report.get("observations", [])
+        if type(observations) is not list or not all(v in (ATTENTION_PROBLEM, INTEREST_FOCUS) for v in observations):
+            raise ValueError("Unexpected report observation")
         flags = report.get("flags", [])
-        if type(flags) is not list or not all(f in FLAGS for f in flags):
+        if type(flags) is not list or not all(isinstance(f, str) and f in (REPORT_FLAGS if joined else FLAGS) for f in flags):
             raise ValueError("Unexpected report flag")
         if type(report.get("indices", {})) is not dict:
             raise ValueError("Invalid indices")
     for work in works:
         if (
             type(work) is not dict
-            or not set(work) <= {"valid", "complexity", "detail"}
+            or not set(work) <= ({"valid", "complexity", "detail", "features"} if joined else {"valid", "complexity", "detail"})
+            or type(work.get("features", [])) is not list
+            or any(v not in ("简单轮廓", "分层构图", "部件连接", "空间透视", "局部纹理", "细小变化", "重复单元")
+                   for v in work.get("features", []))
             or type(work.get("valid")) is not bool
             or any(
                 type(v) is not int or not 0 <= v <= 10
                 for k, v in work.items()
-                if k != "valid"
+                if k not in ("valid", "features")
             )
         ):
             raise ValueError("Expected numeric artwork ratings only")

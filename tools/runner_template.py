@@ -114,6 +114,8 @@ def check_item(row, seal):
             )
         elif key == "四档":
             require(type(v) is int and v in (1, 2))
+        elif joined and key in ("报告记录注意力困难", "报告记录对感兴趣的事高度专注", "手工重复图案"):
+            require(type(v) is int and v == 1)
         elif key == "已核注意诊断" and row.get("四档"):
             require(type(v) is int and v == 1)
         elif key in ("数学档", "语文档"):

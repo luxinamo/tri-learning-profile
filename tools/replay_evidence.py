@@ -692,4 +692,5 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     os.umask(0o077)
-    execute(ROOT / "data", args.output, reviewed=args.reviewed)
+    store = Path.home() / "Library/Application Support/tri-learning-profile/review-data"
+    execute(store, args.output, reviewed=args.reviewed)

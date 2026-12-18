@@ -1,7 +1,7 @@
 """Find evidence in the agreed order. Never consult a previous group or a target."""
 
 from patterns import effective, EXEC, MEMORY, ORDER, differences, joint, select
-from rules import FLAGS, NAMES, A, B, E, G, R, S, grade, need, quiz_level, labels_for
+from rules import CURRENT, TASKS, FLAGS, NAMES, A, B, E, G, R, S, grade, need, quiz_level, labels_for
 from strategy import LEGACY, complete, index_signals, manual_pair, model_types, report_fields
 
 
@@ -548,18 +548,33 @@ class Evidence:
             trace.append("把同样难度的计算分成两段，看看休息后正确率有没有恢复。")
         if self.has("forget", "遗失物品") and not self.has("forget", "常忘记所学"):
             self.notes.append("勾选了物品遗失，不能直接推断学过的内容记不住。")
-        if sum(v is None for v in self.s.values()) - int(self.joined) >= 8:
+        missing = sum(v is None for v in self.s.values()) if not self.joined else sum(
+            self.s[k] is None and (k not in TASKS or self.s[k + "Life"] is None)
+            for k in CURRENT
+        )
+        if missing >= 8:
             self.notes.append("多项表现尚不清楚，可以补充一次具体任务的表现。")
         if (self.high("focus") or self.high("focusLife")) and A not in tags:
             self.notes.append("注意维持困难仍需支持，教学分组未把它另列一项。")
         ordered = sorted(
             [k for k in self.weak if self.high(k, 5)], key=lambda k: -self.s[k]
         )
-        facts = [
-            self.describe(k)
-            + ("（" + "、".join(self.choices[k]) + "）" if self.choices.get(k) else "")
-            for k in ordered[:4]
-        ]
+        facts = []
+        shown = set()
+        for k in ordered:
+            key = k.removesuffix("Life") if self.joined else k
+            if key in shown:
+                continue
+            shown.add(key)
+            keys = [k]
+            if self.joined and key in TASKS:
+                keys = [x for x in (key, key + "Life") if x in ordered]
+            label = self.describe(*keys)
+            if self.choices.get(k):
+                label += "（" + "、".join(self.choices[k]) + "）"
+            facts.append(label)
+            if len(facts) == 4:
+                break
         return dict(
             types=tags,
             sub=self.sub if E in tags else "",

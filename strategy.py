@@ -4,6 +4,7 @@ import re
 
 from patterns import differences, effective, select
 from rules import (
+    ATTENTION_PROBLEM, INTEREST_FOCUS,
     ADHD_DX, BORDERLINE_DX, DELAY_DX, IMPULSE_DX, ODD_DX, TWICE_DX, stated_diagnoses,
     FLAGS,
     ITEMS,
@@ -70,10 +71,11 @@ def render_prompt(template, item):
 
         text = [
             "从左到右只算下列六个表达式。✓真，×或?假。且需全部真，或只需一个真。真填1，假填0。21题的1/2档是低，3/4档是高。未列不推测。",
-            "注意=(%s 或 %s) 且 %s"
+            "注意=(%s 或 %s 或 %s) 且 %s"
             % (
                 obs("分心"),
                 flag("已核注意诊断"),
+                flag("报告记录注意力困难"),
                 fact("未被排除", "明确排除 ADHD" not in item),
             ),
         ]
@@ -127,12 +129,13 @@ def render_prompt(template, item):
                 )
             )
         text.append(
-            "谱系=%s 或 (注意为1 且 ((%s 且 %s) 或 %s 或 %s))"
+            "谱系=%s 或 (注意为1 且 ((%s 且 %s) 或 %s 或 %s 或 %s))"
             % (
                 flag("确诊 ASD／谱系"),
                 obs("书写", True),
                 fact("无书写障碍报告", "确诊书写障碍" not in item),
                 obs("兴趣专注"),
+                flag("报告记录对感兴趣的事高度专注"),
                 fact(
                     "难停重做", checked("坚持原样", "反复检查或重做，自己也很难停下来")
                 ),
@@ -156,6 +159,8 @@ def render_prompt(template, item):
                 fact("纠正别人", checked("坚持原样", "反复纠正别人")),
                 repeat,
             )
+        if "手工重复图案" in item:
+            text[-1] += " 或 手工重复图案✓"
         if "作品复杂和细节" in item:
             best = max(max(pair) for pair in item["作品复杂和细节"])
             text[-1] += f" 或 (作品结构或细节最高分{best}≥8)"
@@ -183,7 +188,7 @@ def render_prompt(template, item):
             )
         )
         if len(ix) == 1 and mean is not None:
-            text[-1] += f" 或 (均值{mean}>130 且 差{delta}<20)"
+            text[-1] += f" 或 (均值{mean}>130 且 差{delta}<20 且 2E为0)"
         text.append(
             f"只回JSON，注意、2E、边缘、谱系、读写、天赋各填整数0或1，delta原样填{item['指数差']}。"
         )
@@ -350,10 +355,10 @@ def manual_pair(d):
     if (
         lo != hi
         and any({lo, hi} <= set(w) for w in (W4, W5))
-        and all(type(x) is int for x in (low, high))
+        and all(type(x) is int or (type(x) is float and x.is_integer()) for x in (low, high))
         and 30 <= low <= high <= 170
     ):
-        return {lo: low, hi: high}
+        return {lo: int(low), hi: int(high)}
     return {}
 
 
@@ -429,8 +434,14 @@ def packet(answers, reports=(), works=(), legacy=None):
                 if value is not None:
                     out[label] = value
                     if value in (3, 4):
-                        selected = form["detail"][key]
-                        out["勾选" + label] = [v for v in CONTEXTS if v in selected]
+                        selected = form.get("detail", {}).get(key, [])
+                        if selected:
+                            out["勾选" + label] = [v for v in CONTEXTS if v in selected]
+            for observation in (ATTENTION_PROBLEM, INTEREST_FOCUS):
+                if any(observation in p.get("observations", ()) for p in reports):
+                    out[observation] = 1
+            if any(w.get("valid") is True and "重复单元" in w.get("features", []) for w in works):
+                out["手工重复图案"] = 1
         stated = stated_diagnoses(answers, reports if joined else ())
         if FLAGS[1] in stated:
             flags.add(FLAGS[1])
