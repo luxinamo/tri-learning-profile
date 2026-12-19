@@ -2296,3 +2296,128 @@ def test_legacy_explanations_keep_answers_and_drop_source_labels():
     assert "旧表" not in view["evidence"][0] and "同伴互动" in view["evidence"][0]
     assert view["facts"] == ["情绪 0 分"] and view["types"] == result["types"]
     assert result["evidence"][0] == result["steps"]["checks"][0]["reason"] == reason
+
+
+def test_parent_multi_child_household_login_switch_and_stranger_isolation(monkeypatch):
+    parent = client()
+    parent.headers["X-Profile-IP"] = "192.0.2.221"
+    phone = "13800138221"
+    # 1. Brand-new household logs in with first child 大宝 and submits
+    post(parent, "enter", {"phone": phone, "nickname": "大宝"})
+    a1 = dict(diagnosis_form(), grade="三年级", attention="明确诊断")
+    r1 = post(parent, "submit", {"requestId": uuid.uuid4().hex, "answers": a1, "nickname": "大宝", "files": []})
+    h1 = post(parent, "history")
+    assert [c["name"] for c in h1["children"]] == ["大宝"]
+    assert h1["children"][0]["current"] is True
+
+    # 2. Upload a draft report, then submit under second child 二宝 (same session switches cleanly!)
+    doc = z(
+        "word/document.xml",
+        '<w:document xmlns:w="urn:test"><w:body>'
+        '<w:p><w:r><w:t>临床诊断：ASD</w:t></w:r></w:p></w:body></w:document>',
+    )
+    up = parent.post(
+        app.API + "file",
+        data={"kind": "report", "guardian": "true", "scale": "four-v2"},
+        files={"file": ("dx.docx", doc)},
+    )
+    assert up.status_code == 200
+    fid = up.json()["id"]
+    a2 = dict(diagnosis_form("谱系/ASD"), grade="一年级")
+    resp2 = parent.post(
+        app.API + "submit",
+        json={"requestId": uuid.uuid4().hex, "answers": a2, "nickname": "二宝", "files": [fid], "verified": [f"{fid}:0"]},
+    )
+    assert resp2.status_code == 200
+    assert resp2.json()["name"] == "二宝"
+    assert "x-profile-context" in resp2.headers
+    parent.headers["X-Profile-Context"] = resp2.headers["X-Profile-Context"]
+    assert resume_as(parent, "parent").json()["name"] == "二宝"
+    # Draft attachment transferred cleanly to 二宝
+    r2_read = post(parent, "read", {"id": resp2.json()["id"]})
+    assert r2_read["name"] == "二宝" and [f["id"] for f in r2_read["files"]] == [fid]
+
+    # 3. On a brand-new device, logging in with EITHER 大宝 OR 二宝 sees BOTH children!
+    for chosen in ("大宝", "二宝"):
+        fresh = client()
+        fresh.headers["X-Profile-IP"] = "192.0.2.222"
+        post(fresh, "enter", {"phone": phone, "nickname": chosen})
+        h = post(fresh, "history")
+        names_seen = {c["name"] for c in h["children"]}
+        assert names_seen == {"大宝", "二宝"}
+        cur = [c["name"] for c in h["children"] if c["current"]]
+        assert cur == [chosen]
+
+    # 4. A stranger on a new device guessing an unrecorded nickname CANNOT enumerate 大宝/二宝
+    stranger = client()
+    stranger.headers["X-Profile-IP"] = "192.0.2.223"
+    post(stranger, "enter", {"phone": phone, "nickname": "陌生猜名"})
+    hs = post(stranger, "history")
+    assert hs["children"] == [] and hs["rows"] == []
+    # Even if stranger submits a dummy evaluation and logs in again, still isolated from 大宝/二宝!
+    post(stranger, "submit", {"requestId": uuid.uuid4().hex, "answers": diagnosis_form(), "nickname": "陌生猜名", "files": []})
+    stranger2 = client()
+    stranger2.headers["X-Profile-IP"] = "192.0.2.224"
+    post(stranger2, "enter", {"phone": phone, "nickname": "陌生猜名"})
+    hs2 = post(stranger2, "history")
+    assert [c["name"] for c in hs2["children"]] == ["陌生猜名"]
+
+
+def test_teacher_unified_search_grouped_roster_and_record_history(monkeypatch):
+    parent = client()
+    parent.headers["X-Profile-IP"] = "192.0.2.225"
+    phone = "13800138225"
+    post(parent, "enter", {"phone": phone, "nickname": "明轩"})
+    old_form = dict(diagnosis_form("谱系/ASD"), grade="大班")
+    r_old = post(parent, "submit", {"requestId": uuid.uuid4().hex, "answers": old_form, "nickname": "明轩", "files": []})
+    new_form = dict(diagnosis_form(), grade="三年级", attention="明确诊断")
+    r_new = post(parent, "submit", {"requestId": uuid.uuid4().hex, "answers": new_form, "nickname": "明轩", "files": []})
+    sib_form = dict(diagnosis_form(), grade="一年级")
+    r_sib = post(parent, "submit", {"requestId": uuid.uuid4().hex, "answers": sib_form, "nickname": "明悦", "files": []})
+
+    # Seed one simulated P099 record for nickname search coverage
+    with app.db() as con:
+        con.execute(
+            "INSERT OR REPLACE INTO owners VALUES(?,?,?,?)",
+            ("survey-v5:P099", "sim-hash-099", "sim-fam-099", app.seal("P099")),
+        )
+        con.execute(
+            "INSERT OR REPLACE INTO records VALUES(?,?,?,?)",
+            ("sim-rec-099", "survey-v5:P099", app.stamp(), app.seal({"answers": diagnosis_form(), "result": {"types": ["2E"], "facts": [], "evidence": [], "flags": [], "steps": {}}, "files": [], "verifiedReports": [], "works": [], "simulation": {"id": "P099"}})),
+        )
+
+    teacher = client()
+    teacher.headers["X-Profile-IP"] = "192.0.2.226"
+    staff = dict(name="合审教师", login="合审教师", epoch="1", browser="b")
+    monkeypatch.setattr(app, "verify_teacher", lambda *a, **kw: ("staff-q", staff))
+    post(teacher, "teacher", {"login": "合审教师"})
+
+    # 1. Grouped recent list collapses 明轩 into 1 row with count=2, keeps sibling 明悦 separate
+    recent = post(teacher, "history", {"teacher": True, "recent": True, "grouped": True})
+    by_name = {r["name"]: r for r in recent["rows"]}
+    assert by_name["明轩"]["id"] == r_new["id"] and by_name["明轩"]["count"] == 2
+    assert by_name["明轩"]["grade"] == "三年级"
+    assert by_name["明悦"]["id"] == r_sib["id"] and by_name["明悦"]["count"] == 1
+
+    # 2. Unified search by full phone (+86/dash), partial phone suffix, Chinese nickname substring, and lowercase p099
+    for q, expected_names in (
+        ("+86 138-0013-8225", {"明轩", "明悦"}),
+        ("8225", {"明轩", "明悦"}),
+        ("明", {"明轩", "明悦"}),
+        ("明轩", {"明轩"}),
+        ("p099", {"P099"}),
+    ):
+        found = post(teacher, "history", {"teacher": True, "query": q, "grouped": True})
+        assert {r["name"] for r in found["rows"]} == expected_names, (q, found["rows"])
+    p099_row = post(teacher, "history", {"teacher": True, "query": "p099", "grouped": True})["rows"][0]
+    assert p099_row["phone"] is None
+
+    # 3. Detail read returns recordHistory (newest -> oldest) and allows switching to older record under both recent+grouped & query+grouped
+    detail_new = post(teacher, "read", {"teacher": True, "recent": True, "grouped": True, "id": r_new["id"]})
+    assert [h["id"] for h in detail_new["recordHistory"]] == [r_new["id"], r_old["id"]]
+    assert detail_new["answers"]["grade"] == "三年级"
+
+    detail_old = post(teacher, "read", {"teacher": True, "query": "明轩", "grouped": True, "id": r_old["id"]})
+    assert detail_old["id"] == r_old["id"] and detail_old["answers"]["grade"] == "大班"
+    assert [h["id"] for h in detail_old["recordHistory"]] == [r_new["id"], r_old["id"]]
+

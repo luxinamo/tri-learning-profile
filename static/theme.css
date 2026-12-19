@@ -268,9 +268,41 @@ body>header::after{
 .heroBack:hover{background:transparent;color:#ffffff}
 .heroBtn{
   background:#ffffff;color:#09090b;font-weight:650;
-  padding:7px 15px;border-radius:8px;min-height:34px;font-size:13px;
+  padding:7px 15px;border-radius:8px;min-height:34px;font-size:13px;white-space:nowrap;
 }
 .heroBtn:not(:disabled):hover{background:#e4e5ec;color:#09090b}
+.heroBtnGhost{
+  background:rgba(255,255,255,.07);color:#f4f4f6;font-weight:600;
+  border:1px solid rgba(255,255,255,.18);
+  padding:7px 14px;border-radius:8px;min-height:34px;font-size:13px;white-space:nowrap;
+}
+.heroBtnGhost:not(:disabled):hover{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.32);color:#ffffff}
+.heroActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.childTabs{
+  display:flex;align-items:center;gap:7px;flex-wrap:wrap;
+  margin:-6px 0 18px;padding-bottom:14px;border-bottom:1px solid var(--shell-line);
+}
+.childTab{
+  display:inline-flex;align-items:center;gap:7px;
+  padding:6px 13px;min-height:32px;border-radius:999px;
+  background:rgba(255,255,255,.05);color:#b6bac8;
+  border:1px solid rgba(255,255,255,.12);
+  font-size:13px;font-weight:600;white-space:nowrap;
+}
+.childTab:hover{background:rgba(255,255,255,.11);color:#ffffff;border-color:rgba(255,255,255,.26)}
+.childTab[aria-selected="true"]{
+  background:rgba(255,255,255,.14);color:#ffffff;
+  border-color:rgba(168,85,247,.55);
+  box-shadow:0 0 0 1px rgba(34,211,238,.25),0 6px 20px rgba(0,0,0,.28);
+}
+.childTabDot{
+  width:6px;height:6px;border-radius:50%;flex:none;
+  background:rgba(255,255,255,.32);
+}
+.childTab[aria-selected="true"] .childTabDot{
+  background:linear-gradient(135deg,#22d3ee,#a855f7);
+  box-shadow:0 0 8px rgba(34,211,238,.75);
+}
 .heroTag{
   padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;
   background:rgba(255,255,255,.09);color:#c7cad6;border:1px solid rgba(255,255,255,.13);
@@ -291,8 +323,23 @@ body>header::after{
 }
 .recordHeroLeft{display:flex;flex-direction:column;align-items:flex-start}
 .recordTitleLine{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px}
-.recordMeta{display:flex;gap:4px 12px;align-items:center;flex-wrap:wrap;color:var(--shell-muted);font-size:12.5px}
+.recordMeta{display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap;color:var(--shell-muted);font-size:12.5px}
 .recordMeta>span{white-space:nowrap}
+.srOnly{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.historyPicker{display:inline-flex;align-items:center;max-width:100%}
+.historySelect{
+  margin:0;width:auto;max-width:min(100%,380px);height:28px;min-height:28px;
+  padding:0 28px 0 10px;border-radius:7px;
+  background-color:rgba(255,255,255,.08);
+  border:1px solid rgba(255,255,255,.18);
+  color:#f4f4f6;font-size:12px;font-weight:560;
+  font-variant-numeric:tabular-nums;cursor:pointer;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23d4d8e4' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 9px center;
+}
+.historySelect:hover{background-color:rgba(255,255,255,.13);border-color:rgba(255,255,255,.3)}
+.historySelect:focus-visible{border-color:#22d3ee;box-shadow:0 0 0 3px rgba(34,211,238,.22);outline:none}
+.historySelect option{background:#111217;color:#f4f4f6}
 .heroRoles{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
 .resultRole{
   display:inline-flex;align-items:center;gap:7px;
@@ -423,6 +470,15 @@ body>header::after{
   font-size:13px;gap:10px;padding:8px 8px;
 }
 .studentCell{display:flex;align-items:center;gap:8px;min-width:0}
+.studentNameWrap{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.visitBadge{
+  display:inline-flex;align-items:center;
+  padding:1px 6px;border-radius:999px;
+  background:var(--signal-soft);color:var(--signal);
+  border:1px solid var(--signal-line);
+  font-size:11px;font-weight:640;line-height:1.45;
+  white-space:nowrap;font-variant-numeric:tabular-nums;
+}
 .avatar{
   display:grid;place-items:center;width:26px;height:26px;flex:none;
   border-radius:7px;background:var(--soft-2);color:var(--ink);
@@ -498,6 +554,14 @@ body>header::after{
 .iconWell svg{width:13px;height:13px;stroke:currentColor;stroke-width:1.9;stroke-linejoin:round;stroke-linecap:round;fill:none}
 .chapter>p{margin:-6px 0 12px;color:var(--muted);font-size:12px}
 
+.nickRow{margin-bottom:14px}
+.nickRow label{display:block;font-size:14px;font-weight:620;color:var(--ink);letter-spacing:-.01em}
+.fieldHint{display:block;margin-top:5px;font-size:12px;color:var(--muted);line-height:1.5}
+.submitNotice{
+  margin:0 0 14px;padding:10px 13px;border-radius:9px;
+  background:var(--signal-soft);border:1px solid var(--signal-line);
+  color:var(--ink);font-size:13px;font-weight:550;line-height:1.55;
+}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px}
 .identity{grid-template-columns:1.6fr .7fr 1.2fr;align-items:end}
 .birth>div{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:6px}
@@ -1207,9 +1271,10 @@ button.miniTag{min-height:26px}
   .scale{margin-left:42%}
 }
 @media(max-width:760px),(pointer:coarse){
-  button,.voteBtn,.segGroup button,.diagFilter button,.crossTagBtn,.activePill.removable,.roster .rowActions button,.recordNav.darkTabs button,.scale span,.options label,.parts label{min-height:44px}
+  button,.voteBtn,.segGroup button,.diagFilter button,.crossTagBtn,.activePill.removable,.roster .rowActions button,.recordNav.darkTabs button,.scale span,.options label,.parts label,.childTab{min-height:44px}
   #nav button,#nav a,#acct button{min-height:36px}
   select,input:not([type=radio],[type=checkbox],[type=file]),.numberBox input,#search button[type=submit]{height:44px;min-height:44px}
+  .historySelect{height:38px;min-height:38px;max-width:100%}
 }
 @media(max-width:760px){
   .wrap,.wrap.narrow{width:92%}

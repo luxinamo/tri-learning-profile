@@ -599,17 +599,32 @@ def assets(filename: str):
     return FileResponse(ROOT / "static" / filename)
 
 
-@app.post(API + "enter")
-def login(req: Request, d: dict):
-    rate(req, "login", 40, 600)
-    need(isinstance(d.get("nickname"), str), "请填写孩子昵称。")
-    nickname = unicodedata.normalize("NFKC", str(d.get("nickname", ""))).strip()
+def clean_nickname(raw):
+    need(isinstance(raw, str), "请填写孩子昵称。")
+    nickname = unicodedata.normalize("NFKC", raw).strip()
     need(
         1 <= len(nickname) <= 28
         and nickname.isprintable()
         and not any(unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co") for ch in nickname),
         "请填写有效的孩子昵称，最多 28 个字。",
     )
+    return nickname
+
+
+def owner_has_verified_record(c, owner_id):
+    for (blob,) in c.execute(
+        "SELECT payload FROM records WHERE owner=? ORDER BY at DESC,rowid DESC LIMIT 5",
+        (owner_id,),
+    ):
+        if not unseal(blob).get("_isolated"):
+            return True
+    return False
+
+
+@app.post(API + "enter")
+def login(req: Request, d: dict):
+    rate(req, "login", 40, 600)
+    nickname = clean_nickname(d.get("nickname"))
     number = phone_number(d.get("phone"))
     no = phone(number)
     rate(req, "family-login", 12, 600, subject=no)
@@ -621,6 +636,15 @@ def login(req: Request, d: dict):
             "SELECT id FROM owners WHERE family=? AND phone=? LIMIT 2", (family, no)
         ).fetchall()
         check(len(owners) <= 1, 409, "有同名记录，请联系老师核对。")
+        phone_has_records = (
+            c.execute(
+                "SELECT 1 FROM records r JOIN owners o ON r.owner=o.id WHERE o.phone=? LIMIT 1",
+                (no,),
+            ).fetchone()
+            is not None
+        )
+        owner_verified = bool(owners) and owner_has_verified_record(c, owners[0][0])
+        verified_family = (not phone_has_records) or owner_verified
         sub = owners[0][0] if owners else uid()
         if not owners:
             c.execute(
@@ -642,7 +666,7 @@ def login(req: Request, d: dict):
             "INSERT INTO contacts(lookup,number) VALUES(?,?) ON CONFLICT(lookup) DO NOTHING",
             (no, seal(number)),
         )
-    info = {"name": nickname}
+    info = {"name": nickname} if verified_family else {"name": nickname, "isolated": True}
     res = login_response("parent", info)
     put(res, "lp_device", device, 31536000)
     session(req, res, "parent", sub, info)
@@ -1012,10 +1036,12 @@ def check_identity(answers, *, strict_time=True):
 
 @app.post(API + "submit")
 def submit(req: Request, d: dict):
-    sub, _ = who(req)
+    sub, info = who(req)
     rate(req, "submit", 12)
     ans = d.get("answers", {})
     validate(ans)
+    raw_nick = d.get("nickname")
+    target_nick = clean_nickname(raw_nick) if raw_nick is not None else info["name"]
     ids = d.get("files", [])
     need(
         type(ids) is list
@@ -1039,9 +1065,14 @@ def submit(req: Request, d: dict):
         "请重新核对材料。",
     )
     with db() as c:
-        if c.execute(
-            "SELECT 1 FROM records WHERE id=? AND owner=?", (key, sub)
-        ).fetchone():
+        owner_row = c.execute("SELECT phone FROM owners WHERE id=?", (sub,)).fetchone()
+        check(owner_row, 401, "请重新登录。")
+        owner_phone = owner_row["phone"]
+        existing = c.execute(
+            "SELECT r.owner FROM records r JOIN owners o ON r.owner=o.id WHERE r.id=? AND o.phone=?",
+            (key, owner_phone),
+        ).fetchone()
+        if existing:
             return {"id": key}
         if ans.get("scale") == "four-v2":
             check_identity(ans)
@@ -1085,22 +1116,67 @@ def submit(req: Request, d: dict):
         "verifiedReports": reports,
         "works": works,
     }
+    if info.get("isolated"):
+        payload["_isolated"] = True
+    switched = False
+    target_sub = sub
+    saved_nick = info["name"]
+    device = req.cookies.get("lp_device")
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
         if c.execute("SELECT 1 FROM records WHERE id=?", (key,)).fetchone():
             return {"id": key}
+        if target_nick.casefold() != info["name"].casefold():
+            target_family = digest(owner_phone + "|" + target_nick.casefold())
+            matches = c.execute(
+                "SELECT id,name FROM owners WHERE family=? AND phone=? LIMIT 2",
+                (target_family, owner_phone),
+            ).fetchall()
+            check(len(matches) <= 1, 409, "有同名记录，请联系老师核对。")
+            if matches:
+                target_sub = matches[0]["id"]
+                saved_nick = unseal(matches[0]["name"])
+                if device:
+                    c.execute(
+                        "UPDATE devices SET expires=? WHERE token=? AND owner=? AND expires>?",
+                        (stamp() + 31536000, digest(device), target_sub, stamp()),
+                    )
+            else:
+                target_sub = uid()
+                saved_nick = target_nick
+                c.execute(
+                    "INSERT INTO owners VALUES(?,?,?,?)",
+                    (target_sub, owner_phone, target_family, seal(target_nick)),
+                )
+                if device:
+                    c.execute(
+                        "INSERT OR IGNORE INTO devices VALUES(?,?,?)",
+                        (digest(device), target_sub, stamp() + 31536000),
+                    )
+            switched = target_sub != sub
         for fid in ids:
             need(
                 c.execute(
-                    "UPDATE docs SET entry=? WHERE id=? AND owner=? AND entry IS NULL",
-                    (key, fid, sub),
+                    "UPDATE docs SET owner=?,entry=? WHERE id=? AND owner=? AND entry IS NULL",
+                    (target_sub, key, fid, sub),
                 ).rowcount
                 == 1,
                 "附件已过期，请重新上传。",
             )
         c.execute(
-            "INSERT INTO records VALUES(?,?,?,?)", (key, sub, stamp(), seal(payload))
+            "INSERT INTO records VALUES(?,?,?,?)", (key, target_sub, stamp(), seal(payload))
         )
+    if switched:
+        new_info = (
+            {"name": saved_nick, "isolated": True}
+            if info.get("isolated")
+            else {"name": saved_nick}
+        )
+        if hasattr(req.state, "parent_session"):
+            delattr(req.state, "parent_session")
+        resp = JSONResponse({"id": key, "name": saved_nick})
+        session(req, resp, "parent", target_sub, new_info)
+        return resp
     return {"id": key}
 
 
@@ -1122,10 +1198,19 @@ def shanghai_day():
     return start, start + 86400
 
 
+def normalize_query(q):
+    need(isinstance(q, str), "请输入手机号或昵称。")
+    clean = unicodedata.normalize("NFKC", q).strip()
+    need(1 <= len(clean) <= 64 and clean.isprintable(), "请输入有效的手机号或昵称。")
+    return clean
+
+
 def listing_scope(d):
     scopes = [key for key in ("today", "recent") if d.get(key) is True]
     if "code" in d:
         scopes.append("code")
+    if "query" in d:
+        scopes.append("query")
     if not scopes:
         return None
     check(d.get("teacher") is True, 403, "请登录教师查询站。")
@@ -1135,7 +1220,53 @@ def listing_scope(d):
             isinstance(d["code"], str) and re.fullmatch(r"P[0-9]{3}", d["code"]),
             "请核对评测编号。",
         )
+    elif scopes[0] == "query":
+        normalize_query(d["query"])
     return scopes[0]
+
+
+def matched_query_owners(c, raw_query):
+    """Match teachers' phone/nickname query across evaluated owners (decrypted in memory)."""
+    clean = normalize_query(raw_query)
+    q_fold = clean.casefold()
+    q_digits = re.sub(r"[\s-]", "", clean)
+    if q_digits.startswith("+86"):
+        q_digits = q_digits[3:]
+    exact_digits = q_digits if re.fullmatch(r"1[3-9][0-9]{9}", q_digits) else None
+    exact_hash = digest("tel:" + exact_digits) if exact_digits else None
+    partial_phone = q_digits if len(q_digits) >= 3 and q_digits.isdigit() else None
+    matched = {}
+    for row in c.execute(
+        "SELECT o.id, o.name, o.phone, t.number FROM owners o "
+        "LEFT JOIN contacts t ON t.lookup=o.phone "
+        "WHERE EXISTS (SELECT 1 FROM records r WHERE r.owner=o.id)"
+    ):
+        name = unseal(row["name"])
+        number = contact_number(row["phone"], row["number"])
+        hit_exact = exact_hash is not None and row["phone"] == exact_hash
+        hit_partial = partial_phone is not None and number is not None and partial_phone in number
+        hit_name = q_fold in name.casefold()
+        if hit_exact or hit_partial or hit_name:
+            matched[row["id"]] = exact_digits if (hit_exact and number is None) else number
+    return matched
+
+
+def grouped_recent_owners(c):
+    """Top 200 distinct children (or all today's children if > 200), ordered by latest submission."""
+    start, end = shanghai_day()
+    today_people = c.execute(
+        "SELECT count(DISTINCT r.owner) FROM records r JOIN owners o ON r.owner=o.id "
+        "WHERE r.at>=? AND r.at<?",
+        (start, end),
+    ).fetchone()[0]
+    limit = max(200, today_people)
+    rows = c.execute(
+        "SELECT r.owner, count(*) AS cnt, max(r.at) AS max_at, max(r.rowid) AS max_rid "
+        "FROM records r JOIN owners o ON r.owner=o.id WHERE r.at<? "
+        "GROUP BY r.owner ORDER BY max_at DESC, max_rid DESC LIMIT ?",
+        (end, limit),
+    ).fetchall()
+    return {r["owner"]: r["cnt"] for r in rows}
 
 
 def record_window(scope, code):
@@ -1224,7 +1355,80 @@ def teacher_summary(data):
     )
 
 
-def listed_records(ident, scope, code):
+def listed_records(ident, scope, code, query=None, *, grouped=False):
+    if scope == "query":
+        clean_q = normalize_query(query)
+        audit(ident, "query", clean_q.casefold())
+        rows = []
+        total_records = 0
+        with db() as c:
+            owners = matched_query_owners(c, clean_q)
+            if not owners:
+                return dict(rows=[], people=0, totalRecords=0)
+            q_marks = ",".join("?" * len(owners))
+            counts = dict(
+                c.execute(
+                    f"SELECT owner, count(*) FROM records WHERE owner IN ({q_marks}) GROUP BY owner",
+                    tuple(owners),
+                ).fetchall()
+            )
+            seen_owners = set()
+            for r in c.execute(
+                "SELECT r.id,r.at,r.owner,o.name,r.payload FROM records r "
+                f"JOIN owners o ON r.owner=o.id WHERE r.owner IN ({q_marks}) "
+                "ORDER BY r.at DESC,r.rowid DESC",
+                tuple(owners),
+            ):
+                if grouped and r["owner"] in seen_owners:
+                    continue
+                seen_owners.add(r["owner"])
+                data = unseal(r["payload"])
+                row = dict(
+                    id=r["id"],
+                    at=r["at"],
+                    name=unseal(r["name"]),
+                    phone=None if data.get("simulation") else owners[r["owner"]],
+                    **teacher_summary(data),
+                )
+                if grouped:
+                    row["count"] = counts[r["owner"]]
+                rows.append(row)
+            total_records = sum(counts.values())
+        return dict(rows=rows, people=len(seen_owners), totalRecords=total_records)
+
+    if scope == "recent" and grouped:
+        audit(ident, scope, str(shanghai_day()[0]))
+        rows = []
+        with db() as c:
+            owner_counts = grouped_recent_owners(c)
+            if not owner_counts:
+                return dict(rows=[], people=0, totalRecords=0)
+            q_marks = ",".join("?" * len(owner_counts))
+            _, end = shanghai_day()
+            seen_owners = set()
+            for r in c.execute(
+                "SELECT r.id,r.at,r.owner,o.name,r.payload,o.phone,t.number FROM records r "
+                "JOIN owners o ON r.owner=o.id LEFT JOIN contacts t ON t.lookup=o.phone "
+                f"WHERE r.at<? AND r.owner IN ({q_marks}) "
+                "ORDER BY r.at DESC,r.rowid DESC",
+                (end, *owner_counts),
+            ):
+                if r["owner"] in seen_owners:
+                    continue
+                seen_owners.add(r["owner"])
+                data = unseal(r["payload"])
+                rows.append(
+                    dict(
+                        id=r["id"],
+                        at=r["at"],
+                        name=unseal(r["name"]),
+                        phone=None if data.get("simulation") else contact_number(r["phone"], r["number"]),
+                        count=owner_counts[r["owner"]],
+                        **teacher_summary(data),
+                    )
+                )
+        return dict(rows=rows, people=len(rows), totalRecords=sum(owner_counts.values()))
+
     window, params = record_window(scope, code)
     audit(ident, scope, code or str(shanghai_day()[0]))
     seen, rows = set(), []
@@ -1249,14 +1453,60 @@ def listed_records(ident, scope, code):
     return dict(rows=rows, people=len(seen))
 
 
+def parent_children_summary(c, ident, isolated):
+    """Return latest role cards for all evaluated children in this verified household."""
+    if isolated:
+        row = c.execute(
+            "SELECT r.at, o.name, r.payload FROM records r JOIN owners o ON r.owner=o.id "
+            "WHERE r.owner=? ORDER BY r.at DESC, r.rowid DESC LIMIT 1",
+            (ident,),
+        ).fetchone()
+        if not row:
+            return []
+        data = unseal(row["payload"])
+        return [
+            {
+                "name": unseal(row["name"]),
+                "at": row["at"],
+                "current": True,
+                "roles": cards(data["result"]["types"]),
+            }
+        ]
+    owner_row = c.execute("SELECT phone FROM owners WHERE id=?", (ident,)).fetchone()
+    if not owner_row:
+        return []
+    children = []
+    seen_owners = set()
+    for r in c.execute(
+        "SELECT r.owner, r.at, o.name, r.payload FROM records r JOIN owners o ON r.owner=o.id "
+        "WHERE o.phone=? ORDER BY r.at DESC, r.rowid DESC",
+        (owner_row["phone"],),
+    ):
+        if r["owner"] in seen_owners:
+            continue
+        data = unseal(r["payload"])
+        if data.get("_isolated") and r["owner"] != ident:
+            continue
+        seen_owners.add(r["owner"])
+        children.append(
+            {
+                "name": unseal(r["name"]),
+                "at": r["at"],
+                "current": r["owner"] == ident,
+                "roles": cards(data["result"]["types"]),
+            }
+        )
+    return children
+
+
 @app.post(API + "history")
 def history(req: Request, d: dict):
     staff = teacher_view(d)
     ident, info = who(req, "teacher" if staff else "parent")
     scope = listing_scope(d)
     if scope:
-        rate(req, "record-list", 240)
-        return listed_records(ident, scope, d.get("code"))
+        rate(req, "search" if scope == "query" else "record-list", 150 if scope == "query" else 240)
+        return listed_records(ident, scope, d.get("code"), d.get("query"), grouped=d.get("grouped") is True)
     if not staff:
         require_role_view(req)
     field = "o.id"
@@ -1274,13 +1524,19 @@ def history(req: Request, d: dict):
             + "=? ORDER BY r.at DESC,r.rowid DESC",
             (val,),
         ).fetchall()
+        children = (
+            parent_children_summary(c, ident, bool(info.get("isolated")))
+            if not staff
+            else None
+        )
     return {
         "name": info["name"],
         **(
             {}
             if staff
             else {
-                "latest": cards(unseal(rows[0][3])["result"]["types"]) if rows else []
+                "latest": cards(unseal(rows[0][3])["result"]["types"]) if rows else [],
+                "children": children,
             }
         ),
         "rows": [
@@ -1297,6 +1553,48 @@ def history(req: Request, d: dict):
             for r in rows
         ],
     }
+
+
+def fetch_authorized_record(c, d, scope, staff, whoid):
+    """Fetch a record row if authorized under the caller's role and listing scope."""
+    sql = "SELECT o.phone,o.name,r.* FROM records r JOIN owners o ON r.owner=o.id WHERE r.id=?"
+    params = (d["id"],)
+    grouped = d.get("grouped") is True
+    if scope in ("today", "code") or (scope == "recent" and not grouped):
+        window, args = record_window(scope, d.get("code"))
+        sql += " AND r.rowid IN (" + window + ")"
+        params += args
+    row = c.execute(sql, params).fetchone()
+    if scope == "query":
+        allowed = row is not None and row["owner"] in matched_query_owners(c, d["query"])
+    elif scope == "recent" and grouped:
+        allowed = row is not None and row["owner"] in grouped_recent_owners(c)
+    elif scope:
+        allowed = row is not None
+    elif staff:
+        allowed = row is not None and row["phone"] == phone(d.get("phone"))
+    else:
+        allowed = row is not None and row["owner"] == whoid
+    return row if allowed else None
+
+
+def owner_record_history(c, owner_id):
+    rows = c.execute(
+        "SELECT id, at, payload FROM records WHERE owner=? ORDER BY at DESC, rowid DESC",
+        (owner_id,),
+    ).fetchall()
+    out = []
+    for h in rows:
+        hp = unseal(h["payload"])
+        out.append(
+            {
+                "id": h["id"],
+                "at": h["at"],
+                "grade": (hp.get("answers") or {}).get("grade") or "",
+                "types": (hp.get("result") or {}).get("types") or [],
+            }
+        )
+    return out
 
 
 @app.post(API + "read")
@@ -1327,20 +1625,8 @@ def read(req: Request, d: dict):
         type(d.get("id")) is str and type(d.get("file", "")) is str, "请检查记录编号。"
     )
     with db() as c:
-        sql = "SELECT o.phone,o.name,r.* FROM records r JOIN owners o ON r.owner=o.id WHERE r.id=?"
-        params = (d["id"],)
-        if scope:
-            window, args = record_window(scope, d.get("code"))
-            sql += " AND r.rowid IN (" + window + ")"
-            params += args
-        row = c.execute(sql, params).fetchone()
-        if scope:
-            allowed = row is not None
-        elif staff:
-            allowed = row and row["phone"] == phone(d.get("phone"))
-        else:
-            allowed = row and row["owner"] == whoid
-        check(allowed, 404, "未找到该记录。")
+        row = fetch_authorized_record(c, d, scope, staff, whoid)
+        check(row, 404, "未找到该记录。")
         r = unseal(row["payload"])
         if r.get("simulation") or row["owner"].startswith("survey-v5:"):
             check(staff, 404, "未找到该记录。")
@@ -1357,6 +1643,11 @@ def read(req: Request, d: dict):
                 (row["id"], row["owner"], d["file"]),
             ).fetchone()
             check(f, 404, "未找到附件。")
+        record_history = (
+            owner_record_history(c, row["owner"])
+            if staff and not family_preview and not f
+            else None
+        )
 
     # Keep this single authorised snapshot. No open connection while auditing,
     # decrypting the original, performing OCR or rendering a page.
@@ -1387,7 +1678,7 @@ def read(req: Request, d: dict):
     can_generate = permits_script(r)
     student_script = hydrate_script(stored, votes) if stored is not None else None
     # Import provenance stays in storage. Only the viewer mode is needed here.
-    view = {k: v for k, v in r.items() if k != "simulation"}
+    view = {k: v for k, v in r.items() if k not in ("simulation", "_isolated")}
     if r.get("simulation") or r.get("archive"):
         view["materialGallery"] = True
     view["result"] = teacher_result_view(r["result"])
@@ -1396,6 +1687,7 @@ def read(req: Request, d: dict):
         at=row["at"],
         name=unseal(row["name"]),
         id=row["id"],
+        recordHistory=record_history or [],
         typeScripts=type_scripts,
         studentScript=student_script,
         studentScriptPending=(can_generate and student_script is None),
@@ -1410,18 +1702,8 @@ def teacher_script(req: Request, d: dict):
     need(type(d.get("id")) is str, "请检查记录编号。")
     regenerate = d.get("regenerate") is True
     with db() as c:
-        sql = "SELECT o.phone,o.name,r.* FROM records r JOIN owners o ON r.owner=o.id WHERE r.id=?"
-        params = (d["id"],)
-        if scope:
-            window, args = record_window(scope, d.get("code"))
-            sql += " AND r.rowid IN (" + window + ")"
-            params += args
-        row = c.execute(sql, params).fetchone()
-        if scope:
-            allowed = row is not None
-        else:
-            allowed = row and row["phone"] == phone(d.get("phone"))
-        check(allowed, 404, "未找到该记录。")
+        row = fetch_authorized_record(c, d, scope, True, whoid)
+        check(row, 404, "未找到该记录。")
         record_id = row["id"]
         record_data = unseal(row["payload"])
 
