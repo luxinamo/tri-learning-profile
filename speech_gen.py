@@ -245,6 +245,7 @@ def hydrate_script(
 
 GRADE_STAGE = {
     **{g: "stage:preschool" for g in FORM["identity"]["grade"]["幼儿园"]},
+    "幼儿园": "stage:preschool",
     "一年级": "stage:lower",
     "二年级": "stage:lower",
     "三年级": "stage:middle",
@@ -252,7 +253,57 @@ GRADE_STAGE = {
     "五年级": "stage:upper",
     "六年级": "stage:upper",
     **{g: "stage:junior" for g in FORM["identity"]["grade"]["初中"]},
+    "初中": "stage:junior",
+    "Year7": "stage:junior",
 }
+
+STAGE_LABELS = {
+    "stage:preschool": "学前/幼儿园",
+    "stage:lower": "小学低年级（一、二年级）",
+    "stage:middle": "小学中年级（三、四年级）",
+    "stage:upper": "小学高年级（五、六年级）",
+    "stage:junior": "初中阶段（初一至初三）",
+}
+
+_PRIMARY_STAGES = frozenset({"stage:lower", "stage:middle", "stage:upper"})
+_SCHOOL_STAGES = frozenset({"stage:lower", "stage:middle", "stage:upper", "stage:junior"})
+
+# Stage-bound entries that do not carry a `stage:*` tag in `tagIds`
+ENTRY_ALLOWED_STAGES: dict[str, frozenset[str]] = {
+    "C249": frozenset({"stage:upper", "stage:junior"}),
+    "C240": frozenset({"stage:lower", "stage:middle"}),
+    "S064": frozenset({"stage:middle", "stage:upper", "stage:junior"}),
+    "S068": _PRIMARY_STAGES,
+    "S069": _PRIMARY_STAGES,
+    "S070": _PRIMARY_STAGES,
+    "S091": _PRIMARY_STAGES,
+    "C008": _PRIMARY_STAGES,
+    "C116": _PRIMARY_STAGES,
+    "C151": frozenset({"stage:lower", "stage:middle"}),
+    "C171": _PRIMARY_STAGES,
+    "C177": frozenset({"stage:middle", "stage:upper", "stage:junior"}),
+    "C205": _PRIMARY_STAGES,
+    "C210": _PRIMARY_STAGES,
+    "C214": frozenset({"stage:middle", "stage:upper"}),
+    "C290": _PRIMARY_STAGES,
+    "A025": _SCHOOL_STAGES,
+    "A026": _SCHOOL_STAGES,
+    "A027": _PRIMARY_STAGES,
+    "A029": _PRIMARY_STAGES,
+    "A030": frozenset({"stage:middle", "stage:upper"}),
+    "C117": _SCHOOL_STAGES,
+    "C118": _SCHOOL_STAGES,
+    "C244": _SCHOOL_STAGES,
+    "C265": _SCHOOL_STAGES,
+    "C273": _SCHOOL_STAGES,
+    "P003": _SCHOOL_STAGES,
+    "S102": _SCHOOL_STAGES,
+    "S150": _SCHOOL_STAGES,
+}
+
+# Entries whose text explicitly presupposes existing >=90 high exam scores.
+# Relative-strength cultivation ("扬长培优", e.g. A028/C244) stays eligible for low-score students.
+ENTRY_REQUIRE_HIGH_SCORE: frozenset[str] = frozenset({"S149", "C357"})
 
 GOAL_TAGS = {
     "建立学好数学的信心": ("goal:confidence", "advice:small_wins", "advice:beyond_scores"),
@@ -375,8 +426,9 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
     # Only the local, ordered types above can activate a type-specific bucket.
     # 2. Grade & school route
     grade_str = answers.get("grade") or ""
-    if grade_str in GRADE_STAGE:
-        add(GRADE_STAGE[grade_str], f"当前年级：{grade_str}")
+    student_stage = GRADE_STAGE.get(grade_str)
+    if student_stage:
+        add(student_stage, f"当前年级：{grade_str}")
     if answers.get("schoolType") == "国际":
         add("bg:international", "学校类型：国际", highlight=True)
 
@@ -394,7 +446,7 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
 
     if is_high("calc"):
         sig = _format_signal("calc", scores, detail)
-        sev = is_sev("calc") or math_band in (0, 1)
+        sev = is_sev("calc") or (0 <= math_band <= 2)
         add("trait:calc_fluency", sig, highlight=sev)
         add("advice:fluency_shortcuts", sig, highlight=is_sev("calc"))
 
@@ -439,12 +491,12 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
 
     if is_high("mood"):
         sig = _format_signal("mood", scores, detail)
-        add("trait:anxiety_avoidance", sig, highlight=is_sev("mood") or math_band >= 2)
+        add("trait:anxiety_avoidance", sig, highlight=is_sev("mood") or math_band == 3)
         add("advice:emotion_coop", sig, highlight=is_sev("mood"))
         add("advice:small_wins", sig)
         add("family:parent_load", sig)
-        if math_band >= 2 or chinese_band >= 2:
-            add("advice:beyond_scores", f"{sig}，且成绩在中高段")
+        if math_band == 3 or chinese_band == 3:
+            add("advice:beyond_scores", f"{sig}，且学科成绩在 90 分及以上")
 
     if is_high("resist"):
         sig = _format_signal("resist", scores, detail)
@@ -525,12 +577,19 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
     matched_ids = set(matched)
     buckets: dict[str, list[dict[str, Any]]] = {}
     for entry in ENTRIES:
+        eid = entry["id"]
         if entry["kind"] == "standalone":
-            if entry["primaryTagId"] in matched_ids:
-                buckets.setdefault(entry["primaryTagId"], []).append(entry)
+            if entry["primaryTagId"] not in matched_ids:
+                continue
         else:
-            if set(entry["tagIds"]) <= matched_ids:
-                buckets.setdefault(entry["primaryTagId"], []).append(entry)
+            if not (set(entry["tagIds"]) <= matched_ids):
+                continue
+        allowed_stages = ENTRY_ALLOWED_STAGES.get(eid)
+        if allowed_stages is not None and student_stage and student_stage not in allowed_stages:
+            continue
+        if eid in ENTRY_REQUIRE_HIGH_SCORE and math_band != 3:
+            continue
+        buckets.setdefault(entry["primaryTagId"], []).append(entry)
 
     # Order tags deterministically: highlighted first, then category priority, then catalog order
     tag_order = {t["id"]: i for i, t in enumerate(TAGS)}
@@ -552,6 +611,14 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def _score_pct(answers: dict[str, Any], subject: str) -> float | None:
+    if answers.get(subject) == "填写得分和满分":
+        s, full = answers.get(subject + "Score"), answers.get(subject + "Full")
+        if s is not None and full:
+            return s * 100.0 / full
+    return None
+
+
 def _score_display(answers: dict[str, Any], subject: str) -> str:
     val = answers.get(subject, "")
     if val == "填写得分和满分":
@@ -560,6 +627,28 @@ def _score_display(answers: dict[str, Any], subject: str) -> str:
             pct = round(s * 100 / full)
             return f"{s:g}/{full:g}（约 {pct}%）"
     return str(val or "未填")
+
+
+def _academic_level(answers: dict[str, Any], subject: str) -> str:
+    band = _safe_band(answers, subject)
+    if band < 0:
+        return "暂无稳定成绩"
+    if band == 3:
+        return "正常（90分及以上）"
+    pct = _score_pct(answers, subject)
+    if band in (0, 1) or (pct is not None and pct < 80):
+        return "显著低下（低于80分，属学习障碍级水平）"
+    return "成绩低下（低于90分，常规班级中处于落后区间；若低于80分属学习障碍级水平）"
+
+
+def _score_fact_suffix(answers: dict[str, Any], subject: str) -> str:
+    band = _safe_band(answers, subject)
+    if band == 3:
+        return "（90分及以上）"
+    pct = _score_pct(answers, subject)
+    if band in (0, 1) or (pct is not None and pct < 80):
+        return "（低于80分，属学习障碍级低下水平）"
+    return "（低于90分，属成绩低下）"
 
 
 def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> dict[str, Any]:
@@ -614,16 +703,20 @@ def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> di
     # Direct citations are built here. Separate absent difficulties and unknown
     # answers from the evidence the model may cite. No medical or free-text records.
     grade = answers.get("grade")
-    grade = grade if grade in GRADE_STAGE or grade in ("初中", "Year7", "幼儿园") else "未填"
-    levels = [f"年级为{grade}"] if grade != "未填" else []
+    grade = grade if grade in GRADE_STAGE else "未填"
+    student_stage = GRADE_STAGE.get(grade)
+    stage_label = STAGE_LABELS.get(student_stage, "未填")
+    levels = [f"年级为{grade}（{stage_label}）"] if grade != "未填" else []
     for subject, label in (("math", "数学"), ("chinese", "语文")):
         if _safe_band(answers, subject) >= 0:
-            levels.append(label + "成绩" + _score_display(answers, subject))
+            levels.append(
+                label + "成绩" + _score_display(answers, subject) + _score_fact_suffix(answers, subject)
+            )
     if answers.get("schoolType") in ("公办", "民办", "国际"):
         levels.append("学校类型为" + answers["schoolType"])
     if answers.get("minutes") and study_hours != "未填":
         levels.append("工作日课后学习时长" + study_hours)
-    if "math" in answers and quiz_level(answers):
+    if student_stage != "stage:preschool" and "math" in answers and quiz_level(answers):
         levels.append("课堂小测" + answers["quiz"])
     levels.extend("期望" + goal for goal in answers.get("goals", ()))
     levels.extend(f"第{i}方向为{v}" for i, v in enumerate(result.get("types", ()), 1)
@@ -635,12 +728,15 @@ def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> di
         "可引用事实": {f"F{i}": text for i, text in enumerate(levels, 1)},
         "基本信息": {
             "年级": grade,
+            "当前学段": stage_label,
             "学校类型": answers.get("schoolType") or "未填",
             "学校层次": answers.get("schoolLevel") or "未填",
             "工作日课后学习时长": study_hours,
             "利手": answers.get("hand") or "未填",
             "数学成绩": _score_display(answers, "math"),
+            "数学学习水平": _academic_level(answers, "math"),
             "语文成绩": _score_display(answers, "chinese"),
+            "语文学习水平": _academic_level(answers, "chinese"),
             "家庭期望": list(answers.get("goals", ())),
         },
         "分型结果": {

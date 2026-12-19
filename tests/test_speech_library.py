@@ -103,14 +103,22 @@ def test_match_tags_and_pii_free_profile():
     assert "goal:confidence" in matched and matched["goal:confidence"]["highlighted"]
     assert "goal:capability" in matched
 
-    # Zero-truncation check: every triggered cross entry must appear in its primaryTagId bucket
+    # Zero-truncation check: every eligible matched entry must appear in its primaryTagId bucket
     matched_ids = set(matched)
     bucket_eids = {e["id"] for lst in plan["buckets"].values() for e in lst}
+    stage = speech_gen.GRADE_STAGE.get(answers.get("grade") or "")
+    math_band = speech_gen._safe_band(answers, "math")
     for e in speech_gen.ENTRIES:
+        eid = e["id"]
+        allowed = speech_gen.ENTRY_ALLOWED_STAGES.get(eid)
+        if allowed is not None and stage and stage not in allowed:
+            continue
+        if eid in speech_gen.ENTRY_REQUIRE_HIGH_SCORE and math_band != 3:
+            continue
         if e["kind"] == "standalone" and e["primaryTagId"] in matched_ids:
-            assert e["id"] in bucket_eids
+            assert eid in bucket_eids
         elif e["kind"] == "cross" and set(e["tagIds"]) <= matched_ids:
-            assert e["id"] in bucket_eids
+            assert eid in bucket_eids
 
     # PII check: DOB, medication text, phone, nickname must never enter DeepSeek packet
     profile = speech_gen.build_student_profile(record, answers)
@@ -405,3 +413,65 @@ def test_imported_p001_p170_simulation_record_supports_script():
         }
     res = speech_gen.evaluate_student_script(p170_like, call_model=responder, max_workers=2)
     assert res["supported"] is True and res["items"]
+
+
+def test_stage_and_score_gating_respects_below_90_low_and_relative_strength_peiyou():
+    # 1. 70-89 is strictly below 90 (成绩低下), NOT "中高段"; S149 blocked, relative-strength C244/A028 preserved
+    ans_79 = sample_four_v2(
+        grade="四年级",
+        math="70～89 分",
+        chinese="70～89 分",
+        goals=["让数学成为优势学科", "建立学好数学的信心"],
+    )
+    ans_79["scores"].update({"mood": 3, "word": 4, "read": 4, "logic": 4})
+    ans_79["detail"].update({"mood": ["学习时焦虑"], "word": ["应用题"], "read": ["漏读"], "logic": ["找图形规律"]})
+    rec_79 = {"answers": ans_79, "result": {"types": ["2E", "读写障碍"], "patterns": {}}}
+    plan_79 = speech_gen.match_tags(rec_79)
+    cand_ids_79 = {e["id"] for b in plan_79["buckets"].values() for e in b}
+    assert "S149" not in cand_ids_79
+    assert "C357" not in cand_ids_79
+    assert "A028" in cand_ids_79  # relative-strength 扬长培优 stays eligible for <90 students
+    assert "C244" in cand_ids_79  # relative-strength algebra focus stays eligible
+    assert "中高段" not in str(plan_79["matched"].get("advice:beyond_scores", ""))
+    prof_79 = speech_gen.build_student_profile(rec_79, ans_79)
+    assert "低于90分" in prof_79["基本信息"]["数学学习水平"]
+    assert prof_79["基本信息"]["当前学段"] == "小学中年级（三、四年级）"
+
+    # 2. Custom score 75/100 (<80) explicitly classified as 学习障碍级低下水平
+    ans_75 = sample_four_v2(grade="五年级", math="填写得分和满分", mathScore=75, mathFull=100)
+    prof_75 = speech_gen.build_student_profile({"answers": ans_75, "result": {"types": ["ADHD"], "patterns": {}}}, ans_75)
+    assert "低于80分" in prof_75["基本信息"]["数学学习水平"]
+    assert any("低于80分" in v for v in prof_75["可引用事实"].values())
+
+    # 3. Preschool (大班) excludes primary-exam/fraction/high-grade entries and suppresses 课堂小测
+    ans_pre = sample_four_v2(grade="大班", math="暂无稳定成绩", chinese="暂无稳定成绩")
+    ans_pre["scores"].update({"mood": 3, "calc": 3, "word": 3, "read": 3, "write": 3})
+    ans_pre["detail"].update({"mood": ["学习时焦虑"], "calc": ["经常算错"], "word": ["应用题"], "read": ["漏读"], "write": ["字迹难辨"]})
+    rec_pre = {"answers": ans_pre, "result": {"types": ["谱系", "2E"], "patterns": {}}}
+    plan_pre = speech_gen.match_tags(rec_pre)
+    cand_ids_pre = {e["id"] for b in plan_pre["buckets"].values() for e in b}
+    for bad in ("S149", "C249", "C240", "S064", "S070", "S091", "C151", "C117", "C118", "C244", "P003", "S102", "S150"):
+        assert bad not in cand_ids_pre, f"Preschool should not receive {bad}"
+    prof_pre = speech_gen.build_student_profile(rec_pre, ans_pre)
+    assert prof_pre["基本信息"]["当前学段"] == "学前/幼儿园"
+    assert not any("课堂小测" in v for v in prof_pre["可引用事实"].values())
+
+    # 4. Junior high (初二) excludes 1st-grade 凑十法 / primary word problems / 11岁前
+    ans_jr = sample_four_v2(grade="初二", math="40～69 分", chinese="40～69 分")
+    ans_jr["scores"].update({"mood": 3, "calc": 3, "word": 3, "read": 3, "write": 3})
+    ans_jr["detail"].update({"mood": ["学习时焦虑"], "calc": ["经常算错"], "word": ["应用题"], "read": ["漏读"], "write": ["字迹难辨"]})
+    rec_jr = {"answers": ans_jr, "result": {"types": ["ADHD"], "patterns": {}}}
+    plan_jr = speech_gen.match_tags(rec_jr)
+    cand_ids_jr = {e["id"] for b in plan_jr["buckets"].values() for e in b}
+    for bad in ("S149", "C151", "S070", "S091", "C240", "C214", "A030"):
+        assert bad not in cand_ids_jr, f"Junior high should not receive {bad}"
+
+    # 5. >=90 students CAN receive S149 (and beyond_scores signal)
+    ans_95 = sample_four_v2(grade="四年级", math="90 分及以上", chinese="90 分及以上")
+    ans_95["scores"].update({"mood": 3})
+    ans_95["detail"].update({"mood": ["学习时焦虑"]})
+    rec_95 = {"answers": ans_95, "result": {"types": ["2E"], "patterns": {}}}
+    plan_95 = speech_gen.match_tags(rec_95)
+    cand_ids_95 = {e["id"] for b in plan_95["buckets"].values() for e in b}
+    assert "S149" in cand_ids_95
+    assert "90 分及以上" in str(plan_95["matched"]["advice:beyond_scores"]["signals"])
