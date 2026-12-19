@@ -16,7 +16,7 @@ let stopMotion,onLeave;
 let openAfterLogin=staff&&['#guide','#speeches','#catalog'].includes(location.hash)?location.hash:'';
 if(['#qna','#guide','#speeches','#catalog'].includes(location.hash))history.replaceState({},'',location.pathname+location.search);
 let contextToken='';
-let form,opts,items,catalogData=null,user='',phone='',answers,files=[],verified=new Set(),step=0,requestId,historyRows=[],busy=false,returnPage,started=false;
+let form,opts,items,catalogData=null,user='',phone='',answers,files=[],verified=new Set(),step=0,requestId,historyRows=[],busy=false,returnPage,started=false,scriptJob=null;
 const voteState=new Map(),votingSet=new Set();
 const speechFilter={type:'全部',kind:'全部',sort:'default',tags:new Set(),query:''};
 const THUMB_UP='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 11v9H4v-9Zm3 9h7.3a2 2 0 0 0 1.9-1.5l1.3-5.2A2 2 0 0 0 18.6 11H14l.8-3.8a1.6 1.6 0 0 0-1.6-2h-.3L10 11Z"/></svg>';
@@ -823,6 +823,7 @@ async function closeFamilyView(){
   }
 }
 async function readRecord(id,section,documentType){
+  stopScriptJob(id);
   current=await api('read',readPayload(id));
   recordTab=staff?(section||'result'):'answers';
   answerFilter='all';
@@ -839,6 +840,9 @@ function stepList(steps,types){
     </li>`;
   });
   return `<section class="checkSteps"><h2>分型依据</h2><ol class="stepCards">${rows.join('')}</ol></section>`;
+}
+function stopScriptJob(keepId){
+  if(scriptJob&&scriptJob.id!==keepId){scriptJob.ctrl.abort();scriptJob=null}
 }
 function renderStudentScriptInner(script){
   if(!script||!script.supported)return '';
@@ -858,31 +862,66 @@ function renderStudentScriptInner(script){
       ${item.evidence?.length?`<div class="evidenceBox"><small>家长量表依据</small><ul>${item.evidence.map(ev=>`<li>${esc(ev)}</li>`).join('')}</ul>${item.reason?`<p class="muted">${esc(item.reason)}</p>`:''}</div>`:''}
       <div class="paraList">${(item.paragraphs||[]).map(p=>speechPara(p)).join('')}</div>
     </article>`).join('')
-    :'<p class="muted">暂无专属话术。</p>';
+    :'<p class="muted">暂无专项解读话术。</p>';
   return `<div class="line scriptHeader">
-    <div><h3>本生专属话术</h3><small>共 ${items.length} 组 / ${paraTotal} 段</small></div>
+    <div><h3>专项解读</h3><small>共 ${items.length} 组 / ${paraTotal} 段</small></div>
     ${button('重新生成','regenScript','outline')}
   </div>
   ${tags.length?`<details class="matchedTagsDrawer"><summary>本次参与评估的标签（${tags.length} 项）</summary><div class="tagRow">${tags.map(t=>`<span class="miniTag static ${t.highlighted?'hi':''}" title="${esc((t.signals||[]).join('；'))}">${esc(t.label)}</span>`).join('')}</div></details>`:''}
   <div class="scriptItems">${body}</div>`;
 }
+function scriptBody(c){
+  if(!staff||c.familyPreview)return '';
+  let inner='';
+  if(c.studentScriptError){
+    inner=`<div class="scriptError"><h3>专项解读</h3><p>${esc(c.studentScriptError)}</p>${button('点击重试','retryScript','outline')}</div>`;
+  }else if(c.studentScript?.supported&&scriptJob?.id!==c.id){
+    inner=renderStudentScriptInner(c.studentScript);
+  }else{
+    const label=scriptJob?.id===c.id&&scriptJob.regen?'正在重新生成专项解读…':'正在匹配专属话术，请稍候…';
+    inner=`<div class="scriptLoading" aria-live="polite"><h3>专项解读</h3><p>${label}</p></div>`;
+  }
+  return `<section id="studentScriptSlot" class="studentScriptSection scriptTabPane">${inner}</section>`;
+}
 async function loadStudentScript(c,regenerate=false){
-  const slot=$('#studentScriptSlot');
-  if(!slot||!staff||!user||c.familyPreview)return;
+  if(!staff||!user||c.familyPreview)return;
+  if(!regenerate&&scriptJob?.id===c.id)return;
+  stopScriptJob();
   const ctrl=new AbortController();
-  const prevLeave=onLeave;
-  onLeave=()=>{ctrl.abort();prevLeave?.()};
-  slot.innerHTML=`<div class="scriptLoading" aria-live="polite"><h3>本生专属话术</h3><p>${regenerate?'正在重新匹配话术…':'正在匹配话术…'}</p></div>`;
+  scriptJob={id:c.id,ctrl,regen:regenerate};
+  c.studentScriptError='';
+  c.studentScriptPending=true;
+  const paint=()=>{
+    if(current?.id!==c.id||recordTab!=='script')return;
+    const slot=$('#studentScriptSlot');
+    if(!slot)return;
+    if(c.studentScriptError){
+      slot.innerHTML=`<div class="scriptError"><h3>专项解读</h3><p>${esc(c.studentScriptError)}</p>${button('点击重试','retryScript','outline')}</div>`;
+    }else if(c.studentScript?.supported&&scriptJob?.id!==c.id){
+      slot.innerHTML=renderStudentScriptInner(c.studentScript);
+    }else{
+      slot.innerHTML=`<div class="scriptLoading" aria-live="polite"><h3>专项解读</h3><p>${regenerate?'正在重新生成专项解读…':'正在匹配专属话术，请稍候…'}</p></div>`;
+    }
+  };
+  paint();
   try{
     const res=await api('script',{...readPayload(c.id),...(regenerate?{regenerate:true}:{})},false,ctrl.signal);
-    if(!slot.isConnected||current?.id!==c.id)return;
+    if(scriptJob?.ctrl===ctrl)scriptJob=null;
+    if(current?.id!==c.id)return;
     c.studentScript=res;
     c.studentScriptPending=false;
-    if(!res.supported){slot.remove();return}
-    slot.innerHTML=renderStudentScriptInner(res);
+    c.studentScriptError='';
+    if(!res.supported){
+      if(recordTab==='script'){recordTab='result';await displayRecord()}
+      else $('[data-action="section"][data-value="script"]')?.remove();
+      return;
+    }
+    paint();
   }catch(e){
-    if(e.name==='AbortError'||!slot.isConnected||current?.id!==c.id)return;
-    slot.innerHTML=`<div class="scriptError"><h3>本生专属话术</h3><p>${esc(e.status?e.message:'话术暂时无法生成，请稍后重试。')}</p>${button('点击重试','retryScript','outline')}</div>`;
+    if(scriptJob?.ctrl===ctrl)scriptJob=null;
+    if(e.name==='AbortError'||current?.id!==c.id)return;
+    c.studentScriptError=e.status?e.message:'话术暂时无法生成，请稍后重试。';
+    paint();
   }
 }
 function resultBody(c){
@@ -891,17 +930,11 @@ function resultBody(c){
   const part1=c.typeScripts?.length
     ?`<section class="resultSpeeches"><h2>分型沟通话术</h2>${c.typeScripts.map(ts=>renderTypeScriptBlock(ts,{showTitle:true})).join('')}</section>`
     :'';
-  let part2='';
-  if(c.studentScript?.supported){
-    part2=`<section id="studentScriptSlot" class="studentScriptSection">${renderStudentScriptInner(c.studentScript)}</section>`;
-  }else if(c.studentScriptPending){
-    part2=`<section id="studentScriptSlot" class="studentScriptSection"><div class="scriptLoading" aria-live="polite"><h3>本生专属话术</h3><p>正在匹配话术…</p></div></section>`;
-  }
   const hasFacts=r.facts.length||r.flags.length;
   const factsCard=hasFacts?`<section class="insightCard factsSection"><h3>这次较明显的表现</h3>
     ${r.facts.length?`<ul class="factList">${r.facts.map(f=>`<li>${esc(displayReason(f).replace(/^(.+?) (\d+) 分（\1）$/,'$1 $2 分'))}</li>`).join('')}</ul>`:''}
     ${r.flags.map(t=>`<p class="note">${esc(t)}</p>`).join('')}</section>`:'';
-  return `${stepList(r.steps,r.types)}${factsCard}${part1}${part2}`
+  return `${stepList(r.steps,r.types)}${factsCard}${part1}`
 }
 function fullForm(c){
  const teacherMode=staff&&!c.familyPreview;
@@ -1308,8 +1341,10 @@ async function loadDocuments(c){
   }
 }
 async function displayRecord(documentType){
- const c=current,teacherMode=staff&&!c.familyPreview,sections=c.scaleOnly?{answers:'历史量表'}:{...(teacherMode?{result:'评测结果'}:{}),answers:'完整答卷',files:'作品与报告'};
- if(!Object.hasOwn(sections,recordTab))recordTab='answers';
+ const c=current,teacherMode=staff&&!c.familyPreview;
+ const hasScript=teacherMode&&(c.studentScript?.supported||c.studentScriptPending||c.studentScriptError||scriptJob?.id===c.id);
+ const sections=c.scaleOnly?{answers:'历史量表'}:{...(teacherMode?{result:'评测结果',...(hasScript?{script:'专项解读'}:{})}:{}),answers:'完整答卷',files:'作品与报告'};
+ if(!Object.hasOwn(sections,recordTab))recordTab=teacherMode?'result':'answers';
  const back=c.familyPreview?button('← 返回家长视图','familyView','heroBack',c.id):button('← 返回记录','home','heroBack');
  const imported=teacherMode&&(c.materialGallery||c.archive);
  const amount=c.files.length;
@@ -1318,6 +1353,7 @@ async function displayRecord(documentType){
  const roleBadges=teacherMode
    ?(r.types.map(x=>`<span class="resultRole" data-type="${esc(x)}">${esc(dual(x))}</span>`).join('')||'<span class="resultRole">再观察几个具体情境</span>')
    :(c.roles?.map(x=>`<span class="resultRole" data-role="${esc(x.scene)}">${esc(x.name)}</span>`).join('')||'');
+ const paneBody=recordTab==='answers'?fullForm(c):recordTab==='files'?documents(c):recordTab==='script'?scriptBody(c):resultBody(c);
  draw(`<section class="report ${teacherMode?'teacherRecord':'familyReport'}">
    <div class="heroBand recordHero"><div class="wrap">
      <div class="recordHeroBar">
@@ -1333,10 +1369,10 @@ async function displayRecord(documentType){
      ${extraEvidence.length?`<div class="heroEvidence">${extraEvidence.map(t=>`<p>${esc(displayReason(t))}</p>`).join('')}</div>`:''}
      <div class="recordNav darkTabs" ${c.scaleOnly?'hidden':''}>${Object.entries(sections).map(([k,title])=>`<button data-action="section" data-value="${k}" aria-pressed="${k===recordTab}">${title}</button>`).join('')}</div>
    </div></div>
-   <div class="pageBody"><div class="wrap"><div id="pane">${recordTab==='answers'?fullForm(c):recordTab==='files'?documents(c):resultBody(c)}</div>
+   <div class="pageBody"><div class="wrap"><div id="pane">${paneBody}</div>
    ${!teacherMode&&!staff&&!c.scaleOnly?button('删除本次记录及附件','remove','danger',c.id):''}</div></div>
  </section>`);
- if(recordTab==='result'&&teacherMode&&c.studentScriptPending)void loadStudentScript(c,false);
+ if(teacherMode&&c.studentScriptPending&&!c.studentScriptError&&scriptJob?.id!==c.id)void loadStudentScript(c,false);
  if(recordTab==='files'&&!imported)loadDocuments(c);
  if(recordTab==='files'&&imported&&amount)loadOriginals(c,documentType)
 }
@@ -1483,7 +1519,7 @@ document.addEventListener('click',e=>{
    await openSpeeches()
   }
   else if(k==='back'&&staff&&user)await (returnPage||home)()
-  else if(k==='home'){const top=btn.closest('nav');if(staff&&top)phone='';await home(staff&&!top?current?.id:null)}
+  else if(k==='home'){stopScriptJob();const top=btn.closest('nav');if(staff&&top)phone='';await home(staff&&!top?current?.id:null)}
   else if(k==='start')newForm()
   else if(k==='prev'&&step===0){if(confirm('离开会清空未提交的答案。确定返回？')){started=false;await home()}}
   else if(k==='prev'||k==='goto'){step=k==='prev'?step-1:+v;edit()}
@@ -1497,6 +1533,7 @@ document.addEventListener('click',e=>{
   }else if(k==='remove'&&confirm('将永久删除这次评测和附件，确定删除？')){await api('remove',{id:v});current=null;await home()}
   else if(k==='exit'){
     if(started&&!confirm('离开会清空未提交的答案。确定退出？'))return;
+    stopScriptJob();
     await api('exit',{teacher:staff});started=false;location.reload()
   }else if(k==='download'){
     const blob=await api('read',{...filePayload(current),file:v},true),u=URL.createObjectURL(blob);

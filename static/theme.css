@@ -925,6 +925,7 @@ dd{font-weight:600;color:var(--ink)}
 .speechSection h4::before{content:'';width:5px;height:5px;border-radius:2px;flex:none;background:var(--sp,var(--signal))}
 
 .resultSpeeches,.studentScriptSection{border-top:1px solid var(--line);margin-top:26px;padding-top:22px}
+.studentScriptSection.scriptTabPane{border-top:0;margin-top:0;padding-top:0}
 .resultSpeeches>h2{font-size:17px;margin-bottom:14px}
 .scriptHeader{margin-bottom:14px;align-items:center}
 .scriptHeader h3{font-size:17px;margin-bottom:2px}
@@ -1156,8 +1157,9 @@ button.miniTag{min-height:26px}
   .stage .art{width:min(90%,220px)}
   .recordHeroBar{align-items:flex-start}
   .resultRole{font-size:13px;padding:4px 10px}
-  .recordNav.darkTabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:2px}
-  .recordNav.darkTabs button{padding:8px 4px;justify-content:center}
+  .recordNav.darkTabs{display:flex;gap:0;overflow-x:auto;scrollbar-width:none}
+  .recordNav.darkTabs::-webkit-scrollbar{display:none}
+  .recordNav.darkTabs button{flex:1 0 auto;padding:8px 6px;justify-content:center;white-space:nowrap}
   .specBoardGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .stepCards{grid-template-columns:1fr}
   .diagRow{grid-template-columns:24px auto minmax(0,1fr);align-items:start;gap:6px 8px;padding:10px}
@@ -1196,6 +1198,7 @@ button.miniTag{min-height:26px}
   .grid:not(.identity){grid-template-columns:1fr}
   .chapter h2{font-size:15.5px}
   .surveyHead h1{font-size:19px}
+  .recordNav.darkTabs button{font-size:12.5px;padding:8px 4px}
 }
 @media(max-width:365px){
   .scale{gap:3px}

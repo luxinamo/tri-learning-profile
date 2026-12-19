@@ -654,6 +654,40 @@ def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> di
     }
 
 
+def _normalize_live_response(raw: Any) -> Any:
+    """Clean harmless live-model formatting quirks without loosening validation.
+
+    - For unselected (`medium`/`low`) items, drop empty/null optional keys
+      (`None`, `""`, `[]`) that DeepSeek occasionally emits despite instructions.
+    - For `high` items whose `evidenceIds` contains >3 valid-typed fact strings,
+      deduplicate preserving order and keep the top 3; invalid or invented IDs
+      remain untouched so `speech_guard.validate_batch` still rejects them.
+    """
+    if not isinstance(raw, dict) or not isinstance(raw.get("evaluations"), list):
+        return raw
+    cleaned = []
+    for row in raw["evaluations"]:
+        if not isinstance(row, dict):
+            cleaned.append(row)
+            continue
+        item = dict(row)
+        conf = item.get("confidence")
+        if conf in ("medium", "low"):
+            for k in list(item):
+                if k not in ("entryId", "confidence") and item[k] in (None, "", []):
+                    item.pop(k)
+        elif conf == "high":
+            refs = item.get("evidenceIds")
+            if isinstance(refs, list) and all(isinstance(x, str) for x in refs):
+                deduped = list(dict.fromkeys(refs))
+                if len(deduped) > 3:
+                    item["evidenceIds"] = deduped[:3]
+                elif len(deduped) != len(refs):
+                    item["evidenceIds"] = deduped
+        cleaned.append(item)
+    return {"evaluations": cleaned}
+
+
 def _default_call_deepseek(
     system_prompt: str,
     user_payload: dict[str, Any],
@@ -694,7 +728,7 @@ def _default_call_deepseek(
     if obj["choices"][0].get("finish_reason") not in (None, "stop"):
         raise ValueError("话术返回不完整")
     content = obj["choices"][0]["message"]["content"]
-    return json.loads(content, object_pairs_hook=unique_fields)
+    return _normalize_live_response(json.loads(content, object_pairs_hook=unique_fields))
 
 
 def _chunk_list(items: list[Any], size: int) -> list[list[Any]]:
