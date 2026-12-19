@@ -466,7 +466,7 @@ def test_stage_and_score_gating_respects_below_90_low_and_relative_strength_peiy
     for bad in ("S149", "C151", "S070", "S091", "C240", "C214", "A030"):
         assert bad not in cand_ids_jr, f"Junior high should not receive {bad}"
 
-    # 5. >=90 students CAN receive S149 (and beyond_scores signal)
+    # 5. >=90 primary students CAN receive S149 (and beyond_scores signal)
     ans_95 = sample_four_v2(grade="四年级", math="90 分及以上", chinese="90 分及以上")
     ans_95["scores"].update({"mood": 3})
     ans_95["detail"].update({"mood": ["学习时焦虑"]})
@@ -475,3 +475,22 @@ def test_stage_and_score_gating_respects_below_90_low_and_relative_strength_peiy
     cand_ids_95 = {e["id"] for b in plan_95["buckets"].values() for e in b}
     assert "S149" in cand_ids_95
     assert "90 分及以上" in str(plan_95["matched"]["advice:beyond_scores"]["signals"])
+
+    # 6. Junior high uses its own 4-tier scale: >=90 优秀, 80-89 中等, 60-79 偏下, <60 学习障碍
+    for score, full, expect_label, expect_s149 in (
+        (110, 120, "优秀", True),     # ~92%
+        (102, 120, "中等", True),     # 85%
+        (84, 120, "偏下", False),     # 70%
+        (66, 120, "学习障碍", False), # 55% (<60%)
+    ):
+        ans_j = sample_four_v2(
+            grade="初二", math="填写得分和满分", mathScore=score, mathFull=full, chinese="70～89 分"
+        )
+        ans_j["scores"].update({"mood": 3})
+        ans_j["detail"].update({"mood": ["学习时焦虑"]})
+        rec_j = {"answers": ans_j, "result": {"types": ["ADHD"], "patterns": {}}}
+        prof_j = speech_gen.build_student_profile(rec_j, ans_j)
+        assert expect_label in prof_j["基本信息"]["数学学习水平"]
+        plan_j = speech_gen.match_tags(rec_j)
+        cids_j = {e["id"] for b in plan_j["buckets"].values() for e in b}
+        assert ("S149" in cids_j) is expect_s149

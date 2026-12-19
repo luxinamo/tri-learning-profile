@@ -446,7 +446,12 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
 
     if is_high("calc"):
         sig = _format_signal("calc", scores, detail)
-        sev = is_sev("calc") or (0 <= math_band <= 2)
+        math_pct = _score_pct(answers, "math")
+        if student_stage == "stage:junior":
+            low_math = math_band in (0, 1) or (math_pct is not None and math_pct < 80)
+        else:
+            low_math = 0 <= math_band <= 2
+        sev = is_sev("calc") or low_math
         add("trait:calc_fluency", sig, highlight=sev)
         add("advice:fluency_shortcuts", sig, highlight=is_sev("calc"))
 
@@ -491,12 +496,22 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
 
     if is_high("mood"):
         sig = _format_signal("mood", scores, detail)
-        add("trait:anxiety_avoidance", sig, highlight=is_sev("mood") or math_band == 3)
+        math_pct = _score_pct(answers, "math")
+        chinese_pct = _score_pct(answers, "chinese")
+        if student_stage == "stage:junior":
+            strong_math = math_band == 3 or (math_pct is not None and math_pct >= 80)
+            strong_chi = chinese_band == 3 or (chinese_pct is not None and chinese_pct >= 80)
+            band_note = "且初中成绩在中等及以上（80分及以上）"
+        else:
+            strong_math = math_band == 3
+            strong_chi = chinese_band == 3
+            band_note = "且学科成绩在 90 分及以上"
+        add("trait:anxiety_avoidance", sig, highlight=is_sev("mood") or strong_math)
         add("advice:emotion_coop", sig, highlight=is_sev("mood"))
         add("advice:small_wins", sig)
         add("family:parent_load", sig)
-        if math_band == 3 or chinese_band == 3:
-            add("advice:beyond_scores", f"{sig}，且学科成绩在 90 分及以上")
+        if strong_math or strong_chi:
+            add("advice:beyond_scores", f"{sig}，{band_note}")
 
     if is_high("resist"):
         sig = _format_signal("resist", scores, detail)
@@ -575,6 +590,10 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
     # guaranteed to be in matched_ids, ensuring 100% lossless coverage with
     # zero duplicate evaluation across buckets).
     matched_ids = set(matched)
+    math_pct = _score_pct(answers, "math")
+    junior_mid_or_above = student_stage == "stage:junior" and (
+        math_band == 3 or (math_pct is not None and math_pct >= 80)
+    )
     buckets: dict[str, list[dict[str, Any]]] = {}
     for entry in ENTRIES:
         eid = entry["id"]
@@ -587,8 +606,12 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
         allowed_stages = ENTRY_ALLOWED_STAGES.get(eid)
         if allowed_stages is not None and student_stage and student_stage not in allowed_stages:
             continue
-        if eid in ENTRY_REQUIRE_HIGH_SCORE and math_band != 3:
-            continue
+        if eid in ENTRY_REQUIRE_HIGH_SCORE:
+            if eid == "S149":
+                if not (math_band == 3 or junior_mid_or_above):
+                    continue
+            elif math_band != 3:
+                continue
         buckets.setdefault(entry["primaryTagId"], []).append(entry)
 
     # Order tags deterministically: highlighted first, then category priority, then catalog order
@@ -629,23 +652,55 @@ def _score_display(answers: dict[str, Any], subject: str) -> str:
     return str(val or "未填")
 
 
-def _academic_level(answers: dict[str, Any], subject: str) -> str:
+def _academic_level(
+    answers: dict[str, Any], subject: str, stage: str | None = None
+) -> str:
     band = _safe_band(answers, subject)
     if band < 0:
         return "暂无稳定成绩"
+    pct = _score_pct(answers, subject)
+    if stage == "stage:junior":
+        if band == 3:
+            return "优秀（初中90分及以上）"
+        if pct is not None:
+            if pct >= 80:
+                return "中等（初中80～89分）"
+            if pct >= 60:
+                return "偏下（初中60～79分）"
+            return "显著低下（低于60分，属初中学习障碍级水平）"
+        if band == 2:
+            return "中等至偏下（初中70～89分档；初中80～89为中等，60～79为偏下）"
+        if band == 1:
+            return "偏下至学习障碍区间（初中40～69分档；初中60～79为偏下，60以下为学习障碍）"
+        return "显著低下（低于60分，属初中学习障碍级水平）"
     if band == 3:
         return "正常（90分及以上）"
-    pct = _score_pct(answers, subject)
     if band in (0, 1) or (pct is not None and pct < 80):
         return "显著低下（低于80分，属学习障碍级水平）"
     return "成绩低下（低于90分，常规班级中处于落后区间；若低于80分属学习障碍级水平）"
 
 
-def _score_fact_suffix(answers: dict[str, Any], subject: str) -> str:
+def _score_fact_suffix(
+    answers: dict[str, Any], subject: str, stage: str | None = None
+) -> str:
     band = _safe_band(answers, subject)
+    pct = _score_pct(answers, subject)
+    if stage == "stage:junior":
+        if band == 3:
+            return "（初中90分及以上，属优秀）"
+        if pct is not None:
+            if pct >= 80:
+                return "（初中80～89分，属中等）"
+            if pct >= 60:
+                return "（初中60～79分，属偏下）"
+            return "（低于60分，属初中学习障碍级低下水平）"
+        if band == 2:
+            return "（初中70～89分档，属中等至偏下）"
+        if band == 1:
+            return "（初中40～69分档，属偏下至学习障碍区间）"
+        return "（低于60分，属初中学习障碍级低下水平）"
     if band == 3:
         return "（90分及以上）"
-    pct = _score_pct(answers, subject)
     if band in (0, 1) or (pct is not None and pct < 80):
         return "（低于80分，属学习障碍级低下水平）"
     return "（低于90分，属成绩低下）"
@@ -710,7 +765,10 @@ def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> di
     for subject, label in (("math", "数学"), ("chinese", "语文")):
         if _safe_band(answers, subject) >= 0:
             levels.append(
-                label + "成绩" + _score_display(answers, subject) + _score_fact_suffix(answers, subject)
+                label
+                + "成绩"
+                + _score_display(answers, subject)
+                + _score_fact_suffix(answers, subject, student_stage)
             )
     if answers.get("schoolType") in ("公办", "民办", "国际"):
         levels.append("学校类型为" + answers["schoolType"])
@@ -734,9 +792,9 @@ def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> di
             "工作日课后学习时长": study_hours,
             "利手": answers.get("hand") or "未填",
             "数学成绩": _score_display(answers, "math"),
-            "数学学习水平": _academic_level(answers, "math"),
+            "数学学习水平": _academic_level(answers, "math", student_stage),
             "语文成绩": _score_display(answers, "chinese"),
-            "语文学习水平": _academic_level(answers, "chinese"),
+            "语文学习水平": _academic_level(answers, "chinese", student_stage),
             "家庭期望": list(answers.get("goals", ())),
         },
         "分型结果": {
