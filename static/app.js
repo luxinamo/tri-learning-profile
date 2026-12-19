@@ -48,7 +48,8 @@ async function copyFamilyURL(){
     }
     if(!ok){window.prompt('请复制家长页面链接',familyURL);return}
   }
-  clearTimeout(window.liveTimer);message('已复制家长页面链接');
+  message('已复制家长页面链接');
+  clearTimeout(window.liveTimer);
   live.className='shareNotice';
   window.liveTimer=setTimeout(()=>{if(live.textContent==='已复制家长页面链接')message('')},2000)
 }
@@ -62,7 +63,8 @@ function draw(html){
     acct.innerHTML=button('退出','exit','signout');
   }else if(user){
     nav.innerHTML=staff?button('查记录','home')+button('分型说明','guide')+button('话术清单','speeches')+`<a href="${familyURL}" data-action="share">分享家长页面</a>`:'';
-    acct.innerHTML=`<span class="name">${esc(user)}</span>`+button('退出','exit','signout');
+    const acctLabel=!staff&&started?(surveyNickname.trim()||'新孩子评测'):user;
+    acct.innerHTML=`<span class="name">${esc(acctLabel)}</span>`+button('退出','exit','signout');
   }else{
     nav.innerHTML='';acct.innerHTML='';
   }
@@ -75,7 +77,11 @@ function draw(html){
   if(scenes.length)stopMotion=()=>scenes.forEach(stop=>stop?.());
   window.scrollTo(0,0);message('');
 }
-function message(s,error=false){live.textContent=s;live.className=error?'error':'';if(error)window.liveTimer=setTimeout(()=>{live.textContent=''},5200)}
+function message(s,error=false){
+  clearTimeout(window.liveTimer);
+  live.textContent=s;live.className=error?'error':'';
+  if(s&&!s.endsWith('…'))window.liveTimer=setTimeout(()=>{if(live.textContent===s)live.textContent=''},error?5200:3800)
+}
 async function api(url,data={},blob=false,signal){
   const fd=data instanceof FormData,resuming=url==='session';
   const authenticating=resuming||url==='enter'||url==='teacher';
@@ -210,7 +216,10 @@ async function home(restoreId){
       clear.hidden=!field.value;
       if(!field.value){search('');return}
       if(phone && field.value.trim()!==phone){
-        ++searchRun; phone=''; historyRows=[]; $('#rows').replaceChildren()
+        ++searchRun; phone=''; historyRows=[];
+        const badge=$('#rosterCount');
+        if(badge){badge.classList.remove('daily');badge.textContent='待查找'}
+        $('#rows').innerHTML='<p class="muted emptyState">输入完成后按回车或点击「查找记录」查看结果。</p>'
       }
     });
     const refresh=()=>{
@@ -720,14 +729,22 @@ function summary(d){
     if(val===opts.grades[5])val=d[k+'Score']+' / '+d[k+'Full'];
     return `<div class="specCell"><dt>${t}</dt><dd>${esc(Array.isArray(val)?val.join('、'):val)}</dd></div>`;
   }).filter(Boolean)].join('');
-  return `<dl class="specBoardGrid">${cells}</dl><details class="summaryDetails"><summary>查看 ${items.length} 项选择与细节</summary><div class="diagTable">${items.map((x,i)=>renderDiagCard(d,x,i,false)).join('')}</div></details>`
+  return `<div class="specBoard"><dl class="specBoardGrid">${cells}</dl></div><details class="summaryDetails"><summary>查看 ${items.length} 项选择与细节</summary><div class="diagTable">${items.map((x,i)=>renderDiagCard(d,x,i,false)).join('')}</div></details>`
 }
 function review(){
   const nick=surveyNickname.trim()||user;
   const exists=familyChildren.some(c=>c.name.toLowerCase()===nick.toLowerCase());
-  const notice=nick.toLowerCase()!==user.toLowerCase()
-    ?`<p class="submitNotice">本次评测将保存至「${esc(nick)}」名下，不会覆盖「${esc(user)}」的已有记录。</p>`
-    :(exists?`<p class="submitNotice">本次评测将作为「${esc(nick)}」的新一次记录保存。</p>`:'');
+  let noticeText='';
+  if(exists){
+    noticeText=familyChildren.length>1
+      ?`本次评测将作为「${nick}」的新一次记录保存，不影响其他孩子的记录。`
+      :`本次评测将作为「${nick}」的新一次记录保存。`;
+  }else if(familyChildren.length>0){
+    noticeText=`本次评测将为「${nick}」新建独立档案，不会覆盖已有孩子的记录。`;
+  }else if(nick.toLowerCase()!==user.toLowerCase()){
+    noticeText=`本次评测将保存至「${nick}」名下。`;
+  }
+  const notice=noticeText?`<p class="submitNotice">${esc(noticeText)}</p>`:'';
   return `${notice}${chapter('已填信息',summary(answers),'child')}`
   +chapter(`附带材料（${files.length}）`,files.map(f=>`<p>${esc(f.name)} · ${f.kind==='report'?'确认 '+f.parts.filter((_,i)=>verified.has(f.id+':'+i)).length+' 份提取结果':'作品'}</p>`).join('')||'<p class="muted">未上传材料</p>','report')
 
@@ -832,7 +849,12 @@ main.addEventListener('input',e=>{
  el.closest('.invalid')?.classList.remove('invalid');
  if(el.hasAttribute('data-birth')){syncBirthday();return}
  const k=el.name;
- if(k==='childNickname'){surveyNickname=el.value;return}
+ if(k==='childNickname'){
+  surveyNickname=el.value;
+  const badge=$('#acct .name');
+  if(badge&&!staff&&started)badge.textContent=surveyNickname.trim()||'新孩子评测';
+  return
+ }
  if(k==='minutes'){answers.minutes=Number(el.value);return}
  if(k.startsWith('rate_')){
   const id=k.slice(5),v=JSON.parse(el.value);answers.scores[id]=v;
@@ -1194,7 +1216,7 @@ function importedMaterials(c){
       const tag=[f.dx?'诊断':'',f.iq?'智测':''].filter(Boolean).join(' · ');
       return `<button type="button" class="materialThumb" data-index="${n}" aria-pressed="false" title="${esc(f.name)}" aria-label="查看${label} ${esc(tag)}">
         <span class="thumbImage"><span>加载中…</span>${count}</span>
-        <span class="thumbLabel">${label}${tag?`<em>${tag}</em>`:''}</span></button>`
+        <span class="thumbLabel"><span class="thumbTitle">${label}</span>${tag?`<em>${tag}</em>`:''}</span></button>`
     }).join('');
     return `<section class="materialGroup"><div class="materialGroupHead"><h3>${title}</h3><small>${entries.length} ${unit}</small></div><div class="thumbGrid">${tiles}</div></section>`
   }).join('');
@@ -1393,7 +1415,9 @@ async function loadDocuments(c){
     const box=document.createElement('span');box.className='thumbImage';
     const img=document.createElement('img');img.alt='';img.src=thumbSrc;box.append(img);
     if(pages>1){const tag=document.createElement('small');tag.textContent=pages+' 页';box.append(tag)}
-    const lbl=document.createElement('span');lbl.className='thumbLabel';lbl.textContent=title;
+    const lbl=document.createElement('span');lbl.className='thumbLabel';
+    const titleSpan=document.createElement('span');titleSpan.className='thumbTitle';titleSpan.textContent=title;
+    lbl.append(titleSpan);
     tile.append(box,lbl);
     tile.onclick=()=>viewer.show(index);
     tiles.push(tile);strip.append(tile);
