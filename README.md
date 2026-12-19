@@ -2,7 +2,7 @@
 
 [家长评测](https://tri.havingstar.com/learning-profile/) · [教师查记录](https://tri.havingstar.com/learning-profile/teacher/) · [分型说明](https://tri.havingstar.com/learning-profile/teacher/#guide) · [话术清单](https://tri.havingstar.com/learning-profile/teacher/#speeches) · [查看线上版本](https://tri.havingstar.com/learning-profile/health)
 
-家长提交问卷、报告和作品，登录后先看角色，再看历史量表。在册老师直接用姓名或登记邮箱登录教师后台，查看真实分型、角色、答卷、材料、六步判断、分型沟通话术与逐生专属话术，并可在话术清单页交叉检索全库话术及段落级“有用 / 没用”计票。评测记录独立保存，不回写铁三角学生档案、Dashboard 或家长群。
+家长提交问卷、报告和作品，完成后仅展示本次匹配角色，不再在家长端显示历史记录列表。在册老师直接用姓名或登记邮箱登录教师后台，查看真实分型、角色、答卷、材料、六步判断、分型沟通话术与逐生专属话术，并可在话术清单页交叉检索全库话术及段落级“有用 / 没用”计票。评测记录独立保存，不回写铁三角学生档案、Dashboard 或家长群。
 
 家长和教师在同一浏览器分别保持登录，刷新或重开页面会自动恢复。家长每次成功访问后保留登录 7 天，满 7 天未使用需重新登录。教师没有定时退出，每次查阅仍核验权限。见[登录与退出清单](PRODUCT.md#登录与退出)。
 

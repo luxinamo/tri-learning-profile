@@ -10,12 +10,15 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import hashlib
+import logging
 import os
 import re
 import time
 from typing import Any, Callable
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 from advice import MODEL, credential, unique_fields
 from profile_review import project_archive
@@ -651,30 +654,39 @@ def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> di
     }
 
 
-def _default_call_deepseek(system_prompt: str, user_payload: dict[str, Any]) -> dict[str, Any]:
+def _default_call_deepseek(
+    system_prompt: str,
+    user_payload: dict[str, Any],
+    *,
+    temperature: float = 0,
+    retry_hint: str = "",
+) -> dict[str, Any]:
     key = credential("DEEPSEEK_API_KEY_FILE", "deepseek-api-key")
     if not key:
         raise RuntimeError("未配置模型密钥")
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {
+            "role": "user",
+            "content": json.dumps(user_payload, ensure_ascii=False, separators=(",", ":")),
+        },
+    ]
+    if retry_hint:
+        messages.append({"role": "user", "content": retry_hint})
     response = httpx.post(
         os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
         + "/chat/completions",
         headers={"Authorization": "Bearer " + key},
         json={
             "model": MODEL,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {
-                    "role": "user",
-                    "content": json.dumps(user_payload, ensure_ascii=False, separators=(",", ":")),
-                },
-            ],
+            "messages": messages,
             "response_format": {"type": "json_object"},
             "max_tokens": 2400,
-            "temperature": 0,
+            "temperature": temperature,
             "thinking": {"type": "disabled"},
             "stream": False,
         },
-        timeout=45,
+        timeout=60,
         trust_env=False,
     )
     response.raise_for_status()
@@ -693,7 +705,7 @@ def evaluate_student_script(
     record: dict[str, Any],
     *,
     call_model: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
-    max_workers: int = 6,
+    max_workers: int = 4,
 ) -> dict[str, Any]:
     """Run lossless per-tag DeepSeek evaluation and mount 100% verbatim paragraphs."""
     plan = match_tags(record) if permits_script(record) else None
@@ -724,8 +736,7 @@ def evaluate_student_script(
 
     # Build evaluation batches: every matched tag bucket, skipping entries whose
     # paragraphs are already 100% rendered in Part 1 right above on the same page,
-    # and splitting at <=14 entries per batch so 100% of remaining candidates are
-    # evaluated without truncation.
+    # and splitting at <=8 entries per batch for higher JSON adherence and speed.
     batches: list[tuple[str, list[dict[str, Any]]]] = []
     for tid in ordered_tags:
         entries = [
@@ -735,7 +746,7 @@ def evaluate_student_script(
         ]
         if not entries:
             continue
-        for chunk in _chunk_list(entries, 14):
+        for chunk in _chunk_list(entries, 8):
             batches.append((tid, chunk))
 
     if not batches:
@@ -758,11 +769,9 @@ def evaluate_student_script(
             "items": [],
         }
 
-    invoker = call_model or _default_call_deepseek
-
-    def eval_batch(tid: str, chunk: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    def _build_payload(tid: str, chunk: list[dict[str, Any]]) -> dict[str, Any]:
         tag = TAG_BY_ID[tid]
-        payload = {
+        return {
             "当前评审标签": {
                 "id": tid,
                 "label": tag["label"],
@@ -786,16 +795,52 @@ def evaluate_student_script(
                 for e in chunk
             ],
         }
+
+    def eval_chunk(tid: str, chunk: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        payload = _build_payload(tid, chunk)
         last_err: Exception | None = None
-        for attempt in range(2):
+        attempts = 3 if call_model is None else 2
+        retry_hint = ""
+        for attempt in range(attempts):
             try:
-                res = invoker(EVAL_SYSTEM_PROMPT, payload)
-                return tid, validate_batch(res, chunk, facts)
+                if call_model is not None:
+                    res = call_model(EVAL_SYSTEM_PROMPT, payload)
+                else:
+                    temp = 0 if attempt == 0 else (0.2 if attempt == 1 else 0.4)
+                    res = _default_call_deepseek(
+                        EVAL_SYSTEM_PROMPT, payload, temperature=temp, retry_hint=retry_hint
+                    )
+                return validate_batch(res, chunk, facts)
+            except ValueError as exc:
+                last_err = exc
+                logger.warning(
+                    "本生话术批次校验未通过 tag=%s size=%d attempt=%d err=%s",
+                    tid, len(chunk), attempt + 1, exc,
+                )
+                # Splitting a multi-entry live batch breaks deterministic temp=0 schema slips
+                if call_model is None and len(chunk) > 1:
+                    mid = len(chunk) // 2
+                    return eval_chunk(tid, chunk[:mid]) + eval_chunk(tid, chunk[mid:])
+                retry_hint = (
+                    f"上次返回格式未通过校验（{exc}）。请严格输出 JSON 对象 {{\"evaluations\":[...]}}："
+                    "每个候选 entryId 必须原样出现且仅出现一次；medium/low 只能包含 entryId 和 confidence 两个字段；"
+                    "high 必须且仅包含 entryId、confidence、highGrade、keepParagraphs（非空且不重复的有效段号，从 0 开始）、"
+                    "evidenceIds（1至3个不同的可引用事实编号）。"
+                )
+                if call_model is None and attempt + 1 < attempts:
+                    time.sleep(0.5)
             except Exception as exc:
                 last_err = exc
-                if attempt == 0 and call_model is None:
-                    time.sleep(0.6)
+                logger.warning(
+                    "本生话术批次请求失败 tag=%s size=%d attempt=%d err=%s: %s",
+                    tid, len(chunk), attempt + 1, type(exc).__name__, exc,
+                )
+                if call_model is None and attempt + 1 < attempts:
+                    time.sleep(0.8 * (attempt + 1))
         raise RuntimeError(f"标签 {tid} 评估失败: {last_err}")
+
+    def eval_batch(tid: str, chunk: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+        return tid, eval_chunk(tid, chunk)
 
     raw_results: dict[str, list[dict[str, Any]]] = {}
     failed = 0
@@ -812,7 +857,8 @@ def evaluate_student_script(
                 _, evals = fut.result()
                 raw_results.setdefault(tid, []).extend(evals)
                 evaluated_count += len(evals)
-            except Exception:
+            except Exception as exc:
+                logger.warning("本生话术标签最终失败 tag=%s err=%s", tid, exc)
                 failed += 1
 
     # Fail closed if any batch failed after retry so incomplete scripts are never cached.

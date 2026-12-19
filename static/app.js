@@ -1,6 +1,6 @@
 'use strict';
 const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s));
-const main=$('#main'),nav=$('#nav'),live=$('#live'),staff=location.pathname.endsWith('/teacher/');
+const main=$('#main'),nav=$('#nav'),acct=$('#acct'),live=$('#live'),staff=location.pathname.endsWith('/teacher/');
 const esc=x=>String(x??'').replace(/[&"<>']/g,c=>({'&':'&amp;','"':'&quot;',"'":'&#39;','<':'&lt;','>':'&gt;'}[c]));
 const dt=t=>new Date(t*1000).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'});
 let groups=[], roleNames={};
@@ -56,11 +56,14 @@ function draw(html){
   stopMotion?.();stopMotion=null;
   $('header').hidden=!user;
   main.classList.toggle('landing',!user);
-  nav.innerHTML=user?`<span class="name">${esc(user)}</span>`+
-    (staff?button('查记录','home')+button('分型说明','guide')+button('话术清单','speeches')+
-      `<a href="${familyURL}" data-action="share">分享家长页面</a>`:'')+button('退出','exit','signout'):'';
   if(staff&&user&&current?.familyPreview){
-    nav.innerHTML=button('← 返回列表','closeFamily')+button('退出','exit','signout')
+    nav.innerHTML=button('← 返回列表','closeFamily');
+    acct.innerHTML=button('退出','exit','signout');
+  }else if(user){
+    nav.innerHTML=staff?button('查记录','home')+button('分型说明','guide')+button('话术清单','speeches')+`<a href="${familyURL}" data-action="share">分享家长页面</a>`:'';
+    acct.innerHTML=`<span class="name">${esc(user)}</span>`+button('退出','exit','signout');
+  }else{
+    nav.innerHTML='';acct.innerHTML='';
   }
   main.innerHTML=html;
   const scenes=$$('.portrait .art').map(el=>{
@@ -188,11 +191,10 @@ async function home(restoreId){
   user=result.name;historyRows=result.rows;
   const start=button('开始新评测','start','primary')
   draw(historyRows.length?`<section class="family">
-    <div class="heroBand"><div class="wrap">
+    <div class="heroBand familyStage"><div class="wrap">
       <div class="line heroHead"><h1>${esc(user)}</h1>${button('开始新评测','start','heroBtn')}</div>
       ${portraits(result.latest,true)}
-    </div></div>
-    <div class="pageBody"><div class="wrap narrow"><h2>历史量表</h2>${rows()}</div></div></section>`:
+    </div></div></section>`:
    `<div class="pageBody"><div class="wrap"><section class="welcome"><h1>为${esc(user)}填写评测</h1>
     <p>请回想孩子近三个月的表现。成绩参考最近一学期。</p>
     <ol>${titles.map(t=>`<li>${t}</li>`).join('')}</ol>
@@ -205,13 +207,9 @@ function birthText(dob,at){
   const age=Number(when.slice(0,4))-Number(dob.slice(0,4))-Number(when.slice(5)<dob.slice(5));
   return age<form.identity.minAge||age>form.identity.maxAge?dob+'（待核）':dob
 }
-function familyRows(list,action='read'){
-  return `<div class="rows familyRows"><div class="row muted"><span>孩子昵称</span><span>评测时间</span><span></span></div>
-    ${list.map(r=>`<div class="row"><b>${esc(r.name)}${r.roles?.length?'<small class="pastRole">'+esc(r.roles.join(' · '))+'</small>':''}</b><span>${dt(r.at)}</span>${button('查看记录',action,'outline',r.id)}</div>`).join('')}</div>`
-}
 function rows(){
   if(!historyRows.length)return '<p>未找到对应评测，请核对手机号或编号。</p>';
-  if(!staff)return familyRows(historyRows);
+  if(!staff)return '';
   const columns=['昵称或编号','手机号','出生日期','年级','学校类型','诊断','评测时间','教学方向'];
   function cell(title,value){
     return `<span class="datum"><small>${title}</small><span>${value||'—'}</span></span>`
@@ -805,13 +803,11 @@ async function openFamilyView(id){
   if(!c.familyPreview)throw Error('请刷新后重新打开家长视图。');
   previewOrigin=origin;
   current=c;
-  const list=[{...c,roles:c.roles.map(r=>r.name)}];
   draw(`<section class="family">
-    <div class="heroBand"><div class="wrap">
+    <div class="heroBand familyStage"><div class="wrap">
       <div class="line heroHead"><h1>${esc(c.name)}</h1><span class="heroTag">家长视图预览</span></div>
       ${portraits(c.roles,true)}
-    </div></div>
-    <div class="pageBody"><div class="wrap narrow"><h2>历史量表</h2>${familyRows(list,'familyRecord')}</div></div></section>`);
+    </div></div></section>`);
   $('#nav [data-action=closeFamily]').focus({preventScroll:true})
 }
 async function closeFamilyView(){
@@ -901,26 +897,11 @@ function resultBody(c){
   }else if(c.studentScriptPending){
     part2=`<section id="studentScriptSlot" class="studentScriptSection"><div class="scriptLoading" aria-live="polite"><h3>本生专属话术</h3><p>正在匹配话术…</p></div></section>`;
   }
-  const maxDiff=Math.max(four(c.answers)?3:10,...Object.values(r.patterns||{}).map(Math.abs),1);
-  const diffRows=Object.entries(r.patterns||{}).map(([k,v])=>{
-    const w=Math.min(50,Math.max(5,Math.round(Math.abs(v)/maxDiff*10)*5));
-    const cls=v>0?'pos':v<0?'neg':'zero';
-    const bar=v>0?`<span class="barFill pos" data-w="${w}"></span>`:v<0?`<span class="barFill neg" data-w="${w}"></span>`:'';
-    return `<div class="diffRow"><dt>${esc(k)}</dt><span class="diffTrack" aria-hidden="true">${bar}<i></i></span><dd class="${cls}">${v>0?'+':''}${v}</dd></div>`;
-  }).join('');
   const hasFacts=r.facts.length||r.flags.length;
-  const factsCard=hasFacts?`<section class="insightCard"><h3>这次较明显的表现</h3>
+  const factsCard=hasFacts?`<section class="insightCard factsSection"><h3>这次较明显的表现</h3>
     ${r.facts.length?`<ul class="factList">${r.facts.map(f=>`<li>${esc(displayReason(f).replace(/^(.+?) (\d+) 分（\1）$/,'$1 $2 分'))}</li>`).join('')}</ul>`:''}
     ${r.flags.map(t=>`<p class="note">${esc(t)}</p>`).join('')}</section>`:'';
-  const planCard=r.plan?`<section class="insightCard planCard"><h3>可以这样试一次</h3>
-    ${r.comparison.length?`<div class="planTags">${r.comparison.map(x=>`<span>${esc(displayReason(x))}</span>`).join('')}</div>`:''}
-    <p class="planMain">${esc(r.plan)}</p>
-    ${r.observe?`<div class="planObserve"><small>观察要点</small><p>${esc(r.observe)}</p></div>`:''}</section>`:'';
-  const insightDeck=(factsCard||planCard)?`<div class="insightDeck${factsCard&&planCard?'':' single'}">${factsCard}${planCard}</div>`:'';
-  return `${stepList(r.steps,r.types)}${insightDeck}
-  <section class="diffTable"><div class="diffHead"><h3>${four(c.answers)?'项间档差':'项间分差'}</h3><p class="muted">${four(c.answers)?'前两档合并为一档，第三、四档依次升高。正值表示前一项更明显。':'正值表示前项评分较高。'}执行项取书写、读题、学习分心、遗忘中第二高分；理解项取计算、表达、听后处理的中位数；缺项不计算。</p></div><dl class="diffGrid">${diffRows}</dl></section>
-  ${part1}${part2}
-  `
+  return `${stepList(r.steps,r.types)}${factsCard}${part1}${part2}`
 }
 function fullForm(c){
  const teacherMode=staff&&!c.familyPreview;
@@ -1508,10 +1489,7 @@ document.addEventListener('click',e=>{
   else if(k==='prev'||k==='goto'){step=k==='prev'?step-1:+v;edit()}
   else if(k==='familyView'&&staff&&user)await openFamilyView(v)
   else if(k==='closeFamily'&&staff&&current?.familyPreview)await closeFamilyView()
-  else if(k==='familyRecord'&&staff&&current?.familyPreview&&v===current.id){
-    recordTab='answers';await displayRecord()
-  }
-  else if(k==='read')await readRecord(v)
+  else if(k==='read'&&staff&&user)await readRecord(v)
   else if(k==='openPaper'&&staff&&user)await readRecord(v,'files',btn.dataset.field)
   else if(k==='discard'){
     await api('discard',{id:v});files=files.filter(x=>x.id!==v);verified.forEach(x=>{if(x.startsWith(v+':'))verified.delete(x)});
