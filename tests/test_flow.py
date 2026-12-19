@@ -2003,10 +2003,26 @@ def test_direct_gift_and_report_twice_label_are_separate():
     plain = [dict(indices={}, flags=[TWICE_DX])]
     assert "2E" in diagnosis_labels(a, plain)
     assert "2E" not in classify(a, plain)["types"]
+    # High IQ with no ASD/dysgraphia still yields direct gift even if ADHD is present
+    clean_gift = [dict(indices=dict.fromkeys(W4, 131), flags=[TWICE_DX])]
+    assert classify(a, clean_gift)["types"] == ["天赋"]
+    # Explicit ASD & dysgraphia diagnoses are NEVER overwritten by direct gift
     full = [dict(indices=dict.fromkeys(W4, 131), flags=[TWICE_DX, FLAGS[1], FLAGS[2]])]
     r = classify(a, full)
-    assert "2E" in diagnosis_labels(a, full) and r["types"] == ["天赋"]
+    assert "2E" in diagnosis_labels(a, full) and r["types"] == ["谱系", "读写障碍"]
     assert r["steps"]["signals"][3:5] == [1, 1]
+    # Parent ASD diagnosis + questionnaire 2E + reading keeps [谱系, 2E] (reading ranks below S/E/B)
+    asd_form = current_form()
+    asd_form.pop("sources", None)
+    asd_form["diagnoses"] = ["谱系/ASD"]
+    asd_form["scores"].update({"logic": 4, "word": 4, "read": 4, "write": 4})
+    asd_form["detail"].update({
+        "logic": ["找图形规律"],
+        "word": ["应用题"],
+        "read": ["漏读", "猜读"],
+        "write": ["字迹难辨", "影响做题"],
+    })
+    assert classify(asd_form)["types"] == ["谱系", "2E"]
 
 
 def test_numeric_observation_preserves_page_but_not_contact_numbers():

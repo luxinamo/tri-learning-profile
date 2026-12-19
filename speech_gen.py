@@ -654,37 +654,167 @@ def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> di
     }
 
 
-def _normalize_live_response(raw: Any) -> Any:
-    """Clean harmless live-model formatting quirks without loosening validation.
+_CONF_MAP: dict[str, str] = {
+    "high": "high",
+    "medium": "medium",
+    "low": "low",
+    "高": "high",
+    "中": "medium",
+    "低": "low",
+    "高·高": "high",
+    "高·中": "medium",
+    "高·低": "low",
+}
+_FACT_ID_RE = re.compile(r"^\s*(F\d+)\b", re.IGNORECASE)
+_INT_STR_RE = re.compile(r"^\s*(\d+)\s*$")
 
-    - For unselected (`medium`/`low`) items, drop empty/null optional keys
-      (`None`, `""`, `[]`) that DeepSeek occasionally emits despite instructions.
-    - For `high` items whose `evidenceIds` contains >3 valid-typed fact strings,
-      deduplicate preserving order and keep the top 3; invalid or invented IDs
-      remain untouched so `speech_guard.validate_batch` still rejects them.
+
+def _parse_level(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return _CONF_MAP.get(value.strip().lower())
+
+
+def _normalize_live_response(
+    raw: Any,
+    chunk: list[dict[str, Any]] | None = None,
+    facts: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Sanitize live LLM schema quirks without ever fabricating content or citations.
+
+    - Unselected (`medium`/`low`) rows are never rendered, so any extraneous keys
+      (`reason`, `evidenceIds`, `keepParagraphs`, `highGrade`, etc.) are stripped
+      cleanly down to `{"entryId", "confidence"}`.
+    - Selected (`high`) rows keep only the 5 canonical fields, normalize case,
+      string indices, duplicates, and fact IDs against local `facts` (capped at 3),
+      and safely downgrade to `low` if no valid paragraph index or verified fact
+      remains.
+    - Unknown or duplicate `entryId`s are dropped when `chunk` is supplied.
     """
-    if not isinstance(raw, dict) or not isinstance(raw.get("evaluations"), list):
-        return raw
-    cleaned = []
-    for row in raw["evaluations"]:
+    if isinstance(raw, list):
+        rows: Any = raw
+    elif isinstance(raw, dict):
+        rows = raw.get("evaluations")
+        if not isinstance(rows, list):
+            for alt in ("items", "results", "data"):
+                if isinstance(raw.get(alt), list):
+                    rows = raw[alt]
+                    break
+        if not isinstance(rows, list):
+            return {"evaluations": []}
+    else:
+        return {"evaluations": []}
+
+    entry_map = {e["id"]: e for e in chunk} if chunk is not None else None
+    fact_text_to_id = (
+        {v.strip(): k for k, v in facts.items() if isinstance(v, str) and v.strip()}
+        if facts is not None
+        else {}
+    )
+    seen_ids: set[str] = set()
+    cleaned: list[dict[str, Any]] = []
+
+    for row in rows:
         if not isinstance(row, dict):
-            cleaned.append(row)
             continue
-        item = dict(row)
-        conf = item.get("confidence")
+        raw_eid = row.get("entryId")
+        if not isinstance(raw_eid, str):
+            continue
+        eid = raw_eid.strip()
+        if entry_map is not None and eid not in entry_map:
+            continue
+        if eid in seen_ids:
+            continue
+
+        conf = _parse_level(row.get("confidence"))
+        if conf is None:
+            continue
+        seen_ids.add(eid)
+
         if conf in ("medium", "low"):
-            for k in list(item):
-                if k not in ("entryId", "confidence") and item[k] in (None, "", []):
-                    item.pop(k)
-        elif conf == "high":
-            refs = item.get("evidenceIds")
-            if isinstance(refs, list) and all(isinstance(x, str) for x in refs):
-                deduped = list(dict.fromkeys(refs))
-                if len(deduped) > 3:
-                    item["evidenceIds"] = deduped[:3]
-                elif len(deduped) != len(refs):
-                    item["evidenceIds"] = deduped
-        cleaned.append(item)
+            cleaned.append({"entryId": eid, "confidence": conf})
+            continue
+
+        hg = _parse_level(row.get("highGrade")) or "medium"
+
+        raw_keep = row.get("keepParagraphs")
+        if type(raw_keep) is int:
+            raw_keep = [raw_keep]
+        elif isinstance(raw_keep, str) and _INT_STR_RE.match(raw_keep):
+            raw_keep = [int(raw_keep.strip())]
+        elif not isinstance(raw_keep, list):
+            raw_keep = []
+
+        valid_para_count = len(entry_map[eid]["paragraphs"]) if entry_map is not None else None
+        keep: list[int] = []
+        for k in raw_keep:
+            idx: int | None = None
+            if type(k) is int:
+                idx = k
+            elif isinstance(k, str):
+                m = _INT_STR_RE.match(k)
+                if m:
+                    idx = int(m.group(1))
+            if idx is None or idx < 0:
+                continue
+            if valid_para_count is not None and idx >= valid_para_count:
+                continue
+            if idx not in keep:
+                keep.append(idx)
+
+        def _extract_refs(source: Any) -> list[str]:
+            if isinstance(source, str):
+                seq = [source]
+            elif isinstance(source, list):
+                seq = source
+            else:
+                return []
+            found: list[str] = []
+            for r in seq:
+                if not isinstance(r, str):
+                    continue
+                s = r.strip()
+                fid: str | None = None
+                if facts is None:
+                    fid = s or None
+                elif s in facts:
+                    fid = s
+                else:
+                    m = _FACT_ID_RE.match(s)
+                    if m:
+                        cand = m.group(1).upper()
+                        if cand in facts:
+                            fid = cand
+                    if fid is None and s in fact_text_to_id:
+                        fid = fact_text_to_id[s]
+                if fid and fid not in found:
+                    found.append(fid)
+                if len(found) == 3:
+                    break
+            return found
+
+        refs = _extract_refs(row.get("evidenceIds"))
+        if not refs and facts is not None:
+            refs = _extract_refs(row.get("evidence"))
+
+        if not keep or not refs:
+            logger.info(
+                "本生话术单条安全降级 entry=%s keep=%d refs=%d",
+                eid, len(keep), len(refs),
+            )
+            cleaned.append({"entryId": eid, "confidence": "low"})
+            continue
+
+        cleaned.append(
+            {
+                "entryId": eid,
+                "confidence": "high",
+                "highGrade": hg,
+                "keepParagraphs": keep,
+                "evidenceIds": refs,
+            }
+        )
+
     return {"evaluations": cleaned}
 
 
@@ -698,15 +828,13 @@ def _default_call_deepseek(
     key = credential("DEEPSEEK_API_KEY_FILE", "deepseek-api-key")
     if not key:
         raise RuntimeError("未配置模型密钥")
+    user_content = json.dumps(user_payload, ensure_ascii=False, separators=(",", ":"))
+    if retry_hint:
+        user_content = user_content + "\n\n【格式纠偏】" + retry_hint
     messages = [
         {"role": "system", "content": system_prompt},
-        {
-            "role": "user",
-            "content": json.dumps(user_payload, ensure_ascii=False, separators=(",", ":")),
-        },
+        {"role": "user", "content": user_content},
     ]
-    if retry_hint:
-        messages.append({"role": "user", "content": retry_hint})
     response = httpx.post(
         os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
         + "/chat/completions",
@@ -728,7 +856,7 @@ def _default_call_deepseek(
     if obj["choices"][0].get("finish_reason") not in (None, "stop"):
         raise ValueError("话术返回不完整")
     content = obj["choices"][0]["message"]["content"]
-    return _normalize_live_response(json.loads(content, object_pairs_hook=unique_fields))
+    return json.loads(content, object_pairs_hook=unique_fields)
 
 
 def _chunk_list(items: list[Any], size: int) -> list[list[Any]]:
@@ -839,11 +967,25 @@ def evaluate_student_script(
             try:
                 if call_model is not None:
                     res = call_model(EVAL_SYSTEM_PROMPT, payload)
-                else:
-                    temp = 0 if attempt == 0 else (0.2 if attempt == 1 else 0.4)
-                    res = _default_call_deepseek(
-                        EVAL_SYSTEM_PROMPT, payload, temperature=temp, retry_hint=retry_hint
+                    return validate_batch(res, chunk, facts)
+                temp = 0 if attempt == 0 else (0.2 if attempt == 1 else 0.4)
+                raw = _default_call_deepseek(
+                    EVAL_SYSTEM_PROMPT, payload, temperature=temp, retry_hint=retry_hint
+                )
+                res = _normalize_live_response(raw, chunk, facts)
+                rows = res["evaluations"]
+                present_ids = {r["entryId"] for r in rows}
+                if 0 < len(present_ids) < len(chunk):
+                    present_chunk = [e for e in chunk if e["id"] in present_ids]
+                    missing_chunk = [e for e in chunk if e["id"] not in present_ids]
+                    present_ok = validate_batch(res, present_chunk, facts)
+                    logger.info(
+                        "本生话术补查漏项 tag=%s got=%d missing=%d",
+                        tid, len(present_ok), len(missing_chunk),
                     )
+                    missing_ok = eval_chunk(tid, missing_chunk)
+                    by_id = {r["entryId"]: r for r in present_ok + missing_ok}
+                    return [by_id[e["id"]] for e in chunk]
                 return validate_batch(res, chunk, facts)
             except ValueError as exc:
                 last_err = exc
@@ -851,18 +993,23 @@ def evaluate_student_script(
                     "本生话术批次校验未通过 tag=%s size=%d attempt=%d err=%s",
                     tid, len(chunk), attempt + 1, exc,
                 )
-                # Splitting a multi-entry live batch breaks deterministic temp=0 schema slips
                 if call_model is None and len(chunk) > 1:
                     mid = len(chunk) // 2
                     return eval_chunk(tid, chunk[:mid]) + eval_chunk(tid, chunk[mid:])
+                if call_model is None and len(chunk) == 1 and attempt + 1 == attempts:
+                    logger.warning(
+                        "本生话术单条格式持续异常，安全跳过 tag=%s entry=%s err=%s",
+                        tid, chunk[0]["id"], exc,
+                    )
+                    return [{"entryId": chunk[0]["id"], "confidence": "low"}]
                 retry_hint = (
                     f"上次返回格式未通过校验（{exc}）。请严格输出 JSON 对象 {{\"evaluations\":[...]}}："
-                    "每个候选 entryId 必须原样出现且仅出现一次；medium/low 只能包含 entryId 和 confidence 两个字段；"
-                    "high 必须且仅包含 entryId、confidence、highGrade、keepParagraphs（非空且不重复的有效段号，从 0 开始）、"
+                    "每个候选 entryId 必须原样出现且仅出现一次；medium/low 只需 entryId 和 confidence；"
+                    "high 需包含 entryId、confidence、highGrade、keepParagraphs（非空且不重复的有效段号，从 0 开始）、"
                     "evidenceIds（1至3个不同的可引用事实编号）。"
                 )
                 if call_model is None and attempt + 1 < attempts:
-                    time.sleep(0.5)
+                    time.sleep(0.4)
             except Exception as exc:
                 last_err = exc
                 logger.warning(
@@ -895,9 +1042,17 @@ def evaluate_student_script(
                 logger.warning("本生话术标签最终失败 tag=%s err=%s", tid, exc)
                 failed += 1
 
-    # Fail closed if any batch failed after retry so incomplete scripts are never cached.
+    # Strict injected-model calls always fail closed on any batch error.
+    # In live mode, tolerate isolated transient upstream blips instead of throwing
+    # away 90%+ completed tags; only fail closed on a real service outage.
+    succeeded_batches = len(batches) - failed
     if failed > 0:
-        raise RuntimeError("本生话术生成服务暂时不可用，请稍后重试。")
+        if call_model is not None or succeeded_batches == 0 or failed > len(batches) // 2:
+            raise RuntimeError("本生话术生成服务暂时不可用，请稍后重试。")
+        logger.warning(
+            "本生话术部分批次跳过，已保留其余已完成解读 failed=%d total=%d",
+            failed, len(batches),
+        )
 
     # Collect high-confidence candidates strictly
     tag_rank = {tid: idx for idx, tid in enumerate(ordered_tags)}
@@ -986,7 +1141,7 @@ def evaluate_student_script(
             }
         )
 
-    return {
+    out: dict[str, Any] = {
         "supported": True,
         "version": SCRIPT_VERSION,
         "generatedAt": int(time.time()),
@@ -1004,3 +1159,6 @@ def evaluate_student_script(
         "evaluatedCount": evaluated_count,
         "items": final_items,
     }
+    if failed > 0:
+        out["partial"] = True
+    return out

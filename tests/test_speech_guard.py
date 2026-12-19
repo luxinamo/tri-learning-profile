@@ -16,6 +16,14 @@ def test_before_projection(flags, expected):
     assert permits_script(dict(answers=flags)) is expected
 
 
+def test_imported_simulation_records_permitted_without_family_consent():
+    sim_answers = {"scale": "four-v1", "scores": {}}
+    assert permits_script({"answers": sim_answers, "simulation": {"scores": {}}}) is True
+    assert permits_script({"answers": sim_answers, "archive": {"dob": "2016-01-01"}}) is True
+    # Legacy 0-10 records (no four-v1/four-v2 scale) remain unsupported even with archive
+    assert permits_script({"answers": {"scores": {}}, "simulation": {"scores": {}}}) is False
+
+
 CHUNK = [dict(id=i, paragraphs=[dict(index=0), dict(index=1)]) for i in ("a", "b")]
 FACTS = {"F1": "分心，生活任务，严重"}
 YES = dict(entryId="a", confidence="high", highGrade="medium", keepParagraphs=[1],

@@ -864,11 +864,43 @@ function renderStudentScriptInner(script){
     </article>`).join('')
     :'<p class="muted">暂无专项解读话术。</p>';
   return `<div class="line scriptHeader">
-    <div><h3>专项解读</h3><small>共 ${items.length} 组 / ${paraTotal} 段</small></div>
+    <div><h3>专项解读</h3><small>共 ${items.length} 组 / ${paraTotal} 段${script.partial?' · 少量标签暂未返回，可点右侧重新生成补全':''}</small></div>
     ${button('重新生成','regenScript','outline')}
   </div>
   ${tags.length?`<details class="matchedTagsDrawer"><summary>本次参与评估的标签（${tags.length} 项）</summary><div class="tagRow">${tags.map(t=>`<span class="miniTag static ${t.highlighted?'hi':''}" title="${esc((t.signals||[]).join('；'))}">${esc(t.label)}</span>`).join('')}</div></details>`:''}
   <div class="scriptItems">${body}</div>`;
+}
+function renderScriptLoading(regen){
+  const label=regen?'正在重新生成本生专项解读，请稍候…':'正在结合家长量表匹配本生专属话术，请稍候…';
+  return `<div class="scriptLoading" role="status" aria-live="polite">
+    <div class="scriptScanBar" aria-hidden="true"><i></i></div>
+    <div class="scriptLoadRow">
+      <div class="specOrb" aria-hidden="true">
+        <span class="specRing specRingA"></span>
+        <span class="specRing specRingB"></span>
+        <span class="specCore"></span>
+      </div>
+      <div class="scriptLoadMeta">
+        <div class="scriptLoadTitle">
+          <h3>专项解读</h3>
+          <span class="liveStatePill"><i></i>${regen?'更新中':'分析中'}</span>
+        </div>
+        <p>${label}</p>
+      </div>
+    </div>
+    <div class="scriptSkeleton" aria-hidden="true">
+      <span class="skLine skShort"></span>
+      <span class="skLine skFull"></span>
+      <span class="skLine skMid"></span>
+    </div>
+  </div>`;
+}
+function syncScriptTabIndicator(c){
+  const btn=$('.recordNav [data-action="section"][data-value="script"]');
+  if(!btn)return;
+  const busyNow=Boolean(c&&scriptJob?.id===c.id);
+  btn.classList.toggle('isBusy',busyNow);
+  btn.setAttribute('aria-busy',String(busyNow));
 }
 function scriptBody(c){
   if(!staff||c.familyPreview)return '';
@@ -878,8 +910,7 @@ function scriptBody(c){
   }else if(c.studentScript?.supported&&scriptJob?.id!==c.id){
     inner=renderStudentScriptInner(c.studentScript);
   }else{
-    const label=scriptJob?.id===c.id&&scriptJob.regen?'正在重新生成专项解读…':'正在匹配专属话术，请稍候…';
-    inner=`<div class="scriptLoading" aria-live="polite"><h3>专项解读</h3><p>${label}</p></div>`;
+    inner=renderScriptLoading(scriptJob?.id===c.id&&scriptJob.regen);
   }
   return `<section id="studentScriptSlot" class="studentScriptSection scriptTabPane">${inner}</section>`;
 }
@@ -892,7 +923,9 @@ async function loadStudentScript(c,regenerate=false){
   c.studentScriptError='';
   c.studentScriptPending=true;
   const paint=()=>{
-    if(current?.id!==c.id||recordTab!=='script')return;
+    if(current?.id!==c.id)return;
+    syncScriptTabIndicator(c);
+    if(recordTab!=='script')return;
     const slot=$('#studentScriptSlot');
     if(!slot)return;
     if(c.studentScriptError){
@@ -900,7 +933,7 @@ async function loadStudentScript(c,regenerate=false){
     }else if(c.studentScript?.supported&&scriptJob?.id!==c.id){
       slot.innerHTML=renderStudentScriptInner(c.studentScript);
     }else{
-      slot.innerHTML=`<div class="scriptLoading" aria-live="polite"><h3>专项解读</h3><p>${regenerate?'正在重新生成专项解读…':'正在匹配专属话术，请稍候…'}</p></div>`;
+      slot.innerHTML=renderScriptLoading(regenerate);
     }
   };
   paint();
@@ -912,6 +945,7 @@ async function loadStudentScript(c,regenerate=false){
     c.studentScriptPending=false;
     c.studentScriptError='';
     if(!res.supported){
+      syncScriptTabIndicator(c);
       if(recordTab==='script'){recordTab='result';await displayRecord()}
       else $('[data-action="section"][data-value="script"]')?.remove();
       return;
@@ -1367,7 +1401,7 @@ async function displayRecord(documentType){
        ${roleBadges?`<div class="heroRoles">${roleBadges}</div>`:''}
      </div>
      ${extraEvidence.length?`<div class="heroEvidence">${extraEvidence.map(t=>`<p>${esc(displayReason(t))}</p>`).join('')}</div>`:''}
-     <div class="recordNav darkTabs" ${c.scaleOnly?'hidden':''}>${Object.entries(sections).map(([k,title])=>`<button data-action="section" data-value="${k}" aria-pressed="${k===recordTab}">${title}</button>`).join('')}</div>
+     <div class="recordNav darkTabs" ${c.scaleOnly?'hidden':''}>${Object.entries(sections).map(([k,title])=>{const busyTab=k==='script'&&scriptJob?.id===c.id;return `<button data-action="section" data-value="${k}" aria-pressed="${k===recordTab}"${busyTab?' class="isBusy" aria-busy="true"':''}><span>${title}</span>${k==='script'?'<i class="tabPrism" aria-hidden="true"></i>':''}</button>`}).join('')}</div>
    </div></div>
    <div class="pageBody"><div class="wrap"><div id="pane">${paneBody}</div>
    ${!teacherMode&&!staff&&!c.scaleOnly?button('删除本次记录及附件','remove','danger',c.id):''}</div></div>

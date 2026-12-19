@@ -1419,12 +1419,13 @@ def teacher_script(req: Request, d: dict):
         except Exception:
             logger.exception("本生话术生成失败 record_id=%s", record_id)
             raise HTTPException(503, "本生话术暂时无法生成，请稍后重试。")
-        with db() as c:
-            c.execute(
-                "INSERT INTO scripts(record_id, version, at, payload) VALUES(?,?,?,?) "
-                "ON CONFLICT(record_id) DO UPDATE SET version=excluded.version, at=excluded.at, payload=excluded.payload",
-                (record_id, SCRIPT_VERSION, stamp(), seal(generated)),
-            )
+        if not generated.get("partial"):
+            with db() as c:
+                c.execute(
+                    "INSERT INTO scripts(record_id, version, at, payload) VALUES(?,?,?,?) "
+                    "ON CONFLICT(record_id) DO UPDATE SET version=excluded.version, at=excluded.at, payload=excluded.payload",
+                    (record_id, SCRIPT_VERSION, stamp(), seal(generated)),
+                )
     audit(whoid, "script", record_id)
     return hydrate_script(generated, vote_stats(whoid))
 

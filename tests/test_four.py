@@ -116,15 +116,19 @@ def test_gift_and_gap(keys):
 @pytest.mark.parametrize(
     "raw,expected",
     [
-        ([S, A, B, E, R], [B, R]),
-        ([S, A, E, R], [E, R]),
+        ([S, A, B, E, R], [S, B]),
+        ([S, A, E, R], [S, E]),
         ([S, A, B, E], [S, B]),
         ([S, A, E], [S, E]),
+        ([A, B, E, R], [B, R]),
+        ([A, E, R], [E, R]),
         ([E, A], [E, A]),
         ([B, A], [B]),
         ([A, R], [R]),
         ([A, S, R], [S, R]),
         ([A, G], [G]),
+        ([S, G], [S]),
+        ([R, G], [R]),
     ],
 )
 def test_order(raw, expected):
@@ -147,4 +151,4 @@ def test_replay_uses_four_level_priority_for_model_votes():
     preds = dict(meta=dict(n=2, input=sha(blind(rows)), prompt=sha(PROMPT.encode())),
                  predictions=[dict(http=200, response=dict(delta=[], v=v))
                               for v in ([1,1,0,0,0,0], [0,1,1,1,1,0])])
-    assert [r["modelOnly"] for r in replay(rows, preds)] == [[E,A],[B,R]]
+    assert [r["modelOnly"] for r in replay(rows, preds)] == [[E,A],[S,B]]

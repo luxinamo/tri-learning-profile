@@ -269,3 +269,139 @@ def test_all_low_is_a_complete_valid_review():
     result = speech_gen.evaluate_student_script(rec, call_model=respond, max_workers=1)
     assert len(set(seen)) == result["evaluatedCount"] == len(seen) > 0
     assert result["items"] == []
+
+
+def test_normalize_live_response_handles_real_model_quirks_without_fabricating():
+    chunk = [
+        {"id": "A006", "paragraphs": [{"index": 0}, {"index": 1}]},
+        {"id": "S012", "paragraphs": [{"index": 0}, {"index": 1}]},
+        {"id": "C001", "paragraphs": [{"index": 0}]},
+    ]
+    facts = {"F1": "计算选了“严重”", "F2": "读题选了“经常”", "F3": "书写选了“经常”", "F4": "年级为三年级"}
+    raw = {
+        "evaluations": [
+            # Exact prod failure: unselected row carrying non-empty reason + evidenceIds + keepParagraphs
+            {
+                "entryId": "A006",
+                "confidence": "Medium",
+                "highGrade": "low",
+                "keepParagraphs": [0],
+                "evidenceIds": ["F1"],
+                "reason": "间接相关",
+            },
+            # High row with extra chatter, string paragraph index, duplicate, >3 facts, case/prefix variants
+            {
+                "entryId": "S012",
+                "confidence": "HIGH",
+                "highGrade": "高·高",
+                "keepParagraphs": ["1", 0, 1, 99],
+                "evidenceIds": ["f1：计算选了“严重”", "F2", "F99", "F3", "F4"],
+                "reason": "直接匹配",
+            },
+            # High row with ONLY invented fact -> safely downgraded to low (never crashes or hallucinates)
+            {
+                "entryId": "C001",
+                "confidence": "high",
+                "highGrade": "high",
+                "keepParagraphs": [0],
+                "evidenceIds": ["F99"],
+            },
+            # Unknown extra entryId -> cleanly ignored
+            {"entryId": "UNKNOWN", "confidence": "high", "keepParagraphs": [0], "evidenceIds": ["F1"]},
+        ]
+    }
+    norm = speech_gen._normalize_live_response(raw, chunk, facts)
+    validated = speech_gen.validate_batch(norm, chunk, facts)
+    by_id = {r["entryId"]: r for r in validated}
+    assert by_id["A006"] == {"entryId": "A006", "confidence": "medium"}
+    assert by_id["S012"]["confidence"] == "high"
+    assert by_id["S012"]["highGrade"] == "high"
+    assert by_id["S012"]["keepParagraphs"] == [0, 1]
+    assert by_id["S012"]["evidenceIds"] == ["F1", "F2", "F3"]
+    assert by_id["C001"] == {"entryId": "C001", "confidence": "low"}
+
+
+def test_live_mode_recovers_missing_entries_and_isolated_batch_blip(monkeypatch):
+    rec = dict(answers=sample_four_v2(), result=dict(types=["ADHD"], patterns={}))
+    calls = {"n": 0, "blipped": False}
+
+    def fake_deepseek(system_prompt, payload, *, temperature=0, retry_hint=""):
+        calls["n"] += 1
+        cands = payload["候选话术"]
+        fact_id = next(iter(payload["可引用事实"]))
+        # Simulate one persistent transient upstream error on one matched tag only
+        if payload["当前评审标签"]["id"] == "trait:calc_fluency":
+            raise RuntimeError("transient 502")
+        # Simulate missing 1 entry in a multi-item batch + extra fields on unselected
+        if len(cands) >= 3 and temperature == 0:
+            rows = [
+                {
+                    "entryId": cands[0]["entryId"],
+                    "confidence": "high",
+                    "highGrade": "high",
+                    "keepParagraphs": [0],
+                    "evidenceIds": [fact_id],
+                    "reason": "多余说明字段",
+                }
+            ]
+            for c in cands[1:-1]:
+                rows.append({"entryId": c["entryId"], "confidence": "low", "reason": "不选也附带了原因"})
+            return {"evaluations": rows}
+        return {
+            "evaluations": [
+                {"entryId": c["entryId"], "confidence": "low", "evidenceIds": [fact_id]}
+                for c in cands
+            ]
+        }
+
+    monkeypatch.setattr(speech_gen, "_default_call_deepseek", fake_deepseek)
+    monkeypatch.setattr(speech_gen.time, "sleep", lambda _s: None)
+    result = speech_gen.evaluate_student_script(rec, max_workers=2)
+    assert result["supported"] is True
+    assert result["evaluatedCount"] > 0
+    assert result.get("partial") is True
+    assert len(result["items"]) >= 1
+
+
+def test_imported_p001_p170_simulation_record_supports_script():
+    sim_scores = {item["id"]: 2 for item in FORM["items"]}
+    sim_scores.update({"focus": 4, "focusLife": 3, "read": 4, "write": 4, "word": 3, "logic": 4})
+    p170_like = {
+        "answers": {
+            "scale": "four-v1",
+            "sex": "男",
+            "grade": "四年级",
+            "hand": "右利手",
+            "schoolType": "公办",
+            "schoolLevel": "普通学校",
+            "minutes": 120,
+            "math": "70～89 分",
+            "chinese": "70～89 分",
+            "quiz": "大部分时候能做完",
+            "goals": ["建立学好数学的信心"],
+            "sources": ["正式诊断"],
+            "attention": "明确诊断",
+            "scores": sim_scores,
+            "detail": {"read": ["漏读", "猜读"], "write": ["字迹难辨", "影响做题"]},
+        },
+        "result": {"types": ["谱系", "2E"], "patterns": {}},
+        "verifiedReports": [],
+        "works": [],
+        "simulation": {"scores": {}},
+    }
+    plan = speech_gen.match_tags(p170_like)
+    assert plan is not None and "type:谱系" in plan["matched"]
+    def responder(prompt, payload):
+        fid = next(iter(payload["可引用事实"]))
+        return {
+            "evaluations": [
+                {
+                    "entryId": c["entryId"],
+                    "confidence": "high" if i == 0 else "low",
+                    **({"highGrade": "high", "keepParagraphs": [0], "evidenceIds": [fid]} if i == 0 else {}),
+                }
+                for i, c in enumerate(payload["候选话术"])
+            ]
+        }
+    res = speech_gen.evaluate_student_script(p170_like, call_model=responder, max_workers=2)
+    assert res["supported"] is True and res["items"]

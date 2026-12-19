@@ -42,18 +42,27 @@ class Observations:
 
 
 def choose(bits, *, allow_joint=True):
-    """A low broad profile takes precedence over a discrepancy within that profile."""
+    """A low broad profile takes precedence over a discrepancy within that profile.
+
+    Priority hierarchy:
+    - Core tier: 谱系 (S) and capability (边缘智力 B takes precedence over 2E E; B and E never coexist).
+    - Secondary tier: 读写障碍 (R) ranks strictly below 边缘智力, 2E, and 谱系.
+    - Gifted (G) applies only when none of S, B, E, or R is present.
+    - Lowest tier: ADHD (A) ranks below all other difficulty profiles.
+    """
     a, e, b, s, r, g = bits
     capability = B if b else E if e else None
-    if g and not capability:
-        return [G]
-    if capability and r:
-        return [capability, R]
     if s:
         return [S] + ([capability] if capability else [R] if r else [])
     if capability:
+        if r:
+            return [capability, R]
         return [capability] + ([A] if a and not b and allow_joint else [])
-    return [R] if r else [A] if a else []
+    if r:
+        return [R]
+    if g:
+        return [G]
+    return [A] if a else []
 
 
 def project_archive(source):

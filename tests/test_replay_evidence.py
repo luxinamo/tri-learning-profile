@@ -67,13 +67,15 @@ def test_rank_all_six_combinations():
         }
         if e and b:
             assert E not in tags and B in tags
-        if (b or e) and r:
-            assert tags == [B if b else E, R]
-        if s and (b or e) and not r:
+        if s and (b or e):
             assert tags == [S, B if b else E]
+        if s and r and not (b or e):
+            assert tags == [S, R]
+        if (b or e) and r and not s:
+            assert tags == [B if b else E, R]
         if a and e and not (s or r or b):
             assert tags == [E, A] and choose(vector, allow_joint=False) == [E]
-        if g and not (e or b):
+        if g and not (e or b or s or r):
             assert tags == [G]
 
 
@@ -203,12 +205,13 @@ def test_repeated_pattern_contributes_only_when_direction_is_kept():
         works=[art],
     )
     assert result["art"] and result["steps"]["signals"][3]
-    assert result["types"] == [E, R]
-    assert not any(
+    # 谱系 & 2E outrank 读写障碍: S and E are kept, R is dropped so R contributes nothing
+    assert result["types"] == [S, E]
+    assert any(
         "art" in w["other"]
-        for group in result["steps"]["support"].values()
-        for w in group
+        for w in result["steps"]["support"].get(S, [])
     )
+    assert R not in result["steps"]["support"]
 
 
 def test_local_page_review_is_bound_to_complete_source_and_has_no_type_labels():
