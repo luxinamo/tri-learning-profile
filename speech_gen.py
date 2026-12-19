@@ -20,7 +20,7 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-from advice import MODEL, credential, unique_fields
+from advice import MODEL, _http_client, credential, unique_fields
 from profile_review import project_archive
 from speech_guard import EVAL_SYSTEM_PROMPT, permits_script, validate_batch
 from rules import (
@@ -43,19 +43,14 @@ from rules import (
     quiz_level,
 )
 
+_ORIGINAL_HTTPX_POST = httpx.post
 LIB_DIR = ROOT / "speech_library"
 TAGS_DOC = json.loads((LIB_DIR / "tags.json").read_text(encoding="utf-8"))
 ENTRIES_DOC = json.loads((LIB_DIR / "entries.json").read_text(encoding="utf-8"))
 TYPE_SCRIPTS_DOC = json.loads((LIB_DIR / "type_scripts.json").read_text(encoding="utf-8"))
 
 LIB_VERSION: str = ENTRIES_DOC["version"]
-# Include the evidence contract, complete library and instructions in cache keys.
-_DEPENDENCIES = json.dumps(
-    [LIB_VERSION, TAGS_DOC, ENTRIES_DOC, TYPE_SCRIPTS_DOC, EVAL_SYSTEM_PROMPT, MODEL],
-    ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-).encode()
-SCRIPT_VERSION = "script-v2:" + hashlib.sha256(_DEPENDENCIES).hexdigest()
-del _DEPENDENCIES
+MATCH_LOGIC_VERSION = "2026.12.19.expc.1"
 
 TAGS: list[dict[str, Any]] = TAGS_DOC["tags"]
 TAG_BY_ID: dict[str, dict[str, Any]] = {t["id"]: t for t in TAGS}
@@ -246,6 +241,10 @@ def hydrate_script(
 GRADE_STAGE = {
     **{g: "stage:preschool" for g in FORM["identity"]["grade"]["幼儿园"]},
     "幼儿园": "stage:preschool",
+    "幼儿园托班": "stage:preschool",
+    "幼儿园小班": "stage:preschool",
+    "幼儿园中班": "stage:preschool",
+    "幼儿园大班": "stage:preschool",
     "一年级": "stage:lower",
     "二年级": "stage:lower",
     "三年级": "stage:middle",
@@ -253,6 +252,9 @@ GRADE_STAGE = {
     "五年级": "stage:upper",
     "六年级": "stage:upper",
     **{g: "stage:junior" for g in FORM["identity"]["grade"]["初中"]},
+    "七年级": "stage:junior",
+    "八年级": "stage:junior",
+    "九年级": "stage:junior",
     "初中": "stage:junior",
     "Year7": "stage:junior",
 }
@@ -270,40 +272,68 @@ _SCHOOL_STAGES = frozenset({"stage:lower", "stage:middle", "stage:upper", "stage
 
 # Stage-bound entries that do not carry a `stage:*` tag in `tagIds`
 ENTRY_ALLOWED_STAGES: dict[str, frozenset[str]] = {
-    "C249": frozenset({"stage:upper", "stage:junior"}),
+    "C249": frozenset({"stage:upper"}),
     "C240": frozenset({"stage:lower", "stage:middle"}),
     "S064": frozenset({"stage:middle", "stage:upper", "stage:junior"}),
     "S068": _PRIMARY_STAGES,
     "S069": _PRIMARY_STAGES,
     "S070": _PRIMARY_STAGES,
+    "S081": _PRIMARY_STAGES,
     "S091": _PRIMARY_STAGES,
+    "C005": _PRIMARY_STAGES,
     "C008": _PRIMARY_STAGES,
+    "C010": _PRIMARY_STAGES,
+    "C103": _PRIMARY_STAGES,
     "C116": _PRIMARY_STAGES,
+    "C122": _PRIMARY_STAGES,
     "C151": frozenset({"stage:lower", "stage:middle"}),
     "C171": _PRIMARY_STAGES,
-    "C177": frozenset({"stage:middle", "stage:upper", "stage:junior"}),
+    "C177": _PRIMARY_STAGES,
     "C205": _PRIMARY_STAGES,
     "C210": _PRIMARY_STAGES,
     "C214": frozenset({"stage:middle", "stage:upper"}),
+    "C244": _PRIMARY_STAGES,
     "C290": _PRIMARY_STAGES,
-    "A025": _SCHOOL_STAGES,
-    "A026": _SCHOOL_STAGES,
+    "A011": _PRIMARY_STAGES,
+    "A025": _PRIMARY_STAGES,
+    "A026": _PRIMARY_STAGES,
     "A027": _PRIMARY_STAGES,
     "A029": _PRIMARY_STAGES,
     "A030": frozenset({"stage:middle", "stage:upper"}),
-    "C117": _SCHOOL_STAGES,
-    "C118": _SCHOOL_STAGES,
-    "C244": _SCHOOL_STAGES,
-    "C265": _SCHOOL_STAGES,
-    "C273": _SCHOOL_STAGES,
-    "P003": _SCHOOL_STAGES,
+    "P002": _PRIMARY_STAGES,
+    "P003": _PRIMARY_STAGES,
+    "A028": _SCHOOL_STAGES,
+    "S032": _SCHOOL_STAGES,
+    "S053": _SCHOOL_STAGES,
+    "S058": _SCHOOL_STAGES,
+    "S063": _SCHOOL_STAGES,
+    "S098": _SCHOOL_STAGES,
     "S102": _SCHOOL_STAGES,
     "S150": _SCHOOL_STAGES,
+    "S152": _SCHOOL_STAGES,
+    "C063": _SCHOOL_STAGES,
+    "C068": _SCHOOL_STAGES,
+    "C069": _SCHOOL_STAGES,
+    "C081": _SCHOOL_STAGES,
+    "C114": _SCHOOL_STAGES,
+    "C117": _SCHOOL_STAGES,
+    "C118": _SCHOOL_STAGES,
+    "C128": _SCHOOL_STAGES,
+    "C153": _SCHOOL_STAGES,
+    "C155": _SCHOOL_STAGES,
+    "C172": _SCHOOL_STAGES,
+    "C178": _SCHOOL_STAGES,
+    "C265": _SCHOOL_STAGES,
+    "C273": _SCHOOL_STAGES,
+    "C319": _SCHOOL_STAGES,
+    "P004": _SCHOOL_STAGES,
+    "P006": _SCHOOL_STAGES,
+    "P007": _SCHOOL_STAGES,
 }
 
 # Entries whose text explicitly presupposes existing >=90 high exam scores.
 # Relative-strength cultivation ("扬长培优", e.g. A028/C244) stays eligible for low-score students.
-ENTRY_REQUIRE_HIGH_SCORE: frozenset[str] = frozenset({"S149", "C357"})
+ENTRY_REQUIRE_HIGH_SCORE: frozenset[str] = frozenset({"S149", "C357", "P002"})
 
 GOAL_TAGS = {
     "建立学好数学的信心": ("goal:confidence", "advice:small_wins", "advice:beyond_scores"),
@@ -314,6 +344,28 @@ GOAL_TAGS = {
     "为初中做好准备": ("goal:junior_high", "goal:long_term_ahead"),
     "参加奥数竞赛": ("goal:olympiad", "goal:strength_subject"),
 }
+
+# Include evidence contract, library, prompts, and matching/gating tables in cache keys.
+_DEPENDENCIES = json.dumps(
+    [
+        LIB_VERSION,
+        MATCH_LOGIC_VERSION,
+        TAGS_DOC,
+        ENTRIES_DOC,
+        TYPE_SCRIPTS_DOC,
+        EVAL_SYSTEM_PROMPT,
+        MODEL,
+        {k: sorted(v) for k, v in ENTRY_ALLOWED_STAGES.items()},
+        sorted(ENTRY_REQUIRE_HIGH_SCORE),
+        GRADE_STAGE,
+        GOAL_TAGS,
+    ],
+    ensure_ascii=False,
+    sort_keys=True,
+    separators=(",", ":"),
+).encode()
+SCRIPT_VERSION = "script-v2:" + hashlib.sha256(_DEPENDENCIES).hexdigest()
+del _DEPENDENCIES
 
 DIFFICULTY_KEYS = (
     "calc",
@@ -425,7 +477,7 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
     # A diagnosis is not itself a retained teaching direction.
     # Only the local, ordered types above can activate a type-specific bucket.
     # 2. Grade & school route
-    grade_str = answers.get("grade") or ""
+    grade_str = (answers.get("grade") or "").strip()
     student_stage = GRADE_STAGE.get(grade_str)
     if student_stage:
         add(student_stage, f"当前年级：{grade_str}")
@@ -443,11 +495,14 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
         return scores.get(k) == 4
 
     high_diff_count = sum(1 for k in DIFFICULTY_KEYS if is_high(k))
+    sev_diff_count = sum(1 for k in DIFFICULTY_KEYS if is_sev(k))
 
     if is_high("calc"):
         sig = _format_signal("calc", scores, detail)
         math_pct = _score_pct(answers, "math")
-        if student_stage == "stage:junior":
+        if student_stage == "stage:preschool":
+            low_math = False
+        elif student_stage == "stage:junior":
             low_math = math_band in (0, 1) or (math_pct is not None and math_pct < 80)
         else:
             low_math = 0 <= math_band <= 2
@@ -490,15 +545,21 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
         add("advice:short_instructions", sig)
 
     if is_high("forget"):
-        sig = _format_signal("forget", scores, detail)
-        add("trait:memory_wm", sig, highlight=is_sev("forget"))
-        add("advice:chunk_routine", sig)
+        forget_dets = detail.get("forget") or []
+        forget_material_only = bool(forget_dets) and "常忘记所学" not in forget_dets
+        if not forget_material_only:
+            sig = _format_signal("forget", scores, detail)
+            add("trait:memory_wm", sig, highlight=is_sev("forget"))
+            add("advice:chunk_routine", sig)
 
     if is_high("mood"):
         sig = _format_signal("mood", scores, detail)
         math_pct = _score_pct(answers, "math")
         chinese_pct = _score_pct(answers, "chinese")
-        if student_stage == "stage:junior":
+        if student_stage == "stage:preschool":
+            strong_math = strong_chi = False
+            band_note = ""
+        elif student_stage == "stage:junior":
             strong_math = math_band == 3 or (math_pct is not None and math_pct >= 80)
             strong_chi = chinese_band == 3 or (chinese_pct is not None and chinese_pct >= 80)
             band_note = "且初中成绩在中等及以上（80分及以上）"
@@ -516,7 +577,8 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
     if is_high("resist"):
         sig = _format_signal("resist", scores, detail)
         add("trait:rules_rigid", sig, highlight=is_sev("resist"))
-        add("trait:school_refusal", sig, highlight=is_sev("resist"))
+        if is_sev("resist"):
+            add("trait:school_refusal", sig, highlight=True)
         add("advice:parent_rules", sig, highlight=is_sev("resist"))
         add("advice:home_division", sig)
         add("family:parent_load", sig)
@@ -534,14 +596,27 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
 
     exec_highs = [k for k in ("start", "focus", "finish") if is_high(k)]
     if exec_highs:
-        sigs = [_format_signal(k, scores, detail) for k in exec_highs]
-        sev = any(is_sev(k) for k in exec_highs)
-        for sig in sigs:
-            add("trait:attention_start", sig, highlight=sev)
-            add("advice:chunk_routine", sig, highlight=sev)
-            add("advice:accompany_focus", sig)
-            add("advice:one_two_goals", sig)
-            add("advice:small_wins", sig)
+        study_exec = [
+            k
+            for k in exec_highs
+            if not (detail.get(k) or []) or "学习任务" in (detail.get(k) or [])
+        ]
+        life_only_exec = [k for k in exec_highs if k not in study_exec]
+        if study_exec:
+            sev = any(is_sev(k) for k in study_exec)
+            for k in study_exec:
+                sig = _format_signal(k, scores, detail)
+                add("trait:attention_start", sig, highlight=sev)
+                add("advice:chunk_routine", sig, highlight=sev)
+                add("advice:accompany_focus", sig)
+                add("advice:one_two_goals", sig)
+                add("advice:small_wins", sig)
+        if life_only_exec:
+            sev = any(is_sev(k) for k in life_only_exec)
+            for k in life_only_exec:
+                sig = _format_signal(k, scores, detail)
+                add("trait:attention_start", sig, highlight=sev)
+                add("advice:small_wins", sig)
 
     if is_high("absorb") or is_high("repeat"):
         for k in ("absorb", "repeat"):
@@ -567,14 +642,23 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
             add("trait:social_peer", sig, highlight=sev)
             add("advice:social_scripts", sig, highlight=sev)
 
-    # Multi-difficulty / coordination advice when >= 3 difficulties are clear
-    if high_diff_count >= 3:
-        sig = f"量表中有 {high_diff_count} 项明显困难（3～4 档）"
-        add("advice:one_two_goals", sig)
+    # Multi-difficulty / coordination advice (avoid fabricating unasked caregiver conflict)
+    if high_diff_count >= 4 or sev_diff_count >= 2:
+        add("advice:one_two_goals", f"量表中有 {high_diff_count} 项明显困难（3～4 档）")
+    if high_diff_count >= 3 or E in types:
+        sig = (
+            f"量表中有 {high_diff_count} 项明显困难（3～4 档）"
+            if high_diff_count >= 3
+            else "分型提示能力表现不均衡，需先定位真实水位"
+        )
         add("advice:assess_level", sig)
+    if student_stage != "stage:preschool" and (
+        high_diff_count >= 4
+        or (high_diff_count >= 3 and len(answers.get("goals", ())) >= 2)
+    ):
+        sig = f"量表中有 {high_diff_count} 项明显困难（3～4 档）"
         add("advice:dual_goals", sig)
         add("family:goal_alignment", sig)
-        add("family:parent_alignment", sig)
 
     # 4. Family goals (explicit parent selection)
     for goal in answers.get("goals", ()):
@@ -604,7 +688,7 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
             if not (set(entry["tagIds"]) <= matched_ids):
                 continue
         allowed_stages = ENTRY_ALLOWED_STAGES.get(eid)
-        if allowed_stages is not None and student_stage and student_stage not in allowed_stages:
+        if allowed_stages is not None and (not student_stage or student_stage not in allowed_stages):
             continue
         if eid in ENTRY_REQUIRE_HIGH_SCORE:
             if eid == "S149":
@@ -612,6 +696,13 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
                     continue
             elif math_band != 3:
                 continue
+        if eid == "C265" and not (
+            "goal:strength_subject" in matched_ids
+            or "goal:olympiad" in matched_ids
+            or math_band == 3
+            or junior_mid_or_above
+        ):
+            continue
         buckets.setdefault(entry["primaryTagId"], []).append(entry)
 
     # Order tags deterministically: highlighted first, then category priority, then catalog order
@@ -655,6 +746,8 @@ def _score_display(answers: dict[str, Any], subject: str) -> str:
 def _academic_level(
     answers: dict[str, Any], subject: str, stage: str | None = None
 ) -> str:
+    if stage == "stage:preschool":
+        return "学前阶段（不以小学卷面分数标准定级）"
     band = _safe_band(answers, subject)
     if band < 0:
         return "暂无稳定成绩"
@@ -683,6 +776,8 @@ def _academic_level(
 def _score_fact_suffix(
     answers: dict[str, Any], subject: str, stage: str | None = None
 ) -> str:
+    if stage == "stage:preschool":
+        return "（学前阶段，不以小学卷面分数定级）"
     band = _safe_band(answers, subject)
     pct = _score_pct(answers, subject)
     if stage == "stage:junior":
@@ -721,7 +816,6 @@ def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> di
             severe_issues.append(
                 {
                     "item": _item_display_name(key),
-                    "question": TASKS[key] if key in TASKS else ITEMS[key]["text"],
                     "level": _item_label(key, val),
                     "details": list(detail.get(key, ())),
                 }
@@ -730,7 +824,6 @@ def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> di
             frequent_issues.append(
                 {
                     "item": _item_display_name(key),
-                    "question": TASKS[key] if key in TASKS else ITEMS[key]["text"],
                     "level": _item_label(key, val),
                     "details": list(detail.get(key, ())),
                 }
@@ -757,8 +850,8 @@ def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> di
 
     # Direct citations are built here. Separate absent difficulties and unknown
     # answers from the evidence the model may cite. No medical or free-text records.
-    grade = answers.get("grade")
-    grade = grade if grade in GRADE_STAGE else "未填"
+    raw_grade = (answers.get("grade") or "").strip()
+    grade = raw_grade if raw_grade in GRADE_STAGE else "未填"
     student_stage = GRADE_STAGE.get(grade)
     stage_label = STAGE_LABELS.get(student_stage, "未填")
     levels = [f"年级为{grade}（{stage_label}）"] if grade != "未填" else []
@@ -989,22 +1082,34 @@ def _default_call_deepseek(
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_content},
     ]
-    response = httpx.post(
+    url = (
         os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
-        + "/chat/completions",
-        headers={"Authorization": "Bearer " + key},
-        json={
-            "model": MODEL,
-            "messages": messages,
-            "response_format": {"type": "json_object"},
-            "max_tokens": 2400,
-            "temperature": temperature,
-            "thinking": {"type": "disabled"},
-            "stream": False,
-        },
-        timeout=60,
-        trust_env=False,
+        + "/chat/completions"
     )
+    body = {
+        "model": MODEL,
+        "messages": messages,
+        "response_format": {"type": "json_object"},
+        "max_tokens": 2600,
+        "temperature": temperature,
+        "thinking": {"type": "disabled"},
+        "stream": False,
+    }
+    if httpx.post is not _ORIGINAL_HTTPX_POST:
+        response = httpx.post(
+            url,
+            headers={"Authorization": "Bearer " + key},
+            json=body,
+            timeout=60,
+            trust_env=False,
+        )
+    else:
+        response = _http_client().post(
+            url,
+            headers={"Authorization": "Bearer " + key},
+            json=body,
+            timeout=60,
+        )
     response.raise_for_status()
     obj = response.json()
     if obj["choices"][0].get("finish_reason") not in (None, "stop"):
@@ -1013,17 +1118,74 @@ def _default_call_deepseek(
     return json.loads(content, object_pairs_hook=unique_fields)
 
 
-def _chunk_list(items: list[Any], size: int) -> list[list[Any]]:
-    return [items[i : i + size] for i in range(0, len(items), size)]
+_REAL_DEFAULT_CALL_DEEPSEEK = _default_call_deepseek
+
+
+def _balanced_chunks(items: list[Any], max_size: int = 10) -> list[list[Any]]:
+    if len(items) <= max_size:
+        return [items]
+    n = (len(items) + max_size - 1) // max_size
+    base, extra = divmod(len(items), n)
+    out = []
+    pos = 0
+    for i in range(n):
+        step = base + (1 if i < extra else 0)
+        out.append(items[pos : pos + step])
+        pos += step
+    return out
+
+
+def _pack_batches(
+    ordered_tags: list[str],
+    buckets: dict[str, list[dict[str, Any]]],
+    part1_paras: set[str],
+    *,
+    target_size: int = 10,
+    max_size: int = 12,
+) -> list[tuple[str, list[dict[str, Any]]]]:
+    """Cohesively pack matched tag buckets (target 10, max 12) to reduce API calls and warm KV cache."""
+    batches: list[tuple[str, list[dict[str, Any]]]] = []
+    cur_tags: list[str] = []
+    cur_entries: list[dict[str, Any]] = []
+
+    def flush() -> None:
+        nonlocal cur_tags, cur_entries
+        if cur_entries:
+            label = cur_tags[0] if len(cur_tags) == 1 else f"{cur_tags[0]}+{len(cur_tags) - 1}"
+            batches.append((label, cur_entries))
+            cur_tags = []
+            cur_entries = []
+
+    for tid in ordered_tags:
+        entries = [
+            e
+            for e in buckets.get(tid, [])
+            if any(p["id"] not in part1_paras for p in e["paragraphs"])
+        ]
+        if not entries:
+            continue
+        if len(entries) > max_size:
+            flush()
+            for chunk in _balanced_chunks(entries, target_size):
+                batches.append((tid, chunk))
+            continue
+        if cur_entries and len(cur_entries) + len(entries) > max_size:
+            flush()
+        cur_tags.append(tid)
+        cur_entries.extend(entries)
+        if len(cur_entries) >= target_size:
+            flush()
+    flush()
+    return batches
 
 
 def evaluate_student_script(
     record: dict[str, Any],
     *,
     call_model: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
-    max_workers: int = 4,
+    max_workers: int = 8,
 ) -> dict[str, Any]:
-    """Run lossless per-tag DeepSeek evaluation and mount 100% verbatim paragraphs."""
+    """Run lossless DeepSeek evaluation with KV-prefix-friendly batching and 100% verbatim mounting."""
     plan = match_tags(record) if permits_script(record) else None
     if plan is None:
         return {
@@ -1050,20 +1212,7 @@ def evaluate_student_script(
         for pid in TYPE_SCRIPTS[kind].get(sec_key, ())
     }
 
-    # Build evaluation batches: every matched tag bucket, skipping entries whose
-    # paragraphs are already 100% rendered in Part 1 right above on the same page,
-    # and splitting at <=8 entries per batch for higher JSON adherence and speed.
-    batches: list[tuple[str, list[dict[str, Any]]]] = []
-    for tid in ordered_tags:
-        entries = [
-            e
-            for e in buckets.get(tid, [])
-            if any(p["id"] not in part1_paras for p in e["paragraphs"])
-        ]
-        if not entries:
-            continue
-        for chunk in _chunk_list(entries, 8):
-            batches.append((tid, chunk))
+    batches = _pack_batches(ordered_tags, buckets, part1_paras)
 
     if not batches:
         return {
@@ -1085,23 +1234,27 @@ def evaluate_student_script(
             "items": [],
         }
 
-    def _build_payload(tid: str, chunk: list[dict[str, Any]]) -> dict[str, Any]:
-        tag = TAG_BY_ID[tid]
+    # Fast-fail before spawning worker threads if the live API key is missing/empty.
+    if call_model is None and _default_call_deepseek is _REAL_DEFAULT_CALL_DEEPSEEK:
+        try:
+            if not credential("DEEPSEEK_API_KEY_FILE", "deepseek-api-key"):
+                raise RuntimeError("未配置模型密钥")
+        except Exception as exc:
+            raise RuntimeError("本生话术生成服务暂时不可用，请稍后重试。") from exc
+
+    def _build_payload(chunk: list[dict[str, Any]]) -> dict[str, Any]:
+        # Static student prefix comes first so every batch shares the exact leading
+        # JSON prefix for DeepSeek KV Prefix Caching, without confirmation-bias headers.
         return {
-            "当前评审标签": {
-                "id": tid,
-                "label": tag["label"],
-                "category": tag["category"],
-                "desc": tag["desc"],
-                "是否核心高亮": matched[tid]["highlighted"],
-                "本生触发线索": matched[tid]["signals"][:6],
-            },
             "本生资料": profile,
             "可引用事实": facts,
             "候选话术": [
                 {
                     "entryId": e["id"],
                     "kind": e["kind"],
+                    "primaryTag": TAG_BY_ID[e["primaryTagId"]]["label"]
+                    if e["primaryTagId"] in TAG_BY_ID
+                    else e["primaryTagId"],
                     "tags": [TAG_BY_ID[t]["label"] for t in e["tagIds"] if t in TAG_BY_ID],
                     "title": e["title"],
                     "paragraphs": [
@@ -1112,8 +1265,10 @@ def evaluate_student_script(
             ],
         }
 
-    def eval_chunk(tid: str, chunk: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        payload = _build_payload(tid, chunk)
+    def eval_chunk(
+        batch_label: str, chunk: list[dict[str, Any]], depth: int = 0
+    ) -> tuple[list[dict[str, Any]], int]:
+        payload = _build_payload(chunk)
         last_err: Exception | None = None
         attempts = 3 if call_model is None else 2
         retry_hint = ""
@@ -1121,7 +1276,7 @@ def evaluate_student_script(
             try:
                 if call_model is not None:
                     res = call_model(EVAL_SYSTEM_PROMPT, payload)
-                    return validate_batch(res, chunk, facts)
+                    return validate_batch(res, chunk, facts), 0
                 temp = 0 if attempt == 0 else (0.2 if attempt == 1 else 0.4)
                 raw = _default_call_deepseek(
                     EVAL_SYSTEM_PROMPT, payload, temperature=temp, retry_hint=retry_hint
@@ -1134,78 +1289,125 @@ def evaluate_student_script(
                     missing_chunk = [e for e in chunk if e["id"] not in present_ids]
                     present_ok = validate_batch(res, present_chunk, facts)
                     logger.info(
-                        "本生话术补查漏项 tag=%s got=%d missing=%d",
-                        tid, len(present_ok), len(missing_chunk),
+                        "本生话术补查漏项 batch=%s got=%d missing=%d",
+                        batch_label, len(present_ok), len(missing_chunk),
                     )
-                    missing_ok = eval_chunk(tid, missing_chunk)
+                    missing_ok, missing_skip = eval_chunk(batch_label, missing_chunk, depth + 1)
                     by_id = {r["entryId"]: r for r in present_ok + missing_ok}
-                    return [by_id[e["id"]] for e in chunk]
-                return validate_batch(res, chunk, facts)
+                    ordered_ok = [by_id[e["id"]] for e in chunk if e["id"] in by_id]
+                    return ordered_ok, missing_skip
+                return validate_batch(res, chunk, facts), 0
             except ValueError as exc:
                 last_err = exc
                 logger.warning(
-                    "本生话术批次校验未通过 tag=%s size=%d attempt=%d err=%s",
-                    tid, len(chunk), attempt + 1, exc,
+                    "本生话术批次校验未通过 batch=%s size=%d attempt=%d err=%s",
+                    batch_label, len(chunk), attempt + 1, exc,
                 )
-                if call_model is None and len(chunk) > 1:
-                    mid = len(chunk) // 2
-                    return eval_chunk(tid, chunk[:mid]) + eval_chunk(tid, chunk[mid:])
-                if call_model is None and len(chunk) == 1 and attempt + 1 == attempts:
-                    logger.warning(
-                        "本生话术单条格式持续异常，安全跳过 tag=%s entry=%s err=%s",
-                        tid, chunk[0]["id"], exc,
-                    )
-                    return [{"entryId": chunk[0]["id"], "confidence": "low"}]
                 retry_hint = (
                     f"上次返回格式未通过校验（{exc}）。请严格输出 JSON 对象 {{\"evaluations\":[...]}}："
                     "每个候选 entryId 必须原样出现且仅出现一次；medium/low 只需 entryId 和 confidence；"
                     "high 需包含 entryId、confidence、highGrade、keepParagraphs（非空且不重复的有效段号，从 0 开始）、"
                     "evidenceIds（1至3个不同的可引用事实编号）。"
                 )
+                # Retry whole batch once with explicit retry_hint before splitting.
+                if call_model is None and attempt >= 1 and len(chunk) > 1 and depth < 3:
+                    mid = len(chunk) // 2
+                    left_ok, left_skip = eval_chunk(batch_label, chunk[:mid], depth + 1)
+                    right_ok, right_skip = eval_chunk(batch_label, chunk[mid:], depth + 1)
+                    return left_ok + right_ok, left_skip + right_skip
+                if call_model is None and attempt + 1 == attempts:
+                    logger.warning(
+                        "本生话术格式持续异常，记为跳过且不入缓存 batch=%s size=%d err=%s",
+                        batch_label, len(chunk), exc,
+                    )
+                    return [], len(chunk)
                 if call_model is None and attempt + 1 < attempts:
                     time.sleep(0.4)
+            except httpx.HTTPStatusError as exc:
+                last_err = exc
+                status = exc.response.status_code
+                logger.warning(
+                    "本生话术批次HTTP失败 batch=%s size=%d status=%d attempt=%d",
+                    batch_label, len(chunk), status, attempt + 1,
+                )
+                if 400 <= status < 500 and status != 429:
+                    raise RuntimeError(f"批次 {batch_label} 鉴权或请求失败: HTTP {status}") from exc
+                if call_model is None and attempt + 1 < attempts:
+                    time.sleep(0.6 * (attempt + 1))
             except Exception as exc:
                 last_err = exc
                 logger.warning(
-                    "本生话术批次请求失败 tag=%s size=%d attempt=%d err=%s: %s",
-                    tid, len(chunk), attempt + 1, type(exc).__name__, exc,
+                    "本生话术批次请求失败 batch=%s size=%d attempt=%d err=%s: %s",
+                    batch_label, len(chunk), attempt + 1, type(exc).__name__, exc,
                 )
                 if call_model is None and attempt + 1 < attempts:
-                    time.sleep(0.8 * (attempt + 1))
-        raise RuntimeError(f"标签 {tid} 评估失败: {last_err}")
-
-    def eval_batch(tid: str, chunk: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
-        return tid, eval_chunk(tid, chunk)
+                    time.sleep(0.6 * (attempt + 1))
+        raise RuntimeError(f"批次 {batch_label} 评估失败: {last_err}")
 
     raw_results: dict[str, list[dict[str, Any]]] = {}
-    failed = 0
+    failed_batches = 0
+    failed_batch_entries = 0
+    skipped_entries = 0
     evaluated_count = 0
+    total_entries = sum(len(chunk) for _, chunk in batches)
 
-    worker_count = max(1, min(max_workers, len(batches)))
-    with ThreadPoolExecutor(max_workers=worker_count) as pool:
-        future_map = {
-            pool.submit(eval_batch, tid, chunk): tid for tid, chunk in batches
-        }
-        for fut in as_completed(future_map):
-            tid = future_map[fut]
-            try:
-                _, evals = fut.result()
-                raw_results.setdefault(tid, []).extend(evals)
-                evaluated_count += len(evals)
-            except Exception as exc:
-                logger.warning("本生话术标签最终失败 tag=%s err=%s", tid, exc)
-                failed += 1
+    def _record_ok(evals: list[dict[str, Any]], skipped: int) -> None:
+        nonlocal evaluated_count, skipped_entries
+        skipped_entries += skipped
+        for ev in evals:
+            primary_tid = ENTRY_BY_ID[ev["entryId"]]["primaryTagId"]
+            raw_results.setdefault(primary_tid, []).append(ev)
+        evaluated_count += len(evals)
 
-    # Strict injected-model calls always fail closed on any batch error.
-    # In live mode, tolerate isolated transient upstream blips instead of throwing
-    # away 90%+ completed tags; only fail closed on a real service outage.
-    succeeded_batches = len(batches) - failed
-    if failed > 0:
-        if call_model is not None or succeeded_batches == 0 or failed > len(batches) // 2:
+    # Warm DeepSeek KV Prefix Cache on batch 0 before fanning out remaining batches.
+    pending_batches = batches
+    if call_model is None and len(batches) > 2:
+        first_label, first_chunk = batches[0]
+        try:
+            evals0, skip0 = eval_chunk(first_label, first_chunk)
+            _record_ok(evals0, skip0)
+        except Exception as exc:
+            logger.warning("本生话术预热批次失败 batch=%s err=%s", first_label, exc)
+            if "鉴权或请求失败" in str(exc):
+                raise RuntimeError("本生话术生成服务暂时不可用，请稍后重试。") from exc
+            failed_batches += 1
+            failed_batch_entries += len(first_chunk)
+        pending_batches = batches[1:]
+
+    if pending_batches:
+        worker_count = max(1, min(max_workers, len(pending_batches)))
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            future_map = {
+                pool.submit(eval_chunk, label, chunk): (label, chunk)
+                for label, chunk in pending_batches
+            }
+            for fut in as_completed(future_map):
+                label, chunk = future_map[fut]
+                try:
+                    evals, skipped = fut.result()
+                    _record_ok(evals, skipped)
+                except Exception as exc:
+                    logger.warning("本生话术批次最终失败 batch=%s err=%s", label, exc)
+                    failed_batches += 1
+                    failed_batch_entries += len(chunk)
+
+    # Fail closed on injected-model errors, total failure, or >20% missing/skipped entries.
+    # Never cache partial or empty-fallback results in vault.sqlite.
+    succeeded_batches = len(batches) - failed_batches
+    failed_entries = skipped_entries + failed_batch_entries
+    if failed_batches > 0 or skipped_entries > 0:
+        max_tolerable = max(1, total_entries * 20 // 100)
+        if (
+            call_model is not None
+            or succeeded_batches == 0
+            or evaluated_count == 0
+            or failed_entries > max_tolerable
+            or failed_batches > len(batches) // 2
+        ):
             raise RuntimeError("本生话术生成服务暂时不可用，请稍后重试。")
         logger.warning(
-            "本生话术部分批次跳过，已保留其余已完成解读 failed=%d total=%d",
-            failed, len(batches),
+            "本生话术部分条目跳过，已保留其余解读且不写入缓存 failed_batches=%d skipped=%d total=%d",
+            failed_batches, skipped_entries, total_entries,
         )
 
     # Collect high-confidence candidates strictly
@@ -1313,6 +1515,6 @@ def evaluate_student_script(
         "evaluatedCount": evaluated_count,
         "items": final_items,
     }
-    if failed > 0:
+    if failed_batches > 0 or skipped_entries > 0:
         out["partial"] = True
     return out

@@ -136,23 +136,28 @@ def validate(d):
     need(set(d) <= known, "问卷版本有更新，请刷新。")
     for k, v in d.items():
         if k not in ("scores", "detail", "goals", "sources", "diagnoses"):
-            need(
-                type(v) in (str, int, float, bool) and len(str(v)) <= 200,
-                "请缩短输入内容。",
-            )
+            need(type(v) in (str, int, float, bool), "请核对输入格式。")
+            need(len(str(v)) <= 200, "请缩短输入内容。")
     for k in ["dob", "grade", "sex", "lowName", "highName", "solo", "med"]:
         need(type(d.get(k, "")) is str, "请核对文字输入。")
+    for k in ("lowName", "highName"):
+        need(len(d.get(k, "")) <= 30, "分项名称请控制在 30 字以内。")
     if d.get("dob"):
+        try:
+            born = date.fromisoformat(d["dob"])
+        except ValueError:
+            raise ValueError("请核对出生日期。") from None
         need(
-            date(1990, 1, 1) <= date.fromisoformat(d["dob"]) <= date.today(),
+            born.isoformat() == d["dob"] and date(1990, 1, 1) <= born <= date.today(),
             "请核对出生日期。",
         )
     for k in ("hand", "schoolType", "schoolLevel", "quiz", "attention"):
         need(d.get(k) in OPT[k], "请补全选项。")
     for k in ("goals", "sources", "diagnoses"):
         a = d.get(k, [])
+        allowed = PARENT_FLAGS if k == "diagnoses" else OPT[k]
         need(
-            type(a) is list and all(y in OPT[k] for y in a) and len(a) == len(set(a)),
+            type(a) is list and all(y in allowed for y in a) and len(a) == len(set(a)),
             "请核对多选内容。",
         )
     for k in ("math", "chinese"):
@@ -163,6 +168,12 @@ def validate(d):
                 number(n, 1, 10000) and number(d.get(k + "Score"), 0, n),
                 "得分应在 0 和满分之间。",
             )
+        else:
+            need(
+                d.get(k + "Score") in (None, "") and d.get(k + "Full") in (None, ""),
+                "非自定义成绩请勿填写得分或满分。",
+            )
+    joined = d.get("scale") == "four-v2"
     for k, m, h in [
         ("iq", 30, 200),
         ("low", 30, 170),
@@ -172,15 +183,16 @@ def validate(d):
         ("minutes", 0, 1440),
         ("age", 2, 30),
     ]:
+        if k in d and d[k] == "" and joined:
+            raise ValueError(f"请检查填写的数值，范围为 {m}～{h}。")
         if d.get(k) not in (None, ""):
             need(number(d[k], m, h), f"请检查填写的数值，范围为 {m}～{h}。")
-            if k in ("low", "high"):
-                need(int(d[k]) == d[k], "最高和最低指数请填写整数。")
+            if k in ("iq", "low", "high"):
+                need(int(d[k]) == d[k], "总智商及最高、最低指数请填写整数。")
     if d.get("high") and d.get("low"):
         need(d["high"] >= d["low"], "请检查最高和最低指数。")
     if "solo" in d:
         need(d["solo"] in ("独立完成", "有人帮助", "不清楚", ""), "请核对作品说明。")
-    joined = d.get("scale") == "four-v2"
     if joined:
         need(
             automatic(d) and "ai" not in d and "imageConsent" not in d,

@@ -1,8 +1,12 @@
 """Only approved images and structured learning indicators go to the model."""
 
+import atexit
 import json
+import logging
 import os
 import re
+import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -11,6 +15,22 @@ from rules import ITEMS, NAMES, ROOT, TASKS, labels_for, automatic, quiz_level
 from strategy import PROMPT as EVIDENCE, packet, normalize, render_prompt
 
 MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
+logger = logging.getLogger(__name__)
+_ORIGINAL_POST = httpx.post
+_CLIENT_LOCK = threading.Lock()
+_HTTP_CLIENT: httpx.Client | None = None
+
+
+def _http_client() -> httpx.Client:
+    global _HTTP_CLIENT
+    with _CLIENT_LOCK:
+        if _HTTP_CLIENT is None or _HTTP_CLIENT.is_closed:
+            _HTTP_CLIENT = httpx.Client(
+                limits=httpx.Limits(max_connections=16, max_keepalive_connections=12),
+                trust_env=False,
+            )
+            atexit.register(_HTTP_CLIENT.close)
+        return _HTTP_CLIENT
 
 
 def credential(env, name):
@@ -45,31 +65,59 @@ def chat(instruction, data, picture=""):
                 "image_url": {"url": "data:image/jpeg;base64," + picture},
             },
         ]
-    response = httpx.post(
+    url = (
         os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
-        + "/chat/completions",
-        headers={"Authorization": "Bearer " + key},
-        json=dict(
-            model=MODEL,
-            messages=[
-                dict(
-                    role="system",
-                    content=render_prompt(instruction, data)
-                    if instruction == EVIDENCE
-                    else instruction,
-                ),
-                dict(role="user", content=user),
-            ],
-            response_format={"type": "json_object"},
-            max_tokens=260 if instruction == EVIDENCE else 480,
-            temperature=0,
-            thinking={"type": "disabled"},
-            stream=False,
-        ),
-        timeout=12 if picture else 25,
-        trust_env=False,
+        + "/chat/completions"
     )
-    response.raise_for_status()
+    body = dict(
+        model=MODEL,
+        messages=[
+            dict(
+                role="system",
+                content=render_prompt(instruction, data)
+                if instruction == EVIDENCE
+                else instruction,
+            ),
+            dict(role="user", content=user),
+        ],
+        response_format={"type": "json_object"},
+        max_tokens=260 if instruction == EVIDENCE else 480,
+        temperature=0,
+        thinking={"type": "disabled"},
+        stream=False,
+    )
+    timeout = 20 if picture else 25
+    use_patched = httpx.post is not _ORIGINAL_POST
+    attempts = 1 if use_patched else 2
+    response = None
+    for attempt in range(attempts):
+        try:
+            if use_patched:
+                response = httpx.post(
+                    url,
+                    headers={"Authorization": "Bearer " + key},
+                    json=body,
+                    timeout=timeout,
+                    trust_env=False,
+                )
+            else:
+                response = _http_client().post(
+                    url,
+                    headers={"Authorization": "Bearer " + key},
+                    json=body,
+                    timeout=timeout,
+                )
+            response.raise_for_status()
+            break
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if 400 <= status < 500 and status != 429 or attempt + 1 >= attempts:
+                raise
+            time.sleep(0.6)
+        except httpx.HTTPError:
+            if attempt + 1 >= attempts:
+                raise
+            time.sleep(0.6)
     obj = response.json()
     choice = obj["choices"][0]
     if choice.get("finish_reason") not in (None, "stop"):
@@ -109,7 +157,8 @@ def artwork(pic):
         IndexError,
         OSError,
         AttributeError,
-    ):
+    ) as exc:
+        logger.warning("作品视觉解析失败 err=%s", type(exc).__name__)
         return {}
 
 
@@ -229,7 +278,8 @@ def parse_artwork(r, *, historical=False):
         IndexError,
         OSError,
         AttributeError,
-    ):
+    ) as exc:
+        logger.warning("作品视觉解析失败 err=%s", type(exc).__name__)
         return {}
 
 

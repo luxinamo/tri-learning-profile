@@ -106,14 +106,18 @@ def test_match_tags_and_pii_free_profile():
     # Zero-truncation check: every eligible matched entry must appear in its primaryTagId bucket
     matched_ids = set(matched)
     bucket_eids = {e["id"] for lst in plan["buckets"].values() for e in lst}
-    stage = speech_gen.GRADE_STAGE.get(answers.get("grade") or "")
+    stage = speech_gen.GRADE_STAGE.get((answers.get("grade") or "").strip())
     math_band = speech_gen._safe_band(answers, "math")
     for e in speech_gen.ENTRIES:
         eid = e["id"]
         allowed = speech_gen.ENTRY_ALLOWED_STAGES.get(eid)
-        if allowed is not None and stage and stage not in allowed:
+        if allowed is not None and (not stage or stage not in allowed):
             continue
         if eid in speech_gen.ENTRY_REQUIRE_HIGH_SCORE and math_band != 3:
+            continue
+        if eid == "C265" and not (
+            "goal:strength_subject" in matched_ids or "goal:olympiad" in matched_ids or math_band == 3
+        ):
             continue
         if e["kind"] == "standalone" and e["primaryTagId"] in matched_ids:
             assert eid in bucket_eids
@@ -331,14 +335,19 @@ def test_normalize_live_response_handles_real_model_quirks_without_fabricating()
 
 def test_live_mode_recovers_missing_entries_and_isolated_batch_blip(monkeypatch):
     rec = dict(answers=sample_four_v2(), result=dict(types=["ADHD"], patterns={}))
-    calls = {"n": 0, "blipped": False}
+    calls = {"n": 0}
+    calc_label = speech_gen.TAG_BY_ID["trait:calc_fluency"]["label"]
 
     def fake_deepseek(system_prompt, payload, *, temperature=0, retry_hint=""):
         calls["n"] += 1
+        assert list(payload.keys()) == ["本生资料", "可引用事实", "候选话术"]
+        assert "当前评审标签" not in payload
         cands = payload["候选话术"]
         fact_id = next(iter(payload["可引用事实"]))
-        # Simulate one persistent transient upstream error on one matched tag only
-        if payload["当前评审标签"]["id"] == "trait:calc_fluency":
+        # Simulate one persistent transient upstream error on one batch only
+        if all(c["primaryTag"] == calc_label for c in cands) or (
+            len(cands) <= 10 and any(c["primaryTag"] == calc_label for c in cands)
+        ):
             raise RuntimeError("transient 502")
         # Simulate missing 1 entry in a multi-item batch + extra fields on unselected
         if len(cands) >= 3 and temperature == 0:
@@ -494,3 +503,106 @@ def test_stage_and_score_gating_respects_below_90_low_and_relative_strength_peiy
         plan_j = speech_gen.match_tags(rec_j)
         cids_j = {e["id"] for b in plan_j["buckets"].values() for e in b}
         assert ("S149" in cids_j) is expect_s149
+
+
+def test_p0_live_broken_json_never_returns_empty_and_fast_fails_401_or_missing_key(monkeypatch, tmp_path):
+    import httpx
+    import pytest
+
+    rec = dict(answers=sample_four_v2(), result=dict(types=["ADHD"], patterns={}))
+
+    # 1. Broken JSON across all batches MUST raise RuntimeError (never silent empty result)
+    monkeypatch.setattr(speech_gen, "_default_call_deepseek", lambda *a, **kw: {"broken": True})
+    monkeypatch.setattr(speech_gen.time, "sleep", lambda _s: None)
+    with pytest.raises(RuntimeError):
+        speech_gen.evaluate_student_script(rec, max_workers=2)
+
+    # 2. HTTP 401 fails fast on batch 0 without retrying or fanning out
+    calls_401 = {"n": 0}
+
+    def auth_fail(*a, **kw):
+        calls_401["n"] += 1
+        req = httpx.Request("POST", "https://api.deepseek.com/chat/completions")
+        resp = httpx.Response(401, request=req)
+        raise httpx.HTTPStatusError("401", request=req, response=resp)
+
+    monkeypatch.setattr(speech_gen, "_default_call_deepseek", auth_fail)
+    with pytest.raises(RuntimeError):
+        speech_gen.evaluate_student_script(rec, max_workers=4)
+    assert calls_401["n"] == 1
+
+    # 3. Missing/empty API key file fast-fails before any network call
+    empty_key = tmp_path / "empty-key"
+    empty_key.write_text("", encoding="utf-8")
+    monkeypatch.setenv("DEEPSEEK_API_KEY_FILE", str(empty_key))
+    monkeypatch.setattr(speech_gen, "_default_call_deepseek", speech_gen._REAL_DEFAULT_CALL_DEEPSEEK)
+    with pytest.raises(RuntimeError):
+        speech_gen.evaluate_student_script(rec, max_workers=4)
+
+
+def test_expc_precision_preschool_unknown_grade_forget_life_and_part1_neutrality():
+    import json
+
+    # 1. Preschool never gets primary <90 / <80 exam-score labels even if score filled
+    ans_pre = sample_four_v2(grade="幼儿园大班", math="70～89 分", chinese="40～69 分")
+    prof_pre = speech_gen.build_student_profile({"answers": ans_pre, "result": {"types": ["2E"], "patterns": {}}}, ans_pre)
+    assert prof_pre["基本信息"]["当前学段"] == "学前/幼儿园"
+    assert "学前阶段" in prof_pre["基本信息"]["数学学习水平"]
+    assert "低于90" not in str(prof_pre) and "学习障碍" not in str(prof_pre)
+
+    # 2. Unknown grade fails closed on stage-bound entries; 七年级 maps to stage:junior
+    ans_unk = sample_four_v2(grade="外籍预科")
+    plan_unk = speech_gen.match_tags({"answers": ans_unk, "result": {"types": ["ADHD"], "patterns": {}}})
+    unk_eids = {e["id"] for b in plan_unk["buckets"].values() for e in b}
+    for stage_bound in ("C249", "C151", "S070", "A028", "P003"):
+        assert stage_bound not in unk_eids
+    assert speech_gen.GRADE_STAGE["七年级"] == "stage:junior"
+
+    # 3. forget with ONLY lost items never triggers trait:memory_wm
+    ans_lost = sample_four_v2(grade="四年级")
+    for k in CURRENT:
+        ans_lost["scores"][k] = 1
+    ans_lost["detail"] = {}
+    ans_lost["scores"]["forget"] = 4
+    ans_lost["detail"]["forget"] = ["丢三落四", "遗失物品"]
+    plan_lost = speech_gen.match_tags({"answers": ans_lost, "result": {"types": [], "patterns": {}}})
+    assert "trait:memory_wm" not in plan_lost["matched"]
+
+    # 4. Pure life-task execution never triggers study-specific chunk/accompany advice
+    ans_life = sample_four_v2(grade="四年级")
+    for k in CURRENT:
+        ans_life["scores"][k] = 1
+    ans_life["detail"] = {}
+    ans_life["scores"].update({"start": 4, "focus": 4, "finish": 3, "resist": 3})
+    ans_life["detail"].update({
+        "start": ["生活任务"], "focus": ["生活任务"], "finish": ["生活任务"], "resist": ["主动反抗"],
+    })
+    plan_life = speech_gen.match_tags({"answers": ans_life, "result": {"types": [], "patterns": {}}})
+    assert "advice:chunk_routine" not in plan_life["matched"]
+    assert "advice:accompany_focus" not in plan_life["matched"]
+    assert "family:parent_alignment" not in plan_life["matched"]
+    assert "trait:school_refusal" not in plan_life["matched"]
+
+    # 5. Static KV prefix is 100% byte-for-byte identical across every batch for the same student
+    prefixes = set()
+
+    def spy_model(_prompt, payload):
+        s = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        prefixes.add(s.split('"候选话术":[')[0])
+        return {"evaluations": [{"entryId": c["entryId"], "confidence": "low"} for c in payload["候选话术"]]}
+
+    speech_gen.evaluate_student_script(
+        {"answers": sample_four_v2(), "result": {"types": ["ADHD"], "patterns": {}}},
+        call_model=spy_model,
+        max_workers=2,
+    )
+    assert len(prefixes) == 1
+
+    # 6. Part 1 type_scripts for 2E, ADHD, 读写障碍 contain zero high-score / primary-only mismatch paragraphs
+    for tname, forbidden in (
+        ("2E", {"S149:0", "S149:1"}),
+        ("ADHD", {"C151:0"}),
+        ("读写障碍", {"S070:1", "C177:0"}),
+    ):
+        all_pids = {pid for lst in speech_gen.TYPE_SCRIPTS[tname].values() for pid in lst}
+        assert not (all_pids & forbidden)

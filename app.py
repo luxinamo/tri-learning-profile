@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import unicodedata
+import weakref
 from contextlib import asynccontextmanager, contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -82,8 +83,23 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None)
 pool = threading.BoundedSemaphore(2)
 preview_pool = threading.BoundedSemaphore(2)
+script_pool = threading.BoundedSemaphore(4)
 script_locks_guard = threading.Lock()
-script_locks: dict[str, threading.Lock] = {}
+
+
+class _RecordLock:
+    def __init__(self):
+        self._lock = threading.Lock()
+
+    def __enter__(self):
+        self._lock.acquire()
+        return self
+
+    def __exit__(self, *args):
+        self._lock.release()
+
+
+script_locks: weakref.WeakValueDictionary[str, _RecordLock] = weakref.WeakValueDictionary()
 MB = 1024**2
 
 
@@ -91,10 +107,7 @@ def script_lock(record_id):
     with script_locks_guard:
         lock = script_locks.get(record_id)
         if lock is None:
-            if len(script_locks) > 512:
-                for k in [k for k, v in script_locks.items() if not v.locked()]:
-                    script_locks.pop(k, None)
-            lock = threading.Lock()
+            lock = _RecordLock()
             script_locks[record_id] = lock
         return lock
 
@@ -530,7 +543,10 @@ def who(req, role="parent", *, restoring=False):
 
 
 def phone_number(x):
-    n = re.sub(r"[\s-]", "", str(x or ""))
+    n = unicodedata.normalize("NFKC", str(x or ""))
+    n = re.sub(r"[\s-]", "", n)
+    if n.startswith("+86"):
+        n = n[3:]
     need(re.fullmatch("1[3-9][0-9]{9}", n), "请填写 11 位手机号。")
     return n
 
@@ -588,7 +604,12 @@ def login(req: Request, d: dict):
     rate(req, "login", 40, 600)
     need(isinstance(d.get("nickname"), str), "请填写孩子昵称。")
     nickname = unicodedata.normalize("NFKC", str(d.get("nickname", ""))).strip()
-    need(1 <= len(nickname) <= 28, "请填写孩子昵称，最多 28 个字。")
+    need(
+        1 <= len(nickname) <= 28
+        and nickname.isprintable()
+        and not any(unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co") for ch in nickname),
+        "请填写有效的孩子昵称，最多 28 个字。",
+    )
     number = phone_number(d.get("phone"))
     no = phone(number)
     rate(req, "family-login", 12, 600, subject=no)
@@ -872,8 +893,10 @@ def upload(
     need(guardian and kind in ("report", "art"), "请确认材料授权和用途。")
     data = file.file.read(32 * MB + 1)
     name = re.sub(r"[^\w. （）()-]", "_", file.filename or "")[-125:]
+    need("." in name and not name.endswith("."), "请上传带有效扩展名的文件。")
     ext = name.rsplit(".", 1)[-1].lower()
-    need(0 < len(data) <= 32 * MB, "单个文件须在 32 MB 以内。")
+    need(len(data) > 0, "文件为空，请重新选择有效文件。")
+    need(len(data) <= 32 * MB, "单个文件须在 32 MB 以内。")
     with db() as c:
         check(
             c.execute(
@@ -956,20 +979,21 @@ def discard(req: Request, d: dict):
     return {}
 
 
-def check_identity(answers):
+def check_identity(answers, *, strict_time=True):
     fields = FORM["identity"]
     need(
         not answers.get("sex") or answers["sex"] in fields["sex"],
         "请从列表中选择性别。",
     )
-    need(
-        "hours" not in answers
-        and (
-            "minutes" not in answers
-            or valid_minutes(answers["minutes"])
-        ),
-        "请从列表中选择工作日课后学习时长。",
-    )
+    if strict_time:
+        need(
+            "hours" not in answers
+            and (
+                "minutes" not in answers
+                or valid_minutes(answers["minutes"])
+            ),
+            "请从列表中选择工作日课后学习时长。",
+        )
     grades = fields["grade"].values()
     need(
         not answers.get("grade") or any(answers["grade"] in g for g in grades),
@@ -1021,6 +1045,8 @@ def submit(req: Request, d: dict):
             return {"id": key}
         if ans.get("scale") == "four-v2":
             check_identity(ans)
+        elif ans.get("scale") == "four-v1":
+            check_identity(ans, strict_time=False)
         for fid in ids:
             f = c.execute(
                 "SELECT info FROM docs WHERE owner=? AND id=? AND entry IS NULL",
@@ -1051,7 +1077,6 @@ def submit(req: Request, d: dict):
         result["flags"].append(
             "有报告未识别或未确认，已保留给老师查看，未用于自动分析。"
         )
-    recommend(ans, result, reports, works)
     payload = {
         "_origin": origin_key(req),
         "answers": ans,
@@ -1408,17 +1433,21 @@ def teacher_script(req: Request, d: dict):
     if not permits_script(record_data):
         return {"supported": False, "version": SCRIPT_VERSION, "items": []}
 
-    rate(req, "script", 60, subject=whoid)
     with script_lock(record_id):
         if not regenerate:
             stored = cached_script(record_id)
             if stored is not None:
                 return hydrate_script(stored, vote_stats(whoid))
+        rate(req, "script", 60, subject=whoid)
+        if not script_pool.acquire(timeout=30):
+            raise HTTPException(503, "当前同时生成的解读较多，请稍后重试。")
         try:
             generated = evaluate_student_script(record_data)
         except Exception:
             logger.exception("本生话术生成失败 record_id=%s", record_id)
             raise HTTPException(503, "本生话术暂时无法生成，请稍后重试。")
+        finally:
+            script_pool.release()
         if not generated.get("partial"):
             with db() as c:
                 c.execute(

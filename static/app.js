@@ -2,6 +2,7 @@
 const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s));
 const main=$('#main'),nav=$('#nav'),acct=$('#acct'),live=$('#live'),staff=location.pathname.endsWith('/teacher/');
 const esc=x=>String(x??'').replace(/[&"<>']/g,c=>({'&':'&amp;','"':'&quot;',"'":'&#39;','<':'&lt;','>':'&gt;'}[c]));
+const cleanPhone=s=>String(s??'').normalize('NFKC').replace(/[\s-]/g,'').replace(/^\+86/,'');
 const dt=t=>new Date(t*1000).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'});
 let groups=[], roleNames={};
 const dual=t=>roleNames[t]?((t==='天赋'?'高天赋':t)+' · '+roleNames[t]):t;
@@ -89,6 +90,7 @@ async function api(url,data={},blob=false,signal){
     const error=new Error(err.detail|| (r.status===413?'文件过大，请缩小后重试。':'请求未完成，请稍后重试。'));
     error.status=r.status;
     if(!authenticating&&(r.status===401||(staff&&[403,409].includes(r.status)))){
+      stopScriptJob();
       user='';contextToken='';current=null;started=false;answers=null;files=[];phone='';historyRows=[];catalogData=null;voteState.clear();speechFilter.tags.clear();returnPage=null;login();
       if(staff)showLoginError(error)
     }
@@ -105,11 +107,11 @@ function login(){
     <p>${staff?'教师工作台 · 查阅评测档案、六步判断与全库沟通话术':'从日常学习与生活表现中，精准定位孩子卡住的地方'}</p>
     <div class="art" aria-hidden="true"></div></div>
     </div>
-    <div class="entrySide"><form id="login" class="entryForm">
+    <div class="entrySide"><form id="login" class="entryForm" novalidate>
     <h2>${staff?'教师登录':'家长登录'}</h2>
     <p class="formSub">${staff?'使用登记的教师姓名或邮箱进入后台':'输入手机号与孩子昵称，随时继续或回看历次评测'}</p>
     ${staff?`<label>教师姓名或邮箱<input name="login" required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="请输入登记姓名或邮箱" aria-describedby="loginError"></label>
-    <p id="loginError" role="alert" tabindex="-1"></p>`:`<label>家长手机号<input type="tel" name="phone" inputmode="numeric" pattern="1[3-9][0-9]{9}" autocomplete="tel-national" maxlength="11" required placeholder="11 位手机号"></label>
+    <p id="loginError" role="alert" tabindex="-1"></p>`:`<label>家长手机号<input type="tel" name="phone" inputmode="tel" autocomplete="tel-national" maxlength="24" required placeholder="11 位手机号"></label>
     <label>孩子昵称<input name="nickname" required maxlength="28" placeholder="请输入孩子昵称" autocomplete="off"></label><p id="loginError" role="alert" tabindex="-1"></p>`}
     <button class="primary full" type="submit">${staff?'登录教师后台':'进入评测页'}</button>
     </form></div></section>`);
@@ -120,7 +122,9 @@ function login(){
   })
 }
 function showLoginError(error){
-  const field=$('#loginError'),input=$('#login input[name=login]');
+  const field=$('#loginError');
+  const sel=error.field?`#login input[name="${error.field}"]`:(staff?'#login input[name=login]':'#login input[name=phone]');
+  const input=$(sel);
   if(!field)return;
   field.textContent=error.message;
   if(input&&[409,422].includes(error.status)){
@@ -156,9 +160,9 @@ async function home(restoreId){
     draw(`<section class="lookup">
       <div class="cmdBand"><div class="wrap cmdInner">
         <div class="cmdTitle"><h1>评测记录</h1><span id="rosterCount" class="statPill">正在读取…</span></div>
-        <form id="search" class="search">
+        <form id="search" class="search" novalidate>
           <div class="numberBox">${SEARCH_ICON}
-            <input aria-label="家长手机号或评测编号" type="search" name="phone" autocomplete="off" placeholder="输入 11 位手机号或 P001 编号" maxlength="11" pattern="1[3-9][0-9]{9}|[Pp][0-9]{3}" title="请输入手机号或 P 开头的三位编号" value="${esc(phone)}" required>
+            <input aria-label="家长手机号或评测编号" type="search" name="phone" autocomplete="off" placeholder="输入 11 位手机号或 P001 编号" maxlength="24" title="请输入手机号或 P 开头的三位编号" value="${esc(phone)}">
             <button type="button" id="clearPhone" aria-label="清空查询并返回最近评测" ${phone?'':'hidden'}><span aria-hidden="true">×</span></button>
           </div>
           <button type="submit" class="primary">查找记录</button>
@@ -174,7 +178,7 @@ async function home(restoreId){
     field.addEventListener('input',()=>{
       clear.hidden=!field.value;
       if(!field.value){search('');return}
-      if(phone && field.value!==phone){
+      if(phone && cleanPhone(field.value).toUpperCase()!==phone){
         ++searchRun; phone=''; historyRows=[]; $('#rows').replaceChildren()
       }
     });
@@ -327,8 +331,8 @@ async function openGuide(){
         ${r.script?`<div class="guideScript"><h3>分型沟通话术</h3>${renderTypeScriptBlock(r.script)}</div>`:''}
       </article>`).join('')}
       <section class="criteria"><h2>多个方向同时符合时</h2>
-      <p>2E 和边缘智力同时符合时保留边缘智力。其中一项与读写障碍同时符合时，先列能力方向，再列读写障碍。</p>
-      <p>其余组合中，谱系排在 2E、边缘智力或读写障碍之前。只有 2E 和 ADHD 时，2E 在前。高天赋直接成立时单列。</p></section>
+      <p>2E 和边缘智力互斥，同时符合时保留边缘智力。谱系与能力方向（边缘智力、2E）均优先于读写障碍，其中一项与读写障碍同时符合时，先列谱系或能力方向，再列读写障碍。</p>
+      <p>其余组合中，谱系排在 2E、边缘智力或读写障碍之前；只有 2E 和 ADHD 时，2E 在前。高天赋仅在未命中谱系、边缘智力、2E 和读写障碍时单列，不覆盖已有诊断或专项障碍方向。</p></section>
     </div></div></section>`);
   $('#nav [data-action="guide"]').setAttribute('aria-current','page');
   const setActive=idx=>{
@@ -631,20 +635,20 @@ function ratings(){
 function counter(){if($('#count'))$('#count').textContent='已答 '+Object.keys(answers.scores).length+' / '+items.length}
 function drop(k,title){return `<label class="drop" data-kind="${k}"><b>${title}</b><span>点击选择或拖入文件</span><input aria-label="${title}" type="file" data-kind="${k}" accept="image/*,.pdf,.doc,.docx,.zip" ${k==='report'?'multiple':''}></label><div id="${k}List"></div>`}
 function attachments(){
-  return `${chapter('已有评估',`${choice('diagnoses','已有的诊断或评估（可多选）',opts.diagnoses,true)}
-  ${choice('attention','医院对注意缺陷多动障碍（ADHD）的评估，以最近一份为准')}
+  return `${chapter('已有评估',`${choice('attention','是否进行过注意缺陷多动障碍（ADHD）评估')}
+  ${choice('diagnoses','是否进行过其他诊断或评估（可多选）',opts.diagnoses,true)}
   ${input('med','用药名称或固定干预项目（选填）','text','maxlength="200"')}
   `,'report')}
-  ${box('accept','同意教学团队保存和查阅答卷及材料，由第三方评测服务处理答卷选项、已确认的指标和作品图片。',answers.accept)}
   ${chapter('评估报告与韦氏分数页（选填）',`
   <p>材料均可选。支持 JPG、PNG、HEIC、WebP、PDF、Word 和 ZIP，单份最多 32 MB，合计最多 8 份、64 MB。PDF 最多 24 页。压缩包请勿加密或嵌套。</p>
   ${drop('report','上传评估报告或韦氏分数页')}
-  <details ${answers.age||answers.low||answers.iq?'open':''}><summary>做过韦氏测评但没有报告，可手填</summary>
+  <details ${answers.age||answers.low||answers.high||answers.iq||answers.lowName||answers.highName?'open':''}><summary>做过韦氏测评但没有报告，可手填</summary>
   <div class="grid">${input('age','测评时年龄（岁）','number','min="2" max="30" step="any"')}${input('iq','总智商','number','min="30" max="200"')}</div>
   ${[['low','最低'],['high','最高']].map(([k,n])=>`<div class="grid">${input(k+'Name',n+'项名称','text','placeholder="例如 工作记忆" maxlength="30"')}${input(k,n+'项指数分','number','min="30" max="170"')}</div>`).join('')}</details>
   `,'grades')}
   ${chapter('近期作品（选填）',`
-  ${drop('art','上传一件绘画、模型等作品')}`,'art')}`
+  ${drop('art','上传一件绘画、模型等作品')}`,'art')}
+  ${box('accept','同意教学团队保存和查阅答卷及材料，由第三方评测服务处理答卷选项、已确认的指标和作品图片。',answers.accept)}`
 }
 function reportLocation(part){
   return [part.member?'文件 '+part.member:'',part.page?'第 '+part.page+' 页':part.location].filter(Boolean).join(' · ')
@@ -682,7 +686,7 @@ function renderDiagCard(a,x,i,teacherMode){
   </div>`;
 }
 function summary(d){
-  const fields={dob:'出生日期',sex:'性别',grade:'年级',hand:'惯用手',schoolType:'学校类型',schoolLevel:'学校水平',minutes:'课后时长',math:'数学',chinese:'语文',quiz:'数学小测',goals:'家庭期望',diagnoses:'已有诊断',attention:'ADHD 评估',med:'用药或干预',age:'测评年龄',iq:'总智商',lowName:'最低项',low:'最低分',highName:'最高项',high:'最高分'};
+  const fields={dob:'出生日期',sex:'性别',grade:'年级',hand:'惯用手',schoolType:'学校类型',schoolLevel:'学校水平',minutes:'课后时长',math:'数学',chinese:'语文',quiz:'数学小测',goals:'家庭期望',attention:'ADHD 评估',diagnoses:'其他诊断',med:'用药或干预',age:'测评年龄',iq:'总智商',lowName:'最低项',low:'最低分',highName:'最高项',high:'最高分'};
   const cells=Object.entries(fields).map(([k,t])=>{
     let val=k==='minutes'&&d[k]?d[k]/60+' 小时':d[k];
     if(!val&&val!==0||Array.isArray(val)&&!val.length)return '';
@@ -703,7 +707,7 @@ function edit(){
     <div class="stepBand"><div class="wrap narrow">
       <nav class="progress" aria-label="填写进度">${labels.map((x,i)=>`<button type="button" aria-label="第 ${i+1} 步 ${x}" data-action="goto" data-value="${i}" ${i>step?'disabled':''} ${i===step?'aria-current="step"':''}><span>${i<step?'✓':i+1}</span><b>${x}</b></button>`).join('')}</nav>
     </div><div class="progressRail" data-step="${step+1}" aria-hidden="true"><i></i></div></div>
-    <div class="pageBody"><div class="wrap narrow"><form id="survey" class="surveySheet"><div class="surveyHead"><h1>${titles[step]}</h1></div>${body[step]()}
+    <div class="pageBody"><div class="wrap narrow"><form id="survey" class="surveySheet" novalidate><div class="surveyHead"><h1>${titles[step]}</h1></div>${body[step]()}
     <div class="actions">${button(step?'上一步':'返回','prev','outline')}<button type="submit" class="primary">${step===4?'提交评测':'下一步'}</button></div></form></div></div>
   </div>`);
   if(step===0)syncBirthday();
@@ -715,7 +719,10 @@ function limitGoals(){
   for(const el of $$('[name="goals"]'))el.disabled=full&&!el.checked
 }
 function missing(name,msg){
- const el=$('[name="'+name+'"]');const target=el?.closest('fieldset,.check')||el;target?.classList.add('invalid');target?.scrollIntoView({block:'center'});el?.focus({preventScroll:true});throw Error(msg)
+ const el=$('[name="'+name+'"]');
+ const det=el?.closest('details');if(det)det.open=true;
+ const target=el?.closest('fieldset,.check')||el;
+ target?.classList.add('invalid');target?.scrollIntoView({block:'center'});el?.focus({preventScroll:true});throw Error(msg)
 }
 function missingBirth(){
   const target=$('[data-birth]').closest('fieldset');
@@ -729,8 +736,8 @@ function next(){
   for(const k of ['sex','grade','hand','schoolType','schoolLevel','minutes','math','chinese','quiz']){
     if(!answers[k])missing(k,'请完成此项选择。');
     if(answers[k]===opts.grades[5]){
-      if(!(answers[k+'Score']>=0))missing(k+'Score','请填写得分。');
-      if(!(answers[k+'Full']>0&&answers[k+'Full']<=10000))missing(k+'Full','请核对满分。');
+      if(!(Number.isFinite(answers[k+'Score'])&&answers[k+'Score']>=0))missing(k+'Score','请填写有效得分。');
+      if(!(Number.isFinite(answers[k+'Full'])&&answers[k+'Full']>=1&&answers[k+'Full']<=10000))missing(k+'Full','满分应在 1～10000 之间。');
       if(answers[k+'Score']>answers[k+'Full'])missing(k+'Score','得分不能高于满分。')
     }
   }
@@ -741,8 +748,24 @@ function next(){
      missing('opt_'+x.id,x.task?'请选择学习任务、生活任务或两项都选。':'请至少勾选一项符合的表现。')
  }
  if(step===2&&!(answers.goals.length>=1&&answers.goals.length<=2))missing('goals','请选择 1～2 项家庭期望。');
- if(step===3&&!answers.attention)missing('attention','请按最近一次评估选择，未评估可以选“不清楚”。');
- if(step===3&&!answers.accept)missing('accept','请确认是否同意保存答卷和材料。');
+ if(step===3){
+   if(!answers.attention)missing('attention','请按最近一次评估选择，未评估可以选“不清楚”。');
+   const numCheck=(k,lo,hi,label,intOnly=false)=>{
+     const el=$('[name="'+k+'"]');
+     if(el&&el.value!==''&&!Number.isFinite(answers[k]))missing(k,`请填写有效的${label}。`);
+     if(answers[k]!=null){
+       if(!Number.isFinite(answers[k])||answers[k]<lo||answers[k]>hi)missing(k,`${label}应在 ${lo}～${hi} 之间。`);
+       if(intOnly&&!Number.isInteger(answers[k]))missing(k,`${label}请填写整数。`);
+     }
+   };
+   numCheck('age',2,30,'测评年龄');
+   numCheck('iq',30,200,'总智商',true);
+   numCheck('low',30,170,'最低项指数分',true);
+   numCheck('high',30,170,'最高项指数分',true);
+   if(answers.high!=null&&answers.low!=null&&answers.high<answers.low)
+     missing('high','最高项指数分不能低于最低项指数分。');
+   if(!answers.accept)missing('accept','请确认是否同意保存答卷和材料。');
+ }
  if(step<4){step++;edit();return}
  return submit()
 }
@@ -753,11 +776,12 @@ async function submit(){
   await home();message('评测已提交。');
 }
 async function upload(kind,list){
- if(!answers.accept)throw Error('请先确认材料使用授权。');
+ if(!answers.accept)missing('accept','请先勾选下方材料使用授权，再上传文件。');
  const a=Array.from(list);
  if(kind==='art'&&(a.length>1||files.some(f=>f.kind==='art')))throw Error('一次请选一件作品，替换前请移除旧文件。');
  if(files.length+a.length>8||[...a,...files].reduce((n,x)=>n+x.size,0)>64*1024*1024)throw Error('最多 8 份，合计不超过 64 MB。');
  for(const f of a){
+   if(f.size===0)throw Error('文件为空，请重新选择有效文件。');
    if(f.size>32*1024*1024)throw Error('单份文件不能超过 32 MB。');
    const fd=new FormData();fd.append('file',f);fd.append('kind',kind);fd.append('scale',answers.scale);fd.append('guardian',answers.accept);
    message('正在处理 '+f.name+'…');
@@ -788,7 +812,7 @@ main.addEventListener('input',e=>{
   else answers[k]=el.type==='checkbox'?el.checked:el.type==='number'?el.valueAsNumber:el.value;
   if(k==='math'||k==='chinese'){
    const hide=el.value!==opts.grades[5];$('#'+k+'Points').hidden=hide;
-   if(hide)for(const n of ['Score','Full']){delete answers[k+n];$('[name="'+k+n+'"]').value=''}
+   if(hide)for(const n of ['Score','Full']){delete answers[k+n];const inp=$('[name="'+k+n+'"]');if(inp){inp.value='';inp.classList.remove('invalid')}}
   }
  }
 })
@@ -798,6 +822,7 @@ const readPayload=id=>({id,teacher:staff,...(staff?queryScope(phone):{})});
 const filePayload=c=>({...readPayload(c.id),...(c.familyPreview?{familyPreview:true}:{})});
 let previewOrigin;
 async function openFamilyView(id){
+  stopScriptJob();
   const origin=previewOrigin||{id,top:window.scrollY};
   const c=await api('read',{...readPayload(id),familyPreview:true});
   if(!c.familyPreview)throw Error('请刷新后重新打开家长视图。');
@@ -922,6 +947,7 @@ async function loadStudentScript(c,regenerate=false){
   scriptJob={id:c.id,ctrl,regen:regenerate};
   c.studentScriptError='';
   c.studentScriptPending=true;
+  c.studentScriptRetryRegen=regenerate;
   const paint=()=>{
     if(current?.id!==c.id)return;
     syncScriptTabIndicator(c);
@@ -946,6 +972,7 @@ async function loadStudentScript(c,regenerate=false){
     c.studentScriptError='';
     if(!res.supported){
       syncScriptTabIndicator(c);
+      if(!$('.report'))return;
       if(recordTab==='script'){recordTab='result';await displayRecord()}
       else $('[data-action="section"][data-value="script"]')?.remove();
       return;
@@ -954,6 +981,7 @@ async function loadStudentScript(c,regenerate=false){
   }catch(e){
     if(scriptJob?.ctrl===ctrl)scriptJob=null;
     if(e.name==='AbortError'||current?.id!==c.id)return;
+    c.studentScriptPending=false;
     c.studentScriptError=e.status?e.message:'话术暂时无法生成，请稍后重试。';
     paint();
   }
@@ -1044,7 +1072,7 @@ function fullForm(c){
    cell('数学课堂小测',a.quiz,false,a.hours==null),
    ...(a.hours!=null?[cell('校内学习（小时）',a.hours)]:[]),
    cell('课后学习时长',afterMin),
-   cell('医院 ADHD 评估',a.attention),
+   cell('ADHD 评估',a.attention),
  ].join('');
  const goalsList=Array.isArray(a.goals)?a.goals:(a.goals?[a.goals]:[]);
  const dxRaw=a.diagnoses?a.diagnoses:a.sources;
@@ -1062,7 +1090,7 @@ function fullForm(c){
  const hasStrip=goalsList.length||dxList.length||extraTokens.length;
  const stripHtml=hasStrip?`<div class="specMetaStrip">
    ${goalsList.length?`<div class="stripGroup"><span class="stripLabel">家庭期望</span><div class="goalTags">${goalsList.map(g=>`<span class="goalTag">${esc(g)}</span>`).join('')}</div></div>`:''}
-   ${dxList.length?`<div class="stripGroup"><span class="stripLabel">${a.diagnoses?'已有诊断':'已有评估'}</span><div class="dxTags">${dxList.map(d=>`<span class="dxTag">${esc(d)}</span>`).join('')}</div></div>`:''}
+   ${dxList.length?`<div class="stripGroup"><span class="stripLabel">${a.diagnoses?(a.diagnoses.includes('ADHD')?'已有诊断':'其他诊断'):'已有评估'}</span><div class="dxTags">${dxList.map(d=>`<span class="dxTag">${esc(d)}</span>`).join('')}</div></div>`:''}
    ${extraTokens.length?`<div class="stripGroup"><span class="stripLabel">补充指标</span><div class="inlineTokens">${extraTokens.map(([k,v])=>`<span class="inlineToken"><em>${esc(k)}</em><b>${esc(v)}</b></span>`).join('')}</div></div>`:''}
  </div>`:'';
  const specBoard=`<section class="specBoard" aria-label="基本信息与学习情况">
@@ -1428,7 +1456,10 @@ async function run(fn){
 }
 let searchRun=0;
 async function search(value,restoreId){
-  value=value.toUpperCase();
+  value=cleanPhone(value).toUpperCase();
+  const field=$('#search input'),clr=$('#clearPhone');
+  if(field&&field.value!==value)field.value=value;
+  if(clr)clr.hidden=!value;
   const turn=++searchRun, panel=$('#rows'), badge=$('#rosterCount');
   phone=value;historyRows=[];panel.textContent=value?'正在查找…':'正在读取最近评测…';
   if(badge){badge.classList.remove('daily');badge.textContent=value?'正在查找…':'正在读取…'}
@@ -1481,11 +1512,28 @@ async function restoreLogin(){
 }
 document.addEventListener('submit',e=>{
  e.preventDefault();const f=e.target;const d=Object.fromEntries(new FormData(f));
- if(staff&&f.id==='search'){search(d.phone);return}
+ if(staff&&f.id==='search'){
+   const raw=cleanPhone(d.phone).toUpperCase();
+   if(!raw){search('');return}
+   if(!/^(?:1[3-9][0-9]{9}|P[0-9]{3})$/.test(raw)){
+     message('请输入 11 位手机号或 P 开头的三位编号。',true);
+     f.querySelector('input')?.focus();
+     return;
+   }
+   search(raw);return
+ }
  run(async()=>{
   if(f.id==='login'){
-    const res=staff?await teacherLogin(f,d):await api('enter',d);
-    await enterSite(res)
+    if(staff){
+      const res=await teacherLogin(f,d);
+      await enterSite(res);
+    }else{
+      const p=cleanPhone(d.phone),nick=String(d.nickname||'').trim();
+      if(!/^1[3-9][0-9]{9}$/.test(p))throw Object.assign(new Error('请填写 11 位手机号。'),{status:422,field:'phone'});
+      if(!nick)throw Object.assign(new Error('请填写孩子昵称。'),{status:422,field:'nickname'});
+      const res=await api('enter',{phone:p,nickname:nick});
+      await enterSite(res);
+    }
   }
   else await next()
  })
@@ -1500,7 +1548,7 @@ document.addEventListener('click',e=>{
    const pane=$('#pane');if(pane)pane.innerHTML=fullForm(current);
    return;
  }
- if(k==='retryScript'&&staff&&user&&current&&!current.familyPreview){void loadStudentScript(current,false);return}
+ if(k==='retryScript'&&staff&&user&&current&&!current.familyPreview){void loadStudentScript(current,Boolean(current.studentScriptRetryRegen));return}
  if(k==='regenScript'&&staff&&user&&current&&!current.familyPreview){void loadStudentScript(current,true);return}
  if(staff&&user&&$('.speechCatalog')&&['spType','spKind','spSort','spTag','spClear'].includes(k)){
    if(k==='spType'){

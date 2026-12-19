@@ -182,6 +182,12 @@ class Review(Evidence):
                 why = "已核报告明确记录注意力困难。" + (why if candidate else "")
                 candidate = True
         if self.dx and not self.excluded:
+            if ADHD_DX in self.flags or self.obs.diagnosed:
+                self.cite(A, "已核明确诊断", other=["attentionDiagnosis"])
+                return True, "已核明确 ADHD 诊断。" + (why if candidate else "")
+            if self.d.get("attention") == "明确诊断":
+                self.cite(A, "家长填写明确 ADHD 评估", other=["attention"])
+                return True, "家长在 ADHD 评估中选择了明确诊断。" + (why if candidate else "")
             if "ADHD" in self.d.get("diagnoses", ()):
                 self.cite(A, "家长填写 ADHD", other=["diagnoses"])
                 return True, "家长在已有诊断中选择了 ADHD。" + (why if candidate else "")
@@ -258,7 +264,12 @@ class Review(Evidence):
             )
         cited = []
         if self.dx:
-            cited.append("明确 ADHD 诊断记录")
+            if ADHD_DX in self.flags or self.obs.diagnosed:
+                cited.append("明确 ADHD 诊断记录")
+            elif self.d.get("attention") == "明确诊断":
+                cited.append("家长填写 ADHD 明确诊断")
+            else:
+                cited.append("家长填写 ADHD 诊断")
         if self.report_attention:
             cited.append("报告明确记录注意力困难")
         if self.focal:

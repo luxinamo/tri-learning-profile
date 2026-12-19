@@ -1,12 +1,15 @@
 {
-  "version": "profile-lib-20261218.1",
+  "version": "profile-lib-20261219.3",
   "summary": {
     "entriesTotal": 332,
     "uniqueParagraphs": 594,
     "untouched": 203,
     "scrubbed": 122,
     "addedCurated": 7,
-    "dropped": 34
+    "dropped": 34,
+    "version": "profile-lib-20261219.3",
+    "entries": 309,
+    "canonicalParagraphs": 548
   },
   "dropped": [
     {

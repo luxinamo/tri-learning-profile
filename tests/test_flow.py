@@ -833,7 +833,7 @@ def test_unconfirmed_report_never_reaches_evidence_or_model(monkeypatch):
     assert saved["verifiedReports"] == []
     assert saved["result"]["types"] == ["ADHD"]
     assert any("未确认" in message for message in saved["result"]["flags"])
-    assert len(calls) == 1 and "项目" in calls[0]
+    assert calls == []
     assert all("韦氏" not in data for data in calls)
     post(c, "remove", {"id": entry["id"]})
 
@@ -1044,7 +1044,7 @@ def test_multipage_art_submission(monkeypatch, teacher_service):
     body = dict(requestId=uuid.uuid4().hex, answers=a, files=[ref.json()["id"]])
     record = post(parent, "submit", body)
     assert post(parent, "submit", body) == record
-    assert len(saved) == 1 and "项目" in saved[0] and "作品复杂和细节" not in saved[0]
+    assert saved == []
     r = post(parent, "read", record)
     assert r["answers"] == a and "works" not in r and "result" not in r
     with app.db() as c:
@@ -1053,7 +1053,7 @@ def test_multipage_art_submission(monkeypatch, teacher_service):
                 "select payload from records where id=?", (record["id"],)
             ).fetchone()[0]
         )
-    assert not {"qa", "qaVersion"} & y["result"].keys() and "问答" not in saved[0]
+    assert not {"qa", "qaVersion"} & y["result"].keys()
     page = dict(id=record["id"], file=ref.json()["id"], workPage=1)
     thumb = parent.post(app.API+"read", json=dict(page, thumbnail=True))
     assert thumb.status_code == 200 and max(Image.open(io.BytesIO(thumb.content)).size) <= 320
@@ -1496,17 +1496,26 @@ def diagnosis_form(*labels):
 
 
 def test_diagnosis_choices_and_old_form_are_disjoint():
-    choices = ["ADHD", "谱系/ASD", "冲动多动", "发育迟缓", "对立违抗"]
+    choices = ["谱系/ASD", "冲动多动", "发育迟缓", "对立违抗"]
     assert app.FORM["options"]["diagnoses"] == choices
+    assert "ADHD" not in choices
     # A browser can load the previous script just before receiving the new form.
     assert app.FORM["options"]["sources"] == [
         "正式诊断", "医院评估", "机构评估", "学校评估", "未评估或不清楚"
     ]
     script = (app.ROOT / "static/app.js").read_text()
     assert "choice('diagnoses'" in script and "choice('sources'" not in script
+    # Step 4 asks ADHD evaluation before other diagnoses, and puts accept after recent artwork
+    att_pos = script.index("choice('attention'")
+    dx_pos = script.index("choice('diagnoses'")
+    art_pos = script.index("drop('art'")
+    acc_pos = script.index("box('accept'")
+    assert att_pos < dx_pos < art_pos < acc_pos
     validate(diagnosis_form())
     validate(diagnosis_form(*choices))
-    for invalid in ("ADHD", ["ADHD", "ADHD"], ["医院评估"], ["2E"], ["非 ADHD"], [None]):
+    # Legacy records with diagnoses=["ADHD"] stay valid for replay and in-flight tabs
+    validate(diagnosis_form("ADHD"))
+    for invalid in ("ADHD", ["谱系/ASD", "谱系/ASD"], ["医院评估"], ["2E"], ["非 ADHD"], [None]):
         with pytest.raises(ValueError):
             validate(dict(diagnosis_form(), diagnoses=invalid))
     with pytest.raises(ValueError):
@@ -1515,6 +1524,25 @@ def test_diagnosis_choices_and_old_form_are_disjoint():
     validate(old)
     row = app.teacher_summary(dict(answers=old, result={"types": ["ADHD", "2E"]}))
     assert row["diagnoses"] == [] and not row["hasReports"]
+
+
+def test_adhd_from_attention_question_matches_confirmed_report():
+    from extract import current_report
+    from strategy import diagnosis_labels
+
+    a = dict(diagnosis_form(), attention="明确诊断")
+    blank = diagnosis_form()
+    parts = [current_report("临床诊断：ADHD", dict(flags=[], indices={}))]
+    p, r = classify(a), classify(blank, parts)
+    assert p["types"] == r["types"] == ["ADHD"]
+    assert p["steps"]["signals"] == r["steps"]["signals"]
+    assert diagnosis_labels(a, []) == diagnosis_labels(blank, parts) == ["ADHD"]
+    assert "家长" in p["evidence"][0]
+    assert "家长" not in r["evidence"][0]
+    # Explicit exclusion still overrides
+    excl = dict(diagnosis_form("ADHD"), attention="明确排除")
+    assert classify(excl)["types"] == []
+    assert diagnosis_labels(excl, []) == ["非 ADHD"]
 
 
 @pytest.mark.parametrize("choice, direction", [
@@ -1552,8 +1580,11 @@ def test_diagnosis_column_uses_confirmed_evidence_and_priorities():
     from rules import ADHD_DX, BORDERLINE_DX, IMPULSE_DX, TWICE_DX
     from strategy import diagnosis_labels
 
-    a = diagnosis_form(*OPT["diagnoses"])
+    a = dict(diagnosis_form(*OPT["diagnoses"]), attention="明确诊断")
     assert diagnosis_labels(a, []) == ["ADHD", "谱系/ASD", "发育迟缓", "对立违抗"]
+    assert diagnosis_labels(diagnosis_form("ADHD", *OPT["diagnoses"]), []) == [
+        "ADHD", "谱系/ASD", "发育迟缓", "对立违抗"
+    ]
     conflict = [dict(flags=[FLAGS[0], ADHD_DX, IMPULSE_DX, TWICE_DX])]
     assert diagnosis_labels(a, conflict) == [
         "非 ADHD", "冲动多动", "谱系/ASD", "发育迟缓", "对立违抗", "2E"
@@ -1588,6 +1619,63 @@ def test_diagnosis_column_uses_confirmed_evidence_and_priorities():
     for text in ("诊断：疑似对立违抗", "发育迟缓", "家族史：诊断为冲动多动", "未确诊2E",
                  "诊断：排除发育迟缓、对立违抗", "诊断：多动冲动待查", "注意力不集中、冲动多动"):
         assert not preview_findings(text)
+
+
+def test_input_hardening_phone_nickname_dob_file_and_scores():
+    c = client()
+    c.headers["X-Profile-IP"] = "192.0.2.211"
+    # +86, dashes, spaces, and full-width digits normalize cleanly
+    post(c, "enter", {"phone": "+86 138-0013-8099", "nickname": "边界测试娃"})
+    post(c, "enter", {"phone": "１３８００１３８０９９", "nickname": "边界测试娃"})
+    # Invisible / control characters rejected in nickname
+    for bad_nick in ("\u200b", "测试\u202e名", "测试\x00名", "测试\n名"):
+        r = post(c, "enter", {"phone": "13800138099", "nickname": bad_nick}, 422)
+        assert "昵称" in r["detail"]
+    # 0-byte upload and extensionless filename give clear 422 errors
+    r0 = c.post(
+        app.API + "file",
+        data={"kind": "report", "guardian": "true", "scale": "four-v2"},
+        files={"file": ("empty.pdf", b"")},
+    )
+    assert r0.status_code == 422 and "文件为空" in r0.json()["detail"]
+    r_noext = c.post(
+        app.API + "file",
+        data={"kind": "report", "guardian": "true", "scale": "four-v2"},
+        files={"file": ("jpg", b"not-empty")},
+    )
+    assert r_noext.status_code == 422 and "扩展名" in r_noext.json()["detail"]
+
+    # rules.validate hardening
+    base = diagnosis_form()
+    for bad_dob in ("2018-W01-1", "20180101", "2020-02-30", "1989-12-31"):
+        with pytest.raises(ValueError, match="出生日期"):
+            validate(dict(base, dob=bad_dob))
+    with pytest.raises(ValueError, match="非自定义成绩"):
+        validate(dict(base, math="70～89 分", mathScore=80, mathFull=100))
+    with pytest.raises(ValueError, match="整数"):
+        validate(dict(base, iq=115.5))
+    with pytest.raises(ValueError, match="30 字"):
+        validate(dict(base, lowName="分" * 31))
+    with pytest.raises(ValueError, match="数值"):
+        validate(dict(base, iq=""))
+    with pytest.raises(ValueError, match="输入格式"):
+        validate(dict(base, med=None))
+    # four-v1 submit still checks sex/grade/dob when supplied
+    v1 = dict(
+        answer(),
+        scale="four-v1",
+        scores=dict.fromkeys(ITEMS, 1),
+        detail={},
+        ai=False,
+        sex="机器人",
+    )
+    r_v1 = post(
+        c,
+        "submit",
+        {"requestId": uuid.uuid4().hex, "answers": v1, "files": []},
+        422,
+    )
+    assert "性别" in r_v1["detail"]
 
 
 def test_new_diagnoses_saved_listed_and_private(monkeypatch):
