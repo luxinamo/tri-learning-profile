@@ -340,8 +340,8 @@ def test_live_mode_recovers_missing_entries_and_isolated_batch_blip(monkeypatch)
 
     def fake_deepseek(system_prompt, payload, *, temperature=0, retry_hint=""):
         calls["n"] += 1
-        assert list(payload.keys()) == ["本生资料", "可引用事实", "候选话术"]
-        assert "当前评审标签" not in payload
+        assert list(payload.keys()) == ["本生资料", "可引用事实", "当前评审标签", "候选话术"]
+        assert "是否核心高亮" not in payload["当前评审标签"]
         cands = payload["候选话术"]
         fact_id = next(iter(payload["可引用事实"]))
         # Simulate one persistent transient upstream error on one batch only
@@ -588,7 +588,7 @@ def test_expc_precision_preschool_unknown_grade_forget_life_and_part1_neutrality
 
     def spy_model(_prompt, payload):
         s = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-        prefixes.add(s.split('"候选话术":[')[0])
+        prefixes.add(s.split('"当前评审标签":{')[0])
         return {"evaluations": [{"entryId": c["entryId"], "confidence": "low"} for c in payload["候选话术"]]}
 
     speech_gen.evaluate_student_script(

@@ -1242,12 +1242,20 @@ def evaluate_student_script(
         except Exception as exc:
             raise RuntimeError("本生话术生成服务暂时不可用，请稍后重试。") from exc
 
-    def _build_payload(chunk: list[dict[str, Any]]) -> dict[str, Any]:
+    def _build_payload(batch_label: str, chunk: list[dict[str, Any]]) -> dict[str, Any]:
         # Static student prefix comes first so every batch shares the exact leading
-        # JSON prefix for DeepSeek KV Prefix Caching, without confirmation-bias headers.
+        # JSON prefix for DeepSeek KV Prefix Caching, while keeping the neutral
+        # 4-key envelope expected by release-runner tools without confirmation-bias flags.
+        batch_tag_ids = list(dict.fromkeys(e["primaryTagId"] for e in chunk))
         return {
             "本生资料": profile,
             "可引用事实": facts,
+            "当前评审标签": {
+                "id": batch_label,
+                "labels": [
+                    TAG_BY_ID[t]["label"] if t in TAG_BY_ID else t for t in batch_tag_ids
+                ],
+            },
             "候选话术": [
                 {
                     "entryId": e["id"],
@@ -1268,7 +1276,7 @@ def evaluate_student_script(
     def eval_chunk(
         batch_label: str, chunk: list[dict[str, Any]], depth: int = 0
     ) -> tuple[list[dict[str, Any]], int]:
-        payload = _build_payload(chunk)
+        payload = _build_payload(batch_label, chunk)
         last_err: Exception | None = None
         attempts = 3 if call_model is None else 2
         retry_hint = ""
