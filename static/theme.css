@@ -323,8 +323,17 @@ body>header::after{
 }
 .recordHeroLeft{display:flex;flex-direction:column;align-items:flex-start}
 .recordTitleLine{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px}
-.recordMeta{display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap;color:var(--shell-muted);font-size:12.5px}
+.recordMeta{display:flex;gap:6px 10px;align-items:center;flex-wrap:wrap;color:var(--shell-muted);font-size:12.5px}
 .recordMeta>span{white-space:nowrap}
+.heroMetrics{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.heroMetric{
+  display:inline-flex;align-items:baseline;gap:5px;
+  padding:2px 9px;border-radius:999px;
+  background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);
+  font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums;
+}
+.heroMetric em{font-style:normal;color:var(--shell-muted);font-weight:500}
+.heroMetric b{color:#f4f4f6;font-weight:650}
 .srOnly{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .historyPicker{display:inline-flex;align-items:center;max-width:100%}
 .historySelect{
@@ -466,8 +475,8 @@ body>header::after{
 .pastRole,.doc h3 small{display:block;margin-top:2px;font-weight:400}
 
 .roster .row{
-  grid-template-columns:minmax(108px,1.15fr) 104px 88px .68fr .78fr minmax(108px,1.35fr) 88px minmax(150px,1.75fr) 136px;
-  font-size:13px;gap:10px;padding:8px 8px;
+  grid-template-columns:minmax(100px,1.08fr) 98px 82px .58fr .66fr minmax(90px,1.2fr) 82px 88px minmax(136px,1.6fr) 130px;
+  font-size:13px;gap:8px;padding:8px 6px;
 }
 .studentCell{display:flex;align-items:center;gap:8px;min-width:0}
 .studentNameWrap{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
@@ -489,8 +498,11 @@ body>header::after{
 .roster .rowActions button{min-height:28px;padding:3px 9px;font-size:12px;white-space:nowrap}
 .roster .datum>small{display:none}
 .roster .datum>span{display:block;min-width:0}
-.roster .datum:nth-child(2)>span{white-space:nowrap;color:var(--ink);font-size:12.5px}
-.roster .datum:nth-child(3),.roster .datum:nth-child(7){color:var(--muted);font-size:12px;word-break:keep-all}
+.roster .datum.isPhone>span{white-space:nowrap;color:var(--ink);font-size:12.5px}
+.roster .datum.isMuted{color:var(--muted);font-size:12px;word-break:keep-all}
+.engageCell{display:flex;flex-direction:column;gap:1px;font-variant-numeric:tabular-nums;line-height:1.35}
+.engageTime{color:var(--ink);font-size:12.5px;font-weight:580;white-space:nowrap}
+.engageVisits{color:var(--muted);font-size:11.5px;white-space:nowrap}
 .roster .diagnoses{font-size:12.5px;text-align:left;line-height:1.5}
 .roster .diagnoses span{white-space:nowrap}
 .roster .row .present{padding:0;font-weight:620;color:var(--good);min-height:26px;text-decoration:underline;text-underline-offset:3px}
@@ -1228,14 +1240,16 @@ button.miniTag{min-height:26px}
 @media(max-width:1100px){
   .specBoardGrid{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
-@media(max-width:1059px){
+@media(max-width:1139px){
   .roster .row.muted{display:none}
   .roster .row{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px;padding:14px 6px}
   .roster .row .studentCell{grid-column:1/3}
   .roster .rowActions{grid-column:3;grid-row:1;justify-self:end}
   .roster .row .datum{grid-column:auto;font-size:13px}
   .roster .datum>small{display:block;font-size:11.5px;margin-bottom:2px}
-  .roster .row .datum:last-of-type{grid-column:1/-1}
+  .roster .row .datum.isTypes{grid-column:1/-1}
+  .engageCell{flex-direction:row;align-items:baseline;flex-wrap:wrap;gap:2px 6px}
+  .engageVisits::before{content:'·';margin-right:6px;color:var(--strong)}
 }
 @media(max-width:1023px){
   .catalogLayout{grid-template-columns:1fr;gap:18px}
@@ -1357,8 +1371,8 @@ button.miniTag{min-height:26px}
   .roster .row{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px 2px}
   .roster .row .studentCell{grid-column:1}
   .roster .rowActions{grid-column:2;flex-direction:column;align-items:stretch}
-  .roster .row .datum:nth-child(6),.roster .row .datum:nth-child(7){grid-column:1/-1}
-  .roster .row .datum:last-of-type small{display:none}
+  .roster .row .datum.isWide,.roster .row .datum.isEngage{grid-column:1/-1}
+  .roster .row .datum.isTypes small{display:none}
 }
 @media(max-width:570px){
   .options.n3,.q-attention .options,.parts,.q-goals .options{grid-template-columns:1fr}

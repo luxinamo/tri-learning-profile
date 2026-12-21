@@ -175,6 +175,7 @@ def initialize():
     CREATE TABLE IF NOT EXISTS scripts(record_id TEXT PRIMARY KEY, version TEXT NOT NULL, at INTEGER NOT NULL, payload BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS speech_votes(para_id TEXT NOT NULL, teacher_id TEXT NOT NULL, vote INTEGER NOT NULL CHECK(vote IN (1, -1)), at INTEGER NOT NULL, PRIMARY KEY(para_id, teacher_id));
     CREATE INDEX IF NOT EXISTS speech_votes_para ON speech_votes(para_id);
+    CREATE TABLE IF NOT EXISTS engagement(owner TEXT PRIMARY KEY, active_seconds INTEGER NOT NULL DEFAULT 0, result_visits INTEGER NOT NULL DEFAULT 0, last_active_at INTEGER NOT NULL DEFAULT 0, last_visit_at INTEGER NOT NULL DEFAULT 0);
         """)
         c.execute("BEGIN IMMEDIATE")
         migrate_contacts(c)
@@ -230,6 +231,7 @@ def clean():
             "UNION SELECT owner FROM docs UNION SELECT subject FROM sessions WHERE role='parent')"
         )
         c.execute("DELETE FROM contacts WHERE NOT EXISTS (SELECT 1 FROM owners WHERE phone=contacts.lookup)")
+        c.execute("DELETE FROM engagement WHERE owner NOT IN (SELECT id FROM owners)")
 
 
 def client_address(req):
@@ -1042,6 +1044,8 @@ def submit(req: Request, d: dict):
     validate(ans)
     raw_nick = d.get("nickname")
     target_nick = clean_nickname(raw_nick) if raw_nick is not None else info["name"]
+    raw_active = d.get("activeSeconds", 0)
+    need(type(raw_active) is int and 0 <= raw_active <= 7200, "参数无效。")
     ids = d.get("files", [])
     need(
         type(ids) is list
@@ -1166,6 +1170,14 @@ def submit(req: Request, d: dict):
         c.execute(
             "INSERT INTO records VALUES(?,?,?,?)", (key, target_sub, stamp(), seal(payload))
         )
+        if raw_active > 0:
+            credit_engagement(
+                c,
+                target_sub,
+                delta=raw_active,
+                max_delta=7200 if switched else 120,
+                enforce_wall_clock=not switched,
+            )
     if switched:
         new_info = (
             {"name": saved_nick, "isolated": True}
@@ -1178,6 +1190,116 @@ def submit(req: Request, d: dict):
         session(req, resp, "parent", target_sub, new_info)
         return resp
     return {"id": key}
+
+
+def credit_engagement(
+    c,
+    owner_id,
+    *,
+    delta=0,
+    result_visit=False,
+    max_delta=120,
+    enforce_wall_clock=True,
+):
+    row = c.execute(
+        "SELECT active_seconds, result_visits, last_active_at, last_visit_at "
+        "FROM engagement WHERE owner=?",
+        (owner_id,),
+    ).fetchone()
+    now = stamp()
+    active = int(row["active_seconds"]) if row else 0
+    visits = int(row["result_visits"]) if row else 0
+    last_act = int(row["last_active_at"]) if row else 0
+    last_vis = int(row["last_visit_at"]) if row else 0
+    if delta > 0:
+        inc = min(delta, max_delta)
+        if enforce_wall_clock and last_act > 0:
+            inc = min(inc, max(0, now - last_act + 3))
+        if inc > 0:
+            active += inc
+            last_act = now
+    if result_visit:
+        has_rec = c.execute(
+            "SELECT 1 FROM records WHERE owner=? LIMIT 1", (owner_id,)
+        ).fetchone()
+        if has_rec and (last_vis == 0 or now - last_vis >= 30):
+            visits += 1
+            last_vis = now
+    if active > 0 or visits > 0:
+        c.execute(
+            "INSERT INTO engagement(owner, active_seconds, result_visits, last_active_at, last_visit_at) "
+            "VALUES(?,?,?,?,?) "
+            "ON CONFLICT(owner) DO UPDATE SET "
+            "active_seconds=excluded.active_seconds, "
+            "result_visits=excluded.result_visits, "
+            "last_active_at=excluded.last_active_at, "
+            "last_visit_at=excluded.last_visit_at",
+            (owner_id, active, visits, last_act, last_vis),
+        )
+
+
+def resolve_activity_owner(c, ident, info, child_name):
+    if not child_name or child_name.casefold() == info["name"].casefold():
+        return ident
+    if info.get("isolated"):
+        return None
+    owner_row = c.execute("SELECT phone FROM owners WHERE id=?", (ident,)).fetchone()
+    if not owner_row or owner_row["phone"] is None:
+        return None
+    seen = set()
+    for r in c.execute(
+        "SELECT r.owner, o.name, r.payload FROM records r JOIN owners o ON r.owner=o.id "
+        "WHERE o.phone=? ORDER BY r.at DESC, r.rowid DESC",
+        (owner_row["phone"],),
+    ):
+        if r["owner"] in seen:
+            continue
+        data = unseal(r["payload"])
+        if data.get("_isolated") and r["owner"] != ident:
+            continue
+        seen.add(r["owner"])
+        if unseal(r["name"]).casefold() == child_name.casefold():
+            return r["owner"]
+    return None
+
+
+def owner_engagement_map(c, owner_ids):
+    if not owner_ids:
+        return {}
+    q = ",".join("?" * len(owner_ids))
+    return {
+        r["owner"]: {
+            "onlineSeconds": int(r["active_seconds"] or 0),
+            "resultVisits": int(r["result_visits"] or 0),
+            "lastActiveAt": int(r["last_active_at"] or 0),
+            "lastVisitAt": int(r["last_visit_at"] or 0),
+        }
+        for r in c.execute(
+            "SELECT owner, active_seconds, result_visits, last_active_at, last_visit_at "
+            f"FROM engagement WHERE owner IN ({q})",
+            tuple(owner_ids),
+        )
+    }
+
+
+@app.post(API + "activity")
+def activity(req: Request, d: dict):
+    ident, info = who(req, "parent")
+    rate(req, "activity", 600, subject=ident)
+    raw_delta = d.get("delta", 0)
+    need(type(raw_delta) is int and 0 <= raw_delta <= 120, "参数无效。")
+    result_visit = d.get("resultVisit") is True
+    child_name = d.get("childName")
+    if child_name is not None:
+        child_name = clean_nickname(child_name)
+    if raw_delta == 0 and not result_visit:
+        return {"ok": True}
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        target = resolve_activity_owner(c, ident, info, child_name)
+        check(target is not None, 404, "未找到该记录。")
+        credit_engagement(c, target, delta=raw_delta, result_visit=result_visit)
+    return {"ok": True}
 
 
 def require_role_view(req: Request, *, saved: bool = False):
@@ -1372,6 +1494,7 @@ def listed_records(ident, scope, code, query=None, *, grouped=False):
                     tuple(owners),
                 ).fetchall()
             )
+            eng_map = owner_engagement_map(c, list(owners))
             seen_owners = set()
             for r in c.execute(
                 "SELECT r.id,r.at,r.owner,o.name,r.payload FROM records r "
@@ -1383,11 +1506,14 @@ def listed_records(ident, scope, code, query=None, *, grouped=False):
                     continue
                 seen_owners.add(r["owner"])
                 data = unseal(r["payload"])
+                eng = eng_map.get(r["owner"]) or {}
                 row = dict(
                     id=r["id"],
                     at=r["at"],
                     name=unseal(r["name"]),
                     phone=None if data.get("simulation") else owners[r["owner"]],
+                    onlineSeconds=eng.get("onlineSeconds", 0),
+                    resultVisits=eng.get("resultVisits", 0),
                     **teacher_summary(data),
                 )
                 if grouped:
@@ -1404,6 +1530,7 @@ def listed_records(ident, scope, code, query=None, *, grouped=False):
             if not owner_counts:
                 return dict(rows=[], people=0, totalRecords=0)
             q_marks = ",".join("?" * len(owner_counts))
+            eng_map = owner_engagement_map(c, list(owner_counts))
             _, end = shanghai_day()
             seen_owners = set()
             for r in c.execute(
@@ -1417,6 +1544,7 @@ def listed_records(ident, scope, code, query=None, *, grouped=False):
                     continue
                 seen_owners.add(r["owner"])
                 data = unseal(r["payload"])
+                eng = eng_map.get(r["owner"]) or {}
                 rows.append(
                     dict(
                         id=r["id"],
@@ -1424,6 +1552,8 @@ def listed_records(ident, scope, code, query=None, *, grouped=False):
                         name=unseal(r["name"]),
                         phone=None if data.get("simulation") else contact_number(r["phone"], r["number"]),
                         count=owner_counts[r["owner"]],
+                        onlineSeconds=eng.get("onlineSeconds", 0),
+                        resultVisits=eng.get("resultVisits", 0),
                         **teacher_summary(data),
                     )
                 )
@@ -1648,6 +1778,14 @@ def read(req: Request, d: dict):
             if staff and not family_preview and not f
             else None
         )
+        engagement = (
+            owner_engagement_map(c, [row["owner"]]).get(
+                row["owner"],
+                {"onlineSeconds": 0, "resultVisits": 0, "lastActiveAt": 0, "lastVisitAt": 0},
+            )
+            if staff and not family_preview and not f
+            else None
+        )
 
     # Keep this single authorised snapshot. No open connection while auditing,
     # decrypting the original, performing OCR or rendering a page.
@@ -1688,6 +1826,7 @@ def read(req: Request, d: dict):
         name=unseal(row["name"]),
         id=row["id"],
         recordHistory=record_history or [],
+        engagement=engagement or {"onlineSeconds": 0, "resultVisits": 0, "lastActiveAt": 0, "lastVisitAt": 0},
         typeScripts=type_scripts,
         studentScript=student_script,
         studentScriptPending=(can_generate and student_script is None),

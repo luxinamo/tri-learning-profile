@@ -2421,3 +2421,109 @@ def test_teacher_unified_search_grouped_roster_and_record_history(monkeypatch):
     assert detail_old["id"] == r_old["id"] and detail_old["answers"]["grade"] == "大班"
     assert [h["id"] for h in detail_old["recordHistory"]] == [r_new["id"], r_old["id"]]
 
+
+def test_parent_engagement_tracking_and_teacher_visibility(monkeypatch):
+    t = [1800100000]
+    monkeypatch.setattr(app, "stamp", lambda: t[0])
+
+    # 1. Anonymous and teacher sessions cannot post parent activity
+    anon = client()
+    anon.headers["X-Profile-IP"] = "192.0.2.230"
+    post(anon, "activity", {"delta": 10}, 401)
+
+    teacher = client()
+    teacher.headers["X-Profile-IP"] = "192.0.2.231"
+    staff = dict(name="统计教师", login="统计教师", epoch="1", browser="b")
+    monkeypatch.setattr(app, "verify_teacher", lambda *a, **kw: ("staff-eng", staff))
+    post(teacher, "teacher", {"login": "统计教师"})
+    post(teacher, "activity", {"delta": 10}, 401)
+
+    # 2. Parent login & input validation + pre-submission resultVisit ignored
+    parent = client()
+    parent.headers["X-Profile-IP"] = "192.0.2.232"
+    phone = "13800138232"
+    post(parent, "enter", {"phone": phone, "nickname": "乐宇"})
+    for bad in (-1, 121, True, "10"):
+        post(parent, "activity", {"delta": bad}, 422)
+
+    # Pre-submission: heartbeat credits online time, but resultVisit does NOT count before a record exists
+    post(parent, "activity", {"delta": 25, "resultVisit": True})
+    t[0] += 20
+    # Wall-clock clamp: advancing 20s and sending delta=100 credits at most 23s (20+3)
+    post(parent, "activity", {"delta": 100})
+
+    # Submit 乐宇 with remaining 10s un-flushed activeSeconds (advance 12s so wall-clock allows 10s)
+    t[0] += 12
+    r_big = post(
+        parent,
+        "submit",
+        {
+            "requestId": uuid.uuid4().hex,
+            "answers": diagnosis_form(),
+            "nickname": "乐宇",
+            "files": [],
+            "activeSeconds": 10,
+        },
+    )
+    # First real result visit counts (+1); duplicate within 30s is deduped
+    post(parent, "activity", {"resultVisit": True, "childName": "乐宇"})
+    t[0] += 10
+    post(parent, "activity", {"resultVisit": True, "childName": "乐宇"})
+    # After 30s cooldown, revisiting counts (+1 => 2)
+    t[0] += 35
+    post(parent, "activity", {"resultVisit": True, "childName": "乐宇"})
+
+    # 3. Multi-child: submit 乐欣 with 90s held draft activeSeconds; credit 乐宇 from 乐欣 session
+    r_small = post(
+        parent,
+        "submit",
+        {
+            "requestId": uuid.uuid4().hex,
+            "answers": diagnosis_form(),
+            "nickname": "乐欣",
+            "files": [],
+            "activeSeconds": 90,
+        },
+    )
+    post(parent, "activity", {"resultVisit": True, "childName": "乐欣"})
+    t[0] += 40
+    post(parent, "activity", {"delta": 15, "resultVisit": True, "childName": "乐宇"})
+
+    # 4. Stranger on same phone CANNOT target or probe 乐宇 via childName
+    stranger = client()
+    stranger.headers["X-Profile-IP"] = "192.0.2.233"
+    post(stranger, "enter", {"phone": phone, "nickname": "外人"})
+    post(stranger, "activity", {"delta": 10, "childName": "乐宇"}, 404)
+
+    # 5. Teacher roster (recent+grouped & query+grouped) and record detail expose accurate stats
+    expected_big_sec = 25 + 23 + 10 + 15  # 73s
+    expected_big_vis = 3
+    recent = post(teacher, "history", {"teacher": True, "recent": True, "grouped": True})
+    by_name = {r["name"]: r for r in recent["rows"]}
+    assert by_name["乐宇"]["onlineSeconds"] == expected_big_sec
+    assert by_name["乐宇"]["resultVisits"] == expected_big_vis
+    assert by_name["乐欣"]["onlineSeconds"] == 90
+    assert by_name["乐欣"]["resultVisits"] == 1
+
+    searched = post(teacher, "history", {"teacher": True, "query": phone, "grouped": True})
+    by_q = {r["name"]: r for r in searched["rows"]}
+    assert by_q["乐宇"]["onlineSeconds"] == expected_big_sec
+    assert by_q["乐宇"]["resultVisits"] == expected_big_vis
+    assert by_q["乐欣"]["onlineSeconds"] == 90
+    assert by_q["乐欣"]["resultVisits"] == 1
+
+    detail = post(teacher, "read", {"teacher": True, "recent": True, "grouped": True, "id": r_big["id"]})
+    assert detail["engagement"]["onlineSeconds"] == expected_big_sec
+    assert detail["engagement"]["resultVisits"] == expected_big_vis
+
+    # 6. Family preview and parent read NEVER expose engagement stats
+    preview = post(
+        teacher,
+        "read",
+        {"teacher": True, "recent": True, "grouped": True, "familyPreview": True, "id": r_big["id"]},
+    )
+    assert "engagement" not in preview
+    parent_read = post(parent, "read", {"id": r_small["id"]})
+    assert "engagement" not in parent_read
+
+

@@ -4,6 +4,21 @@ const main=$('#main'),nav=$('#nav'),acct=$('#acct'),live=$('#live'),staff=locati
 const esc=x=>String(x??'').replace(/[&"<>']/g,c=>({'&':'&amp;','"':'&quot;',"'":'&#39;','<':'&lt;','>':'&gt;'}[c]));
 const cleanPhone=s=>String(s??'').normalize('NFKC').replace(/[\s-]/g,'').replace(/^\+86/,'');
 const dt=t=>new Date(t*1000).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'});
+function fmtDuration(sec){
+  const s=Math.max(0,Math.floor(Number(sec)||0));
+  if(!s)return '—';
+  if(s<60)return `${s} 秒`;
+  if(s<3600){
+    const m=Math.floor(s/60),r=s%60;
+    return r?`${m} 分 ${r} 秒`:`${m} 分钟`;
+  }
+  const h=Math.floor(s/3600),m=Math.floor((s%3600)/60);
+  return m?`${h} 小时 ${m} 分`:`${h} 小时`;
+}
+function fmtVisits(n){
+  const v=Math.max(0,Math.floor(Number(n)||0));
+  return v?`${v} 次`:'—';
+}
 let groups=[], roleNames={};
 const dual=t=>roleNames[t]?((t==='天赋'?'高天赋':t)+' · '+roleNames[t]):t;
 function portraits(roles,empty=false){
@@ -18,6 +33,8 @@ let openAfterLogin=staff&&['#guide','#speeches','#catalog'].includes(location.ha
 if(['#qna','#guide','#speeches','#catalog'].includes(location.hash))history.replaceState({},'',location.pathname+location.search);
 let contextToken='';
 let form,opts,items,catalogData=null,user='',phone='',answers,files=[],verified=new Set(),step=0,requestId,historyRows=[],familyChildren=[],activeChildName='',surveyNickname='',surveyMode='current',busy=false,returnPage,started=false,scriptJob=null;
+let actTimer=null,actAccum=0,actDraftSec=0,actLastInput=0,actLastTick=0,actBound=false;
+const actVisitSentAt=new Map();
 const voteState=new Map(),votingSet=new Set();
 const speechFilter={type:'全部',kind:'全部',sort:'default',tags:new Set(),query:''};
 const THUMB_UP='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 11v9H4v-9Zm3 9h7.3a2 2 0 0 0 1.9-1.5l1.3-5.2A2 2 0 0 0 18.6 11H14l.8-3.8a1.6 1.6 0 0 0-1.6-2h-.3L10 11Z"/></svg>';
@@ -52,6 +69,70 @@ async function copyFamilyURL(){
   clearTimeout(window.liveTimer);
   live.className='shareNotice';
   window.liveTimer=setTimeout(()=>{if(live.textContent==='已复制家长页面链接')message('')},2000)
+}
+function isDraftOtherChild(){
+  return Boolean(started&&(surveyNickname.trim().toLowerCase()!==user.toLowerCase()));
+}
+function currentActivityTarget(){
+  if(!staff&&user&&!started&&familyChildren.length&&activeChildName)return activeChildName;
+  return user;
+}
+function sendActivity(payload,keepalive=false){
+  if(staff||!user||!contextToken)return Promise.resolve();
+  return fetch('api/activity',{
+    method:'POST',keepalive,
+    headers:{'X-Profile':'1','X-Profile-View':'roles-v1','X-Profile-Context':contextToken,'Content-Type':'application/json'},
+    body:JSON.stringify(payload),
+  }).catch(()=>{});
+}
+function tickActivity(){
+  if(staff||!user||!actLastTick)return;
+  const now=Date.now(),delta=Math.round((now-actLastTick)/1000);
+  actLastTick=now;
+  if(document.visibilityState==='visible'&&(now-actLastInput)<=120000&&delta>0&&delta<=15){
+    if(isDraftOtherChild())actDraftSec+=delta;
+    else actAccum+=delta;
+  }
+}
+function flushActivity(keepalive=false,childOverride=null){
+  tickActivity();
+  if(staff||!user||!contextToken||actAccum<=0)return Promise.resolve();
+  const delta=Math.min(120,actAccum);
+  actAccum=0;
+  const target=childOverride||currentActivityTarget();
+  return sendActivity({delta,...(target?{childName:target}:{})},keepalive);
+}
+function recordResultVisit(childName){
+  if(staff||!user||!contextToken||!childName)return;
+  const key=childName.toLowerCase(),now=Date.now();
+  if(actVisitSentAt.has(key)&&now-actVisitSentAt.get(key)<30000)return;
+  actVisitSentAt.set(key,now);
+  void sendActivity({resultVisit:true,childName});
+}
+function startActivity(){
+  if(staff||!user)return;
+  const mark=()=>{actLastInput=Date.now()};
+  actLastInput=Date.now();actLastTick=Date.now();
+  if(!actBound){
+    actBound=true;
+    for(const ev of ['pointerdown','keydown','scroll','input','touchstart'])
+      window.addEventListener(ev,mark,{passive:true});
+    document.addEventListener('visibilitychange',()=>{
+      if(document.visibilityState==='hidden')void flushActivity(true);
+      else{actLastInput=Date.now();actLastTick=Date.now()}
+    });
+    window.addEventListener('pagehide',()=>{void flushActivity(true)});
+  }
+  if(!actTimer){
+    actTimer=setInterval(()=>{
+      tickActivity();
+      if(actAccum>=15)void flushActivity(false);
+    },5000);
+  }
+}
+function stopActivity(){
+  if(actTimer){clearInterval(actTimer);actTimer=null}
+  actAccum=0;actDraftSec=0;actLastTick=0;actVisitSentAt.clear();
 }
 function draw(html){
   onLeave?.();onLeave=null;
@@ -96,7 +177,7 @@ async function api(url,data={},blob=false,signal){
     const error=new Error(err.detail|| (r.status===413?'文件过大，请缩小后重试。':'请求未完成，请稍后重试。'));
     error.status=r.status;
     if(!authenticating&&(r.status===401||(staff&&[403,409].includes(r.status)))){
-      stopScriptJob();
+      stopScriptJob();stopActivity();
       user='';contextToken='';current=null;started=false;answers=null;files=[];phone='';historyRows=[];familyChildren=[];activeChildName='';surveyNickname='';surveyMode='current';catalogData=null;voteState.clear();speechFilter.tags.clear();returnPage=null;login();
       if(staff)showLoginError(error)
     }
@@ -190,6 +271,7 @@ function renderFamilyHome(){
       ${switcher}
       ${portraits(active.roles,true)}
     </div></div></section>`);
+  recordResultVisit(active.name);
 }
 async function home(restoreId){
   current=null;
@@ -246,9 +328,14 @@ function birthText(dob,at){
 function rows(){
   if(!historyRows.length)return '<p>未找到对应记录，请核对手机号或昵称。</p>';
   if(!staff)return '';
-  const columns=['昵称','手机号','出生日期','年级','学校类型','诊断','评测时间','教学方向'];
-  function cell(title,value){
-    return `<span class="datum"><small>${title}</small><span>${value||'—'}</span></span>`
+  const columns=['昵称','手机号','出生日期','年级','学校类型','诊断','评测时间','家长使用','教学方向'];
+  function cell(title,value,cls=''){
+    return `<span class="datum${cls?' '+cls:''}"><small>${title}</small><span>${value||'—'}</span></span>`
+  }
+  function engagementCell(r){
+    const sec=Number(r.onlineSeconds)||0,vis=Number(r.resultVisits)||0;
+    if(!sec&&!vis)return '';
+    return `<span class="engageCell"><span class="engageTime">${esc(fmtDuration(sec))}</span><span class="engageVisits">结果 ${vis} 次</span></span>`
   }
   function diagnoses(r){
     const labels=(r.diagnoses||[]).map(x=>`<span>${esc(x)}</span>`).join('、<wbr>');
@@ -258,9 +345,10 @@ function rows(){
   }
   return `<div class="rows roster"><div class="row muted">${columns.map(n=>`<span>${n}</span>`).join('')}<span></span></div>
     ${historyRows.map(r=>`<div class="row"><div class="studentCell"><span class="avatar" aria-hidden="true">${esc(Array.from(r.name||'?')[0])}</span><span class="studentNameWrap"><b>${esc(r.name)}</b>${r.count>1?`<span class="visitBadge" title="共提交 ${r.count} 次评测">共 ${r.count} 次</span>`:''}</span></div>
-      ${cell(columns[1],esc(r.phone))}${cell(columns[2],esc(birthText(r.dob,r.at)))}
+      ${cell(columns[1],esc(r.phone),'isPhone')}${cell(columns[2],esc(birthText(r.dob,r.at)),'isMuted')}
       ${cell(columns[3],esc(r.grade))}${cell(columns[4],esc(r.schoolType))}
-      ${cell(columns[5],diagnoses(r))}${cell(columns[6],dt(r.at))}${cell(columns[7],chips(r.types))}
+      ${cell(columns[5],diagnoses(r),'isWide')}${cell(columns[6],dt(r.at),'isMuted')}
+      ${cell(columns[7],engagementCell(r),'isEngage')}${cell(columns[8],chips(r.types),'isTypes')}
       <div class="rowActions">${button('查看记录','read','outline',r.id)}
       <button type="button" class="ghostBtn" data-action="familyView" data-value="${esc(r.id)}" aria-label="查看${esc(r.name)}的家长视图">家长视图</button></div></div>`).join('')}</div>`
 }
@@ -553,9 +641,11 @@ async function openSpeeches(){
   renderSpeechList();
 }
 function newForm(mode='current'){
+  if(!staff&&user)void flushActivity(false,activeChildName);
   answers={scale:'four-v2',scores:{},detail:{},goals:[],diagnoses:[]};
   surveyMode=mode;
   surveyNickname=mode==='other'?'':(activeChildName||user||'');
+  actDraftSec=0;
   started=true;files=[];verified.clear();requestId=crypto.randomUUID();step=0;edit()
 }
 const input=(key,title,type='text',props='')=>`<label>${title}<input name="${key}" type="${type}" value="${esc(answers[key])}" ${props}></label>`;
@@ -822,11 +912,22 @@ function next(){
 }
 async function submit(){
   message('正在核对评分和材料，请稍候…');
+  tickActivity();
   const nick=surveyNickname.trim();
-  const saved=await api('submit',{answers,nickname:nick,files:files.map(f=>f.id),verified:[...verified],requestId});
+  const otherTarget=nick&&nick.toLowerCase()!==user.toLowerCase();
+  const savedAccum=actAccum,savedDraft=actDraftSec;
+  const activeSeconds=Math.min(7200,otherTarget?actDraftSec:actAccum);
+  if(otherTarget)actDraftSec=0;else actAccum=0;
+  let saved;
+  try{
+    saved=await api('submit',{answers,nickname:nick,files:files.map(f=>f.id),verified:[...verified],requestId,activeSeconds});
+  }catch(e){
+    actAccum=savedAccum;actDraftSec=savedDraft;throw e
+  }
   if(saved.name)user=saved.name;
   activeChildName=saved.name||nick||user;
-  started=false;answers=null;files=[];
+  actVisitSentAt.delete(activeChildName.toLowerCase());
+  started=false;answers=null;files=[];actDraftSec=0;
   await home();message('评测已提交。');
 }
 async function upload(kind,list){
@@ -1485,6 +1586,10 @@ async function displayRecord(documentType){
      return `<option value="${esc(h.id)}"${h.id===c.id?' selected':''}>第 ${num} 次${idx===0?'（最新）':''} · ${esc(dt(h.at))}${sub?' · '+esc(sub):''}</option>`;
    }).join('')}</select></label>`
    :`<span>${dt(c.at)}</span>`;
+ const eng=teacherMode&&c.engagement?c.engagement:null;
+ const engageMeta=eng
+   ?`<span class="heroMetrics"><span class="heroMetric" title="家长在线使用分型页面的累计时长"><em>家长在线</em><b>${esc(fmtDuration(eng.onlineSeconds))}</b></span><span class="heroMetric" title="家长访问结果页的累计次数"><em>访问结果</em><b>${esc(fmtVisits(eng.resultVisits))}</b></span></span>`
+   :'';
  const paneBody=recordTab==='answers'?fullForm(c):recordTab==='files'?documents(c):recordTab==='script'?scriptBody(c):resultBody(c);
  draw(`<section class="report ${teacherMode?'teacherRecord':'familyReport'}">
    <div class="heroBand recordHero"><div class="wrap">
@@ -1493,7 +1598,7 @@ async function displayRecord(documentType){
          ${back}
          <div class="recordTitleLine">
            <h1>${esc(c.name)}</h1>
-           <p class="recordMeta">${histPicker}${c.scaleOnly?'':`<span>${amount} 份材料</span>`}</p>
+           <p class="recordMeta">${histPicker}${c.scaleOnly?'':`<span>${amount} 份材料</span>`}${engageMeta}</p>
          </div>
        </div>
        ${roleBadges?`<div class="heroRoles">${roleBadges}</div>`:''}
@@ -1556,9 +1661,10 @@ async function search(value,restoreId){
   }
 }
 async function enterSite(res){
-  if(staff){roleNames=res.roleNames||{};groups=Object.keys(roleNames)}
+  if(staff){roleNames=res.roleNames||{};groups=Object.keys(roleNames);stopActivity()}
   user=res.name;familyChildren=[];activeChildName='';
-  if(!staff||!openAfterLogin)return home();
+  if(!staff){startActivity();return home()}
+  if(!openAfterLogin)return home();
   returnPage=home;
   if(openAfterLogin==='#guide')await openGuide();else await openSpeeches();
   openAfterLogin=''
@@ -1614,7 +1720,10 @@ document.addEventListener('click',e=>{
  }
  if(k==='pickChild'&&!staff&&user){
    const chosen=familyChildren[Number(v)];
-   if(chosen){activeChildName=chosen.name;renderFamilyHome()}
+   if(chosen&&chosen.name!==activeChildName){
+     void flushActivity(false,activeChildName);
+     activeChildName=chosen.name;renderFamilyHome()
+   }
    return;
  }
  if(k==='retryScript'&&staff&&user&&current&&!current.familyPreview){void loadStudentScript(current,Boolean(current.studentScriptRetryRegen));return}
@@ -1686,6 +1795,8 @@ document.addEventListener('click',e=>{
   else if(k==='exit'){
     if(started&&!confirm('离开会清空未提交的答案。确定退出？'))return;
     stopScriptJob();
+    if(!staff&&user)await flushActivity(true);
+    stopActivity();
     await api('exit',{teacher:staff});started=false;location.reload()
   }else if(k==='download'){
     const blob=await api('read',{...filePayload(current),file:v},true),u=URL.createObjectURL(blob);
