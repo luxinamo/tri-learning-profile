@@ -2,6 +2,8 @@
 
 本文档面向希望将本仓库部署到其他服务器、接入其他用户名录/鉴权体系、将部分模块集成到其他前端，或单独迁移复用本项目的**话术知识库、分型策略、AI 解读引擎与工程 Skill** 的开发者。
 
+> **若你们是其他业务部门并需要一站式标准集成**（自有登录/短信/企微 SSO、后台角色与管理员权限、双向用户数据同步与 Webhook、同域 Iframe 模块嵌入、以及跨语言调用无状态 `/engine/v1/*` 分型与 DeepSeek 引擎接口），请直接参阅 **[第三方系统集成规范（INTEGRATION.md）](INTEGRATION.md)** 及升级自检脚本 `tools/verify_integration.py`。
+
 本仓库 100% 不包含任何生产 API Key、业务数据库或外部私有路径依赖；全部核心规则、话术知识库与复核 Skill 均自包含在仓库内。
 
 ---
@@ -16,6 +18,7 @@
 | **逐生专属话术 AI 解读** | `speech_gen.py`、`speech_guard.py` | 是（支持自定义模型回调） | 按四档量表自动映射标签、静态前缀聚合打包、无损校验并 100% 挂载原文段落 |
 | **离线材料提取与作品读图** | `extract.py`、`advice.py` | 报告提取离线；作品读图需视觉模型 | PDF/Word/图片/ZIP 隔离提取韦氏主指数与医院诊断结论；作品结构/细节视觉解析 |
 | **完整 Web 前后端** | `app.py`、`static/`（含 `motion.js` 7 组 Three.js 动效） | 可选（无 Key 时离线部分全可用） | 独立部署，或经同域反代 / BFF 把部分接口或动效接入其他前端 |
+| **第三方集成与无状态引擎接口** | `auth_bridge.py`、`integration_api.py`、`engine_api.py`、`tools/verify_integration.py`、`INTEGRATION.md` | 按接口可选 | 纯环境变量切换外部 HS256 SSO、RBAC、双向数据同步 + HMAC Webhook、Iframe 嵌入与 `/engine/v1/*` 无状态引擎；默认 Fail-Closed |
 | **策略规范与工程 Skill** | `问卷选项与分型.md`、`分型方法与特征.md`、`chat_humanizer.py`、`.agents/skills/learning-profile-replay/`、`.agents/skills/chat-humanizer/` | 否（`chat_humanizer.py` 随线上运行） | 迁移给其他团队或 AI Coding Agent，用于规则迭代、去 AI 味沟通写作、提示词审定与无回归复核 |
 
 ---

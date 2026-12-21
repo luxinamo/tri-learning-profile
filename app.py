@@ -30,6 +30,15 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from advice import artwork, credential, recommend
+from auth_bridge import (
+    auth_mode,
+    builtin_login_allowed,
+    embed_cross_site_cookie,
+    embed_origins,
+    sso_enabled,
+    verify_bearer_token,
+    verify_sso_ticket,
+)
 from chat_ai import (
     FAQ_RETENTION_DAYS,
     FAQ_RETRY_COOLDOWN_SEC,
@@ -49,7 +58,16 @@ from chat_ai import (
     sanitize_question_for_faq,
     summarize_weekly_faqs,
 )
+from engine_api import build_engine_router, plain_result_view
 from evidence import resolve_twice_pair
+from integration_api import (
+    emit_webhook,
+    extract_ai_safe_external_context,
+    integration_allow_phone,
+    integration_token,
+    validate_external_context_payload,
+    validate_external_id,
+)
 from roles import (
     ROLES,
     ROLE_EDIT_ORIGINALS,
@@ -74,6 +92,8 @@ from strategy import diagnosis_labels
 
 BASE = "/learning-profile/"
 API = BASE + "api/"
+INTEGRATION_API = BASE + "integration/v1/"
+ENGINE_API = BASE + "engine/v1/"
 HOME = Path(os.getenv("PROFILE_DATA", "/var/lib/tri-learning-profile"))
 KEY = BOX = None
 PARENT_TTL = 7 * 86400
@@ -217,6 +237,10 @@ def initialize():
     CREATE TABLE IF NOT EXISTS chat_questions(id INTEGER PRIMARY KEY AUTOINCREMENT, mode TEXT NOT NULL CHECK(mode IN ('general','student')), question TEXT NOT NULL, at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS chat_questions_mode_at ON chat_questions(mode, at);
     CREATE TABLE IF NOT EXISTS chat_faq_cache(mode TEXT PRIMARY KEY CHECK(mode IN ('general','student')), questions TEXT NOT NULL, updated_at INTEGER NOT NULL, week_key TEXT NOT NULL, source_count INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS sso_nonces(jti TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS external_links(external_child_id TEXT PRIMARY KEY, owner TEXT, external_family_id TEXT NOT NULL DEFAULT '', context BLOB, updated_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS external_links_owner ON external_links(owner);
+    CREATE INDEX IF NOT EXISTS external_links_family ON external_links(external_family_id);
         """)
         c.execute("BEGIN IMMEDIATE")
         migrate_contacts(c)
@@ -263,14 +287,15 @@ def audit(who, op, target):
 
 def clean():
     with db() as c:
-        for table in ("sessions", "transfers", "devices", "limits"):
+        for table in ("sessions", "transfers", "devices", "limits", "sso_nonces"):
             c.execute("DELETE FROM " + table + " WHERE expires<=?", (stamp(),))
         c.execute("DELETE FROM docs WHERE entry IS NULL AND at<?", (stamp() - 86400,))
         c.execute("DELETE FROM events WHERE at<?", (stamp() - 180 * 86400,))
         c.execute("DELETE FROM scripts WHERE record_id NOT IN (SELECT id FROM records)")
         c.execute(
             "DELETE FROM owners WHERE id NOT IN (SELECT owner FROM devices UNION SELECT owner FROM records "
-            "UNION SELECT owner FROM docs UNION SELECT subject FROM sessions WHERE role='parent')"
+            "UNION SELECT owner FROM docs UNION SELECT subject FROM sessions WHERE role='parent' "
+            "UNION SELECT owner FROM external_links WHERE owner IS NOT NULL)"
         )
         c.execute("DELETE FROM contacts WHERE NOT EXISTS (SELECT 1 FROM owners WHERE phone=contacts.lookup)")
         c.execute("DELETE FROM engagement WHERE owner NOT IN (SELECT id FROM owners)")
@@ -320,76 +345,99 @@ async def invalid(req, exc):
 @app.middleware("http")
 async def guard(req, next_handler):
     path = req.url.path
-    if req.method not in ("GET", "HEAD") and (
-        req.headers.get("origin") != ORIGIN or req.headers.get("x-profile") != "1"
-    ):
-        return Response(status_code=403)
-    if (
-        req.method == "POST"
-        and req.headers.get("content-length", "").isdigit()
-        and int(req.headers["content-length"])
-        > (34 * MB if path == API + "file" else 24 * MB if path == API + "chat" else 64000)
-    ):
-        return Response(status_code=413)
-    if path == API + "file":
-        try:
-            who(req)
-        except HTTPException:
-            return JSONResponse({"detail": "请重新登录后上传。"}, 401)
-    if (
-        path.startswith(API)
-        and path != API + "file"
-        and req.method == "POST"
-        and not req.headers.get("content-type", "").startswith("application/json")
-    ):
-        return Response(status_code=415)
-    if (
-        path.startswith(API)
-        and req.method == "POST"
-        and not req.headers.get("content-length", "").isdigit()
-    ):
-        return Response(status_code=411)
+    s2s = path.startswith(INTEGRATION_API) or path.startswith(ENGINE_API)
+    if s2s:
+        if (
+            req.method in ("POST", "PUT")
+            and req.headers.get("content-length", "").isdigit()
+            and int(req.headers["content-length"])
+            > (
+                34 * MB
+                if path.startswith(ENGINE_API + "extract/")
+                else 24 * MB
+                if path == ENGINE_API + "chat"
+                else 2 * MB
+            )
+        ):
+            return Response(status_code=413)
+    else:
+        if req.method not in ("GET", "HEAD") and (
+            req.headers.get("origin") != ORIGIN or req.headers.get("x-profile") != "1"
+        ):
+            return Response(status_code=403)
+        if (
+            req.method == "POST"
+            and req.headers.get("content-length", "").isdigit()
+            and int(req.headers["content-length"])
+            > (34 * MB if path == API + "file" else 24 * MB if path == API + "chat" else 64000)
+        ):
+            return Response(status_code=413)
+        if path == API + "file":
+            try:
+                who(req)
+            except HTTPException:
+                return JSONResponse({"detail": "请重新登录后上传。"}, 401)
+        if (
+            path.startswith(API)
+            and path != API + "file"
+            and req.method == "POST"
+            and not req.headers.get("content-type", "").startswith("application/json")
+        ):
+            return Response(status_code=415)
+        if (
+            path.startswith(API)
+            and req.method == "POST"
+            and not req.headers.get("content-length", "").isdigit()
+        ):
+            return Response(status_code=411)
     resp = await next_handler(req)
-    if resp.status_code < 400 and hasattr(req.state, "parent_session"):
-        token, subject = req.state.parent_session
-        if await asyncio.to_thread(renew_parent, token, subject, req.cookies.get("lp_device")):
-            req.state.renew_login = ("lp_parent", token)
-    if hasattr(req.state, "renew_login") and resp.status_code < 400:
-        key, token = req.state.renew_login
-        if key == "lp_parent":
-            put(resp, key, token, PARENT_TTL)
-            if req.cookies.get("lp_device"):
-                put(resp, "lp_device", req.cookies["lp_device"], 31536000)
-        else:
-            put(resp, key, token)
-    if "lp_demo" in req.cookies:
-        resp.delete_cookie("lp_demo", path=BASE)
-    resp.headers.update(
-        {
-            "Cache-Control": "private,no-store",
-            "Referrer-Policy": "no-referrer",
-            "X-Content-Type-Options": "nosniff",
-            "X-Frame-Options": "DENY",
-            "X-Robots-Tag": "noindex, nofollow",
-            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; connect-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
-        }
-    )
+    if not s2s:
+        if resp.status_code < 400 and hasattr(req.state, "parent_session"):
+            token, subject = req.state.parent_session
+            if await asyncio.to_thread(renew_parent, token, subject, req.cookies.get("lp_device")):
+                req.state.renew_login = ("lp_parent", token)
+        if hasattr(req.state, "renew_login") and resp.status_code < 400:
+            key, token = req.state.renew_login
+            if key == "lp_parent":
+                put(resp, key, token, PARENT_TTL)
+                if req.cookies.get("lp_device"):
+                    put(resp, "lp_device", req.cookies["lp_device"], 31536000)
+            else:
+                put(resp, key, token)
+        if "lp_demo" in req.cookies:
+            resp.delete_cookie("lp_demo", path=BASE)
+    allowed_frames = embed_origins()
+    frame_ancestors = ("'self' " + " ".join(allowed_frames)) if allowed_frames else "'none'"
+    headers = {
+        "Cache-Control": "private,no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "X-Robots-Tag": "noindex, nofollow",
+        "Content-Security-Policy": (
+            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
+            f"media-src blob:; connect-src 'self'; base-uri 'self'; frame-ancestors {frame_ancestors}; form-action 'self'"
+        ),
+    }
+    if not allowed_frames:
+        headers["X-Frame-Options"] = "DENY"
+    resp.headers.update(headers)
     return resp
 
 
 def put(resp, k, v, ttl=None):
     # Persist across restarts. Browsers can cap retention or clear site data.
+    same_site = "none" if (embed_cross_site_cookie() and secure) else "strict"
     resp.set_cookie(
         k, v, max_age=ttl, expires="Fri, 31 Dec 9999 23:59:59 GMT" if ttl is None else None,
         path=BASE,
-        httponly=True, secure=secure, samesite="strict",
+        httponly=True, secure=secure, samesite=same_site,
     )
 
 
-def session(req, resp, role, sub, info):
+def session(req, resp, role, sub, info, *, ttl_override=None):
     key = "lp_" + role
     tok = uid()
-    ttl = PARENT_TTL if role == "parent" else None
+    ttl = ttl_override if ttl_override is not None else (PARENT_TTL if role == "parent" else None)
     with db() as c:
         c.execute(
             "DELETE FROM sessions WHERE token=?", (digest(req.cookies.get(key, "")),)
@@ -456,6 +504,8 @@ def verify_local_admin_password(login, password):
 
 
 def is_speech_admin(ident, info):
+    if info.get("ssoAuth") is True:
+        return bool(info.get("ssoAdmin") is True or "speeches:edit" in (info.get("permissions") or ()))
     extra = {
         x.strip().casefold()
         for x in os.getenv("PROFILE_ADMIN_LOGINS", "").split(",")
@@ -469,6 +519,12 @@ def is_speech_admin(ident, info):
     if ident.startswith("local:pie:") and login_key == "lux":
         return True
     return login_key in allowed or name_key in allowed
+
+
+def has_teacher_permission(info, perm):
+    if info.get("ssoAuth") is True:
+        return perm in (info.get("permissions") or ())
+    return True
 
 
 def issue_browser(response):
@@ -617,7 +673,14 @@ def who(req, role="parent", *, restoring=False):
     check_context(req, token)
     info = unseal(row["info"])
     if role == "teacher":
-        if row["subject"].startswith("local:admin:") and info.get("localAdmin") is True:
+        if row["subject"].startswith("sso:") and info.get("ssoAuth") is True:
+            check(
+                auth_mode() in ("external", "hybrid")
+                and "records:read" in (info.get("permissions") or ()),
+                403,
+                "权限已变化，请重新登录。",
+            )
+        elif row["subject"].startswith("local:admin:") and info.get("localAdmin") is True:
             admin_key = str(info.get("login") or "").strip().casefold()
             check(
                 admin_key in LOCAL_ADMINS
@@ -638,6 +701,8 @@ def who(req, role="parent", *, restoring=False):
     legacy = row["expires"] is not None
     if role == "parent":
         req.state.parent_session = (token, row["subject"])
+    elif info.get("ssoAuth") is True:
+        pass
     elif legacy or restoring:
         with db() as c:
             # Upgrade only a still-valid, verified session. Never recreate a
@@ -737,6 +802,7 @@ def owner_has_verified_record(c, owner_id):
 
 @app.post(API + "enter")
 def login(req: Request, d: dict):
+    check(builtin_login_allowed(), 403, "当前站点已切换为外部统一登录，请从所属平台进入。")
     rate(req, "login", 40, 600)
     nickname = clean_nickname(d.get("nickname"))
     number = phone_number(d.get("phone"))
@@ -789,6 +855,7 @@ def login(req: Request, d: dict):
 
 @app.post(API + "teacher")
 def teacher(req: Request, d: dict):
+    check(builtin_login_allowed(), 403, "当前站点已切换为外部统一登录，请从所属平台进入。")
     rate(req, "teacher", 30, 600)
     need(isinstance(d.get("login"), str), "请输入教师姓名或邮箱。")
     name = d["login"].strip()
@@ -835,22 +902,206 @@ def login_response(role, info, ident=""):
         data["roleNames"] = {k: v[0] for k, v in ROLES.items()}
         if is_speech_admin(ident, info):
             data["isAdmin"] = True
+        if info.get("ssoAuth") is True:
+            data["permissions"] = list(info.get("permissions") or ())
     return JSONResponse(data)
+
+
+def load_external_context_by_owner(c, owner_id):
+    row = c.execute(
+        "SELECT external_child_id, external_family_id, context, updated_at "
+        "FROM external_links WHERE owner=? ORDER BY updated_at DESC LIMIT 1",
+        (owner_id,),
+    ).fetchone()
+    if not row:
+        return None
+    ctx = unseal(row["context"]) if row["context"] else {}
+    return {
+        "externalChildId": row["external_child_id"],
+        "externalFamilyId": row["external_family_id"] or ctx.get("externalFamilyId") or "",
+        "tags": list(ctx.get("tags") or ()),
+        "displayFields": dict(ctx.get("displayFields") or {}),
+        "aiFields": dict(ctx.get("aiFields") or {}),
+        "updatedAt": int(row["updated_at"] or 0),
+    }
+
+
+def public_external_context(ext):
+    if not ext:
+        return None
+    if not (ext.get("displayFields") or ext.get("tags") or ext.get("externalChildId")):
+        return None
+    return {
+        "externalChildId": ext.get("externalChildId") or "",
+        "externalFamilyId": ext.get("externalFamilyId") or "",
+        "tags": ext.get("tags") or [],
+        "displayFields": ext.get("displayFields") or {},
+        "updatedAt": ext.get("updatedAt") or 0,
+    }
+
+
+def resolve_owner_by_external_child_id(c, ext_child_id):
+    row = c.execute(
+        "SELECT owner FROM external_links WHERE external_child_id=?",
+        (ext_child_id,),
+    ).fetchone()
+    return row["owner"] if row and row["owner"] else None
+
+
+def latest_record_id_for_owner(c, owner_id):
+    if not owner_id:
+        return None
+    row = c.execute(
+        "SELECT id FROM records WHERE owner=? ORDER BY at DESC, rowid DESC LIMIT 1",
+        (owner_id,),
+    ).fetchone()
+    return row["id"] if row else None
+
+
+@app.post(API + "sso/exchange")
+def sso_exchange(req: Request, d: dict):
+    check(sso_enabled(), 404, "Not Found")
+    rate(req, "sso-exchange", 120, 600)
+    raw_ticket = d.get("ticket")
+    try:
+        principal = verify_sso_ticket(raw_ticket)
+    except ValueError as exc:
+        raise HTTPException(401, str(exc)) from exc
+
+    now = stamp()
+    nonce_key = digest("jti:" + principal.jti)
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("DELETE FROM sso_nonces WHERE expires<=?", (now,))
+        inserted = c.execute(
+            "INSERT OR IGNORE INTO sso_nonces(jti, expires) VALUES(?, ?)",
+            (nonce_key, max(now + 60, principal.exp + 60)),
+        ).rowcount
+        check(inserted == 1, 401, "认证票据已使用，请从原系统重新进入。")
+
+    if principal.actor == "staff":
+        raw_ttl = os.getenv("PROFILE_SSO_SESSION_TTL", "43200").strip()
+        try:
+            ttl = max(300, min(86400 * 7, int(raw_ttl)))
+        except ValueError:
+            ttl = 43200
+        info = {
+            "name": principal.name,
+            "login": principal.subject,
+            "ssoAuth": True,
+            "permissions": list(principal.permissions),
+            "ssoAdmin": principal.is_admin,
+            "issuer": principal.issuer,
+        }
+        latest_rid = None
+        if principal.external_child_id:
+            with db() as c:
+                owner_id = resolve_owner_by_external_child_id(c, principal.external_child_id)
+                latest_rid = latest_record_id_for_owner(c, owner_id)
+        data = {
+            "actor": "staff",
+            "role": "teacher",
+            "name": principal.name,
+            "roleNames": {k: v[0] for k, v in ROLES.items()},
+            "permissions": list(principal.permissions),
+        }
+        if principal.is_admin:
+            data["isAdmin"] = True
+        if principal.external_child_id:
+            data["externalChildId"] = principal.external_child_id
+        if latest_rid:
+            data["latestRecordId"] = latest_rid
+        resp = JSONResponse(data)
+        session(req, resp, "teacher", principal.subject, info, ttl_override=ttl)
+        audit(principal.subject, "sso_login", principal.subject)
+        return resp
+
+    # Parent SSO login
+    nickname = clean_nickname(principal.name)
+    raw_phone = phone_number(principal.phone) if principal.phone else None
+    owner_phone_hash = (
+        phone(raw_phone)
+        if raw_phone
+        else digest("sso-family:" + (principal.external_family_id or principal.subject))
+    )
+    family = digest(owner_phone_hash + "|" + nickname.casefold())
+    device = req.cookies.get("lp_device") or uid()
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        sub = None
+        if principal.external_child_id:
+            linked_owner = resolve_owner_by_external_child_id(c, principal.external_child_id)
+            if linked_owner and c.execute("SELECT 1 FROM owners WHERE id=?", (linked_owner,)).fetchone():
+                sub = linked_owner
+        if not sub:
+            existing = c.execute(
+                "SELECT id FROM owners WHERE family=? AND phone=? LIMIT 2",
+                (family, owner_phone_hash),
+            ).fetchall()
+            check(len(existing) <= 1, 409, "有同名记录，请联系老师核对。")
+            if existing:
+                sub = existing[0]["id"]
+            else:
+                sub = uid()
+                c.execute(
+                    "INSERT INTO owners VALUES(?,?,?,?)",
+                    (sub, owner_phone_hash, family, seal(nickname)),
+                )
+        c.execute(
+            "INSERT INTO devices(token, owner, expires) VALUES(?,?,?) "
+            "ON CONFLICT(token, owner) DO UPDATE SET expires=excluded.expires",
+            (digest(device), sub, now + 31536000),
+        )
+        if raw_phone:
+            c.execute(
+                "INSERT INTO contacts(lookup,number) VALUES(?,?) ON CONFLICT(lookup) DO NOTHING",
+                (owner_phone_hash, seal(raw_phone)),
+            )
+        if principal.external_child_id:
+            c.execute(
+                "INSERT INTO external_links(external_child_id, owner, external_family_id, context, updated_at) "
+                "VALUES(?,?,?,?,?) "
+                "ON CONFLICT(external_child_id) DO UPDATE SET "
+                "owner=excluded.owner, "
+                "external_family_id=CASE WHEN excluded.external_family_id<>'' THEN excluded.external_family_id ELSE external_links.external_family_id END, "
+                "updated_at=excluded.updated_at",
+                (principal.external_child_id, sub, principal.external_family_id, None, now),
+            )
+        latest_rid = latest_record_id_for_owner(c, sub)
+    info = {"name": nickname, "ssoAuth": True, "issuer": principal.issuer}
+    if principal.external_child_id:
+        info["externalChildId"] = principal.external_child_id
+    if principal.external_family_id:
+        info["externalFamilyId"] = principal.external_family_id
+    data = {
+        "actor": "parent",
+        "role": "parent",
+        "name": nickname,
+    }
+    if principal.external_child_id:
+        data["externalChildId"] = principal.external_child_id
+    if latest_rid:
+        data["latestRecordId"] = latest_rid
+    resp = JSONResponse(data)
+    put(resp, "lp_device", device, 31536000)
+    session(req, resp, "parent", sub, info)
+    return resp
 
 
 @app.get(API + "session")
 def resume(req: Request, role: str):
+    allowed_sfs = ("same-origin", "same-site", "cross-site") if embed_cross_site_cookie() else ("same-origin",)
     check(
         req.headers.get("x-profile") == "1"
         and req.headers.get("origin", ORIGIN) == ORIGIN
-        and req.headers.get("sec-fetch-site", "same-origin") == "same-origin",
+        and req.headers.get("sec-fetch-site", "same-origin") in allowed_sfs,
         403, "请从本站打开。",
     )
     need(role in ("parent", "teacher"), "请检查登录入口。")
     token = req.cookies.get("lp_" + role)
     rate(req, "resume", 240, 60)
     if not token:
-        return {}
+        return {"externalOnly": True} if auth_mode() == "external" else {}
     rate(req, "resume-session", 30, 60, subject=digest(token))
     ident, info = who(req, role, restoring=True)
     resp = login_response(role, info, ident=ident)
@@ -1376,9 +1627,18 @@ def submit(req: Request, d: dict):
                 == 1,
                 "附件已过期，请重新上传。",
             )
+        submitted_at = stamp()
         c.execute(
-            "INSERT INTO records VALUES(?,?,?,?)", (key, target_sub, stamp(), seal(payload))
+            "INSERT INTO records VALUES(?,?,?,?)", (key, target_sub, submitted_at, seal(payload))
         )
+        if not switched and info.get("externalChildId"):
+            c.execute(
+                "INSERT INTO external_links(external_child_id, owner, external_family_id, context, updated_at) "
+                "VALUES(?,?,?,?,?) "
+                "ON CONFLICT(external_child_id) DO UPDATE SET owner=excluded.owner, updated_at=excluded.updated_at",
+                (info["externalChildId"], target_sub, info.get("externalFamilyId") or "", None, submitted_at),
+            )
+        ext_meta = load_external_context_by_owner(c, target_sub)
         if raw_active > 0:
             credit_engagement(
                 c,
@@ -1387,12 +1647,33 @@ def submit(req: Request, d: dict):
                 max_delta=7200 if switched else 120,
                 enforce_wall_clock=not switched,
             )
+    view_res = plain_result_view(result, payload)
+    ordered_types = view_res.get("types") or []
+    emit_webhook(
+        "assessment.submitted",
+        {
+            "recordId": key,
+            "at": submitted_at,
+            "name": saved_nick,
+            "externalChildId": (ext_meta or {}).get("externalChildId") or "",
+            "externalFamilyId": (ext_meta or {}).get("externalFamilyId") or info.get("externalFamilyId") or "",
+            "grade": ans.get("grade") or "",
+            "types": ordered_types,
+            "primaryType": ordered_types[0] if ordered_types else None,
+            "twicePair": view_res.get("twicePair"),
+            "parentCards": parent_cards(view_res, payload),
+        },
+    )
     if switched:
         new_info = (
             {"name": saved_nick, "isolated": True}
             if info.get("isolated")
             else {"name": saved_nick}
         )
+        if info.get("ssoAuth"):
+            new_info["ssoAuth"] = True
+        if info.get("externalFamilyId"):
+            new_info["externalFamilyId"] = info["externalFamilyId"]
         if hasattr(req.state, "parent_session"):
             delattr(req.state, "parent_session")
         resp = JSONResponse({"id": key, "name": saved_nick})
@@ -1542,6 +1823,10 @@ def listing_scope(d):
         scopes.append("code")
     if "query" in d:
         scopes.append("query")
+    if "externalChildId" in d:
+        scopes.append("externalChildId")
+    if d.get("ssoDirect") is True:
+        scopes.append("ssoDirect")
     if not scopes:
         return None
     check(d.get("teacher") is True, 403, "请登录教师查询站。")
@@ -1553,6 +1838,8 @@ def listing_scope(d):
         )
     elif scopes[0] == "query":
         normalize_query(d["query"])
+    elif scopes[0] == "externalChildId":
+        validate_external_id(d["externalChildId"], "externalChildId")
     return scopes[0]
 
 
@@ -1623,67 +1910,7 @@ def record_window(scope, code):
 def teacher_result_view(result, record=None):
     # Adjust only explanations produced by older classifiers. Never rewrite
     # stored assessments, free text, answers, diagnoses or attachments.
-    def wording(text):
-        return (
-            text.replace("原表强项伴多项困难", "有突出强项，同时有多项困难")
-            .replace("原表情绪表达组合", "情绪与表达表现")
-            .replace("旧表情绪、表达与漏读符合原组合，需核同伴互动。", "情绪、表达与漏读需结合同伴互动情况核对。")
-            .replace("读写两项表现与模型核对", "读写两项表现")
-            .replace("，模型复核一致。", "。")
-            .replace(
-                "注意维持困难仍需支持，教学分组未把它另列一项。",
-                "不是明确的注意力障碍（虽有分心表现，但以当前所列分型为主）。",
-            )
-            .replace(
-                "勾选了物品遗失，不能直接推断学过的内容记不住。",
-                "不是明确的学习记忆问题（家长只勾了容易丢东西，未勾“常忘记所学”）。",
-            )
-            .replace(
-                "多项表现尚不清楚，可以补充一次具体任务的表现。",
-                "不是完整的观察记录（问卷里有多项表现选了“不清楚”，建议先跟家长补充了解）。",
-            )
-            .replace(
-                "作品中暂未读到结构复杂或细节丰富的依据。",
-                "不是明确的规则依赖作品特征（上传作品暂未见明显结构复杂或细节丰富）。",
-            )
-            .replace(
-                "主指数不全，不能据此判断整体偏低。",
-                "不是完整的韦氏主指数报告（缺少部分分项，无法据此判断是否属于迁移性障碍）。",
-            )
-            .replace(
-                "最高和最低两项来自家长手填，未核原报告。",
-                "不是核对过的韦氏原件（最高/最低分来自家长手填，建议结合原报告确认）。",
-            )
-            .replace(
-                "最高和最低项未能配对到同一版韦氏的两项主指数。请核对名称和分数。",
-                "不是同一版本的韦氏主指数（家长手填的最高/最低项无法配对，本次未纳入自动判断）。",
-            )
-            .replace(
-                "多份韦氏指数不一致，逐份保留，待核实版本和日期。",
-                "不是可合并的同一套韦氏分数（多份报告数值不一致，请先核实版本和日期）。",
-            )
-            .replace(
-                "有报告未识别或未确认，已保留给老师查看，未用于自动分析。",
-                "不是本次自动分型的依据（有上传的报告未能识别或家长未确认，请在“作品与报告”里直接看原件）。",
-            )
-        )
-
-    out = dict(result)
-    out["types"] = order_types_for_display(result, record)
-    for key in ("facts", "evidence", "flags", "comparison"):
-        if key in result:
-            out[key] = [wording(t) for t in result[key]]
-    steps = result.get("steps") or {}
-    if steps.get("checks"):
-        out["steps"] = dict(steps, checks=[
-            dict(item, reason=wording(item["reason"])) if item.get("reason") else item
-            for item in steps["checks"]
-        ])
-    if "2E" in (out.get("types") or ()) and not out.get("twicePair") and record is not None:
-        pair = resolve_twice_pair(record)
-        if pair:
-            out["twicePair"] = pair
-    return out
+    return plain_result_view(result, record)
 
 
 def teacher_summary(data):
@@ -1888,9 +2115,40 @@ def history(req: Request, d: dict):
     staff = teacher_view(d)
     ident, info = who(req, "teacher" if staff else "parent")
     scope = listing_scope(d)
-    if scope:
+    if scope in ("today", "recent", "code", "query"):
         rate(req, "search" if scope == "query" else "record-list", 150 if scope == "query" else 240)
         return listed_records(ident, scope, d.get("code"), d.get("query"), grouped=d.get("grouped") is True)
+    if scope == "externalChildId":
+        rate(req, "search", 150)
+        ext_cid = str(d["externalChildId"]).strip()
+        audit(ident, "external_search", ext_cid)
+        with db() as c:
+            ext_owner = resolve_owner_by_external_child_id(c, ext_cid)
+            if not ext_owner:
+                return dict(rows=[], people=0, totalRecords=0)
+            eng = owner_engagement_map(c, [ext_owner]).get(ext_owner) or {}
+            rows = []
+            for r in c.execute(
+                "SELECT r.id,r.at,r.owner,o.name,r.payload,o.phone,t.number FROM records r "
+                "JOIN owners o ON r.owner=o.id LEFT JOIN contacts t ON t.lookup=o.phone "
+                "WHERE r.owner=? ORDER BY r.at DESC,r.rowid DESC",
+                (ext_owner,),
+            ):
+                data = unseal(r["payload"])
+                rows.append(
+                    dict(
+                        id=r["id"],
+                        at=r["at"],
+                        name=unseal(r["name"]),
+                        phone=None if data.get("simulation") else contact_number(r["phone"], r["number"]),
+                        onlineSeconds=eng.get("onlineSeconds", 0),
+                        resultVisits=eng.get("resultVisits", 0),
+                        twicePair=resolve_twice_pair(data),
+                        **teacher_summary(data),
+                    )
+                )
+        return dict(rows=rows, people=1 if rows else 0, totalRecords=len(rows))
+    need(scope is None, "请重新选择查询范围。")
     if not staff:
         require_role_view(req)
     field = "o.id"
@@ -1944,10 +2202,21 @@ def history(req: Request, d: dict):
     }
 
 
-def fetch_authorized_record(c, d, scope, staff, whoid):
+def fetch_authorized_record(c, d, scope, staff, whoid, *, staff_info=None):
     """Fetch a record row if authorized under the caller's role and listing scope."""
+    rec_id = d.get("id")
+    if scope == "externalChildId":
+        ext_owner = resolve_owner_by_external_child_id(c, str(d["externalChildId"]).strip())
+        if not ext_owner:
+            return None
+        if not rec_id:
+            rec_id = latest_record_id_for_owner(c, ext_owner)
+            if not rec_id:
+                return None
+    if not isinstance(rec_id, str) or not rec_id:
+        return None
     sql = "SELECT o.phone,o.name,r.* FROM records r JOIN owners o ON r.owner=o.id WHERE r.id=?"
-    params = (d["id"],)
+    params = (rec_id,)
     grouped = d.get("grouped") is True
     if scope in ("today", "code") or (scope == "recent" and not grouped):
         window, args = record_window(scope, d.get("code"))
@@ -1958,6 +2227,16 @@ def fetch_authorized_record(c, d, scope, staff, whoid):
         allowed = row is not None and row["owner"] in matched_query_owners(c, d["query"])
     elif scope == "recent" and grouped:
         allowed = row is not None and row["owner"] in grouped_recent_owners(c)
+    elif scope == "externalChildId":
+        ext_owner = resolve_owner_by_external_child_id(c, str(d["externalChildId"]).strip())
+        allowed = row is not None and ext_owner is not None and row["owner"] == ext_owner
+    elif scope == "ssoDirect":
+        allowed = (
+            row is not None
+            and staff
+            and isinstance(staff_info, dict)
+            and staff_info.get("ssoAuth") is True
+        )
     elif scope:
         allowed = row is not None
     elif staff:
@@ -2012,15 +2291,17 @@ def read(req: Request, d: dict):
         check(staff and d.get("file"), 403, "请重新选择报告。")
         rate(req, "preview", 300)
     need(
-        type(d.get("id")) is str and type(d.get("file", "")) is str, "请检查记录编号。"
+        (type(d.get("id")) is str or (staff and scope == "externalChildId" and "id" not in d))
+        and type(d.get("file", "")) is str,
+        "请检查记录编号。",
     )
     with db() as c:
-        row = fetch_authorized_record(c, d, scope, staff, whoid)
+        row = fetch_authorized_record(c, d, scope, staff, whoid, staff_info=info)
         check(row, 404, "未找到该记录。")
         r = unseal(row["payload"])
         if r.get("simulation") or row["owner"].startswith("survey-v5:"):
             check(staff, 404, "未找到该记录。")
-        limited = not staff and not on_origin(req, c, whoid, r)
+        limited = not staff and not info.get("ssoAuth") and not on_origin(req, c, whoid, r)
         if limited:
             check(not d.get("file"), 404, "未找到附件。")
         f = None
@@ -2043,6 +2324,11 @@ def read(req: Request, d: dict):
                 row["owner"],
                 {"onlineSeconds": 0, "resultVisits": 0, "lastActiveAt": 0, "lastVisitAt": 0},
             )
+            if staff and not family_preview and not f
+            else None
+        )
+        ext_context = (
+            public_external_context(load_external_context_by_owner(c, row["owner"]))
             if staff and not family_preview and not f
             else None
         )
@@ -2085,7 +2371,7 @@ def read(req: Request, d: dict):
     if r.get("simulation") or r.get("archive"):
         view["materialGallery"] = True
     view["result"] = teacher_result_view(r["result"], r)
-    return dict(
+    out = dict(
         **view,
         roles=cards(ordered_types, overrides=overrides),
         at=row["at"],
@@ -2097,6 +2383,9 @@ def read(req: Request, d: dict):
         studentScript=student_script,
         studentScriptPending=(can_generate and student_script is None),
     )
+    if ext_context:
+        out["externalContext"] = ext_context
+    return out
 
 
 def _chat_student_meta(row_id, name, at_ts, payload, *, source="page", phone_masked=""):
@@ -2223,7 +2512,8 @@ def _maybe_trigger_weekly_faq_refresh(weeks: dict[str, str], counts: dict[str, i
 
 @app.post(API + "chat-faqs")
 def teacher_chat_faqs(req: Request, d: dict):
-    ident, _ = who(req, "teacher")
+    ident, info = who(req, "teacher")
+    check(has_teacher_permission(info, "chat:use"), 403, "当前账号暂未开通分型沟通助手权限。")
     rate(req, "chat_faqs", 120, 600, subject=ident)
     faqs, weeks, updated, counts = _cached_faqs_snapshot()
     _maybe_trigger_weekly_faq_refresh(weeks, counts)
@@ -2237,7 +2527,8 @@ def teacher_chat_faqs(req: Request, d: dict):
 
 @app.post(API + "chat")
 def teacher_chat(req: Request, d: dict):
-    ident, _ = who(req, "teacher")
+    ident, info = who(req, "teacher")
+    check(has_teacher_permission(info, "chat:use"), 403, "当前账号暂未开通分型沟通助手权限。")
     rate(req, "chat", 60, 600, subject=ident)
     raw_msg = d.get("message", "")
     need(isinstance(raw_msg, str), "请检查提问内容。")
@@ -2252,14 +2543,22 @@ def teacher_chat(req: Request, d: dict):
     if req_record_id is not None:
         need(isinstance(req_record_id, str), "记录编号无效。")
         req_record_id = req_record_id.strip() or None
+    req_ext_child = d.get("externalChildId")
+    if not req_record_id and isinstance(req_ext_child, str) and req_ext_child.strip():
+        ext_cid = validate_external_id(req_ext_child, "externalChildId")
+        with db() as c:
+            ext_owner = resolve_owner_by_external_child_id(c, ext_cid)
+            req_record_id = latest_record_id_for_owner(c, ext_owner)
     raw_source = d.get("studentSource")
     student_source = raw_source if raw_source in ("page", "phone") else "page"
 
     student_record = None
+    student_owner = None
     student_at = None
     student_history = None
     student_script = None
     student_meta = None
+    external_ai_context = None
     scrub_names: list[str] = []
     switched_student = False
     mentioned_phone = extract_china_phone(msg)
@@ -2317,9 +2616,11 @@ def teacher_chat(req: Request, d: dict):
                     "candidates": cands,
                 }
             rid, own_id, student_at, cname, student_record = chosen
+            student_owner = own_id
             switched_student = bool(req_record_id and req_record_id != rid)
             student_history = owner_record_history(c, own_id)
             student_meta = _chat_student_meta(rid, cname, student_at, student_record, source="phone", phone_masked=masked)
+            raw_ext = load_external_context_by_owner(c, own_id)
         student_script = cached_script(student_meta["recordId"])
     elif req_record_id:
         with db() as c:
@@ -2330,6 +2631,7 @@ def teacher_chat(req: Request, d: dict):
             ).fetchone()
             check(row is not None, 404, "未找到该学生的评测记录。")
             student_record = unseal(row["payload"])
+            student_owner = row["owner"]
             student_at = row["at"]
             cname = unseal(row["name"])
             scrub_names.append(cname)
@@ -2348,6 +2650,7 @@ def teacher_chat(req: Request, d: dict):
                 source=student_source,
                 phone_masked=phone_masked,
             )
+            raw_ext = load_external_context_by_owner(c, row["owner"])
         student_script = cached_script(student_meta["recordId"])
     elif not imgs and looks_like_nickname_student_query(msg):
         audit(ident, "chat_nickname_prompt", "general")
@@ -2356,6 +2659,14 @@ def teacher_chat(req: Request, d: dict):
             "student": None,
             "candidates": [],
         }
+    else:
+        raw_ext = None
+
+    if student_record is not None and raw_ext:
+        rec_dob_for_ext = (student_record.get("answers") or {}).get("dob") or (student_record.get("archive") or {}).get("dob")
+        external_ai_context = extract_ai_safe_external_context(
+            raw_ext, scrub_names=tuple(scrub_names), dob=rec_dob_for_ext
+        ) or None
 
     overrides = speech_overrides()
     result_view = (
@@ -2373,6 +2684,7 @@ def teacher_chat(req: Request, d: dict):
             result_view=result_view,
             record_history=student_history,
             cached_script=student_script,
+            external_ai_context=external_ai_context,
             overrides=overrides,
             scrub_names=tuple(scrub_names),
         )
@@ -2407,14 +2719,15 @@ def teacher_chat(req: Request, d: dict):
 @app.post(API + "script")
 def teacher_script(req: Request, d: dict):
     check(teacher_view(d), 403, "请登录教师查询站。")
-    whoid, _ = who(req, "teacher")
+    whoid, info = who(req, "teacher")
     scope = listing_scope(d)
     need(type(d.get("id")) is str, "请检查记录编号。")
     regenerate = d.get("regenerate") is True
     with db() as c:
-        row = fetch_authorized_record(c, d, scope, True, whoid)
+        row = fetch_authorized_record(c, d, scope, True, whoid, staff_info=info)
         check(row, 404, "未找到该记录。")
         record_id = row["id"]
+        record_owner = row["owner"]
         record_data = unseal(row["payload"])
 
     if not regenerate:
@@ -2425,6 +2738,7 @@ def teacher_script(req: Request, d: dict):
     if not permits_script(record_data):
         return {"supported": False, "version": SCRIPT_VERSION, "items": []}
 
+    saved_fresh = False
     with script_lock(record_id):
         if not regenerate:
             stored = cached_script(record_id)
@@ -2447,6 +2761,19 @@ def teacher_script(req: Request, d: dict):
                     "ON CONFLICT(record_id) DO UPDATE SET version=excluded.version, at=excluded.at, payload=excluded.payload",
                     (record_id, SCRIPT_VERSION, stamp(), seal(generated)),
                 )
+                ext_meta = load_external_context_by_owner(c, record_owner)
+            saved_fresh = True
+    if saved_fresh:
+        emit_webhook(
+            "script.generated",
+            {
+                "recordId": record_id,
+                "externalChildId": (ext_meta or {}).get("externalChildId") or "",
+                "externalFamilyId": (ext_meta or {}).get("externalFamilyId") or "",
+                "version": SCRIPT_VERSION,
+                "itemCount": len(generated.get("items") or []),
+            },
+        )
     audit(whoid, "script", record_id)
     return hydrate_script(generated, vote_stats(whoid), overrides=speech_overrides())
 
@@ -2504,7 +2831,326 @@ def remove(req: Request, d: dict):
         check(
             record and on_origin(req, c, sub, unseal(record[0])), 404, "未找到该记录。"
         )
+        ext_meta = load_external_context_by_owner(c, sub)
         c.execute("DELETE FROM docs WHERE entry=? AND owner=?", (d["id"], sub))
         c.execute("DELETE FROM scripts WHERE record_id=?", (d["id"],))
         c.execute("DELETE FROM records WHERE id=? AND owner=?", (d["id"], sub))
+    emit_webhook(
+        "record.deleted",
+        {
+            "recordId": d["id"],
+            "externalChildId": (ext_meta or {}).get("externalChildId") or "",
+            "externalFamilyId": (ext_meta or {}).get("externalFamilyId") or "",
+        },
+    )
     return {}
+
+
+# ---------------------------------------------------------------------------
+# Third-Party Server-to-Server Integration API (`/learning-profile/integration/v1/*`)
+# Fail-closed (404) when `PROFILE_INTEGRATION_TOKEN` / `_FILE` is unset.
+# ---------------------------------------------------------------------------
+
+
+def require_integration_auth(req: Request) -> None:
+    expected = integration_token()
+    if not expected:
+        raise HTTPException(404)
+    if not verify_bearer_token(req.headers.get("authorization"), expected):
+        raise HTTPException(401, "集成接口鉴权失败。")
+
+
+def _format_integration_record(
+    c,
+    row,
+    *,
+    scope: str = "summary",
+    include_phone: bool = False,
+    overrides=None,
+):
+    payload = unseal(row["payload"])
+    view = plain_result_view(payload.get("result") or {}, payload)
+    ordered = view.get("types") or []
+    summary = teacher_summary(payload)
+    eng = owner_engagement_map(c, [row["owner"]]).get(
+        row["owner"],
+        {"onlineSeconds": 0, "resultVisits": 0, "lastActiveAt": 0, "lastVisitAt": 0},
+    )
+    ext = load_external_context_by_owner(c, row["owner"])
+    raw_phone = None
+    if row["phone"]:
+        crow = c.execute("SELECT number FROM contacts WHERE lookup=?", (row["phone"],)).fetchone()
+        if crow:
+            raw_phone = contact_number(row["phone"], crow["number"])
+    script_row = c.execute(
+        "SELECT version, payload FROM scripts WHERE record_id=?",
+        (row["id"],),
+    ).fetchone()
+    has_script = bool(script_row and script_row["version"] == SCRIPT_VERSION)
+    out = {
+        "recordId": row["id"],
+        "at": row["at"],
+        "name": unseal(row["name"]),
+        "externalChildId": (ext or {}).get("externalChildId") or "",
+        "externalFamilyId": (ext or {}).get("externalFamilyId") or "",
+        "grade": summary.get("grade") or "",
+        "schoolType": summary.get("schoolType") or "",
+        "dob": summary.get("dob") or "",
+        "types": ordered,
+        "primaryType": ordered[0] if ordered else None,
+        "twicePair": view.get("twicePair"),
+        "diagnoses": summary.get("diagnoses") or [],
+        "parentCards": parent_cards(view, payload, overrides=overrides),
+        "engagement": eng,
+        "hasCachedScript": has_script,
+    }
+    if raw_phone:
+        out["phoneMasked"] = mask_phone(raw_phone)
+        if include_phone and integration_allow_phone():
+            out["phone"] = raw_phone
+    if scope == "full":
+        out["answers"] = payload.get("answers") or {}
+        out["result"] = view
+        out["verifiedReports"] = payload.get("verifiedReports") or []
+        out["works"] = payload.get("works") or []
+        out["typeScripts"] = type_script_view(ordered, overrides=overrides)
+        if has_script:
+            try:
+                out["studentScript"] = hydrate_script(unseal(script_row["payload"]), {}, overrides=overrides)
+            except Exception:
+                out["studentScript"] = None
+        else:
+            out["studentScript"] = None
+        if ext:
+            out["externalContext"] = {
+                "tags": ext.get("tags") or [],
+                "displayFields": ext.get("displayFields") or {},
+                "aiFields": ext.get("aiFields") or {},
+                "updatedAt": ext.get("updatedAt") or 0,
+            }
+    return out
+
+
+@app.put(INTEGRATION_API + "students/{external_child_id}/context")
+def integration_put_context(req: Request, external_child_id: str, d: dict):
+    require_integration_auth(req)
+    cid = validate_external_id(external_child_id, "externalChildId")
+    ctx = validate_external_context_payload(d)
+    now = stamp()
+    stored_ctx = {
+        "externalFamilyId": ctx["externalFamilyId"],
+        "name": ctx["name"],
+        "tags": ctx["tags"],
+        "displayFields": ctx["displayFields"],
+        "aiFields": ctx["aiFields"],
+    }
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        existing = c.execute(
+            "SELECT owner, external_family_id FROM external_links WHERE external_child_id=?",
+            (cid,),
+        ).fetchone()
+        linked_owner = existing["owner"] if existing and existing["owner"] else None
+        ext_fam = ctx["externalFamilyId"] or (existing["external_family_id"] if existing else "")
+        if not linked_owner and ctx["phone"] and ctx["name"]:
+            ph = phone(ctx["phone"])
+            fam = digest(ph + "|" + ctx["name"].casefold())
+            matches = c.execute(
+                "SELECT id FROM owners WHERE family=? AND phone=? LIMIT 2",
+                (fam, ph),
+            ).fetchall()
+            if len(matches) == 1:
+                linked_owner = matches[0]["id"]
+        c.execute(
+            "INSERT INTO external_links(external_child_id, owner, external_family_id, context, updated_at) "
+            "VALUES(?,?,?,?,?) "
+            "ON CONFLICT(external_child_id) DO UPDATE SET "
+            "owner=COALESCE(external_links.owner, excluded.owner), "
+            "external_family_id=CASE WHEN excluded.external_family_id<>'' THEN excluded.external_family_id ELSE external_links.external_family_id END, "
+            "context=excluded.context, "
+            "updated_at=excluded.updated_at",
+            (cid, linked_owner, ext_fam, seal(stored_ctx), now),
+        )
+        final_owner = c.execute(
+            "SELECT owner FROM external_links WHERE external_child_id=?",
+            (cid,),
+        ).fetchone()["owner"]
+    return {
+        "ok": True,
+        "externalChildId": cid,
+        "externalFamilyId": ext_fam,
+        "linked": bool(final_owner),
+        "updatedAt": now,
+    }
+
+
+@app.get(INTEGRATION_API + "students/{external_child_id}/context")
+def integration_get_context(req: Request, external_child_id: str):
+    require_integration_auth(req)
+    cid = validate_external_id(external_child_id, "externalChildId")
+    with db() as c:
+        row = c.execute(
+            "SELECT external_child_id, owner, external_family_id, context, updated_at "
+            "FROM external_links WHERE external_child_id=?",
+            (cid,),
+        ).fetchone()
+    check(row is not None, 404, "未找到该外部学生的补充档案。")
+    ctx = unseal(row["context"]) if row["context"] else {}
+    return {
+        "externalChildId": row["external_child_id"],
+        "externalFamilyId": row["external_family_id"] or ctx.get("externalFamilyId") or "",
+        "linked": bool(row["owner"]),
+        "name": ctx.get("name") or "",
+        "tags": list(ctx.get("tags") or ()),
+        "displayFields": dict(ctx.get("displayFields") or {}),
+        "aiFields": dict(ctx.get("aiFields") or {}),
+        "updatedAt": int(row["updated_at"] or 0),
+    }
+
+
+@app.delete(INTEGRATION_API + "students/{external_child_id}/context")
+def integration_delete_context(req: Request, external_child_id: str):
+    require_integration_auth(req)
+    cid = validate_external_id(external_child_id, "externalChildId")
+    with db() as c:
+        deleted = c.execute(
+            "DELETE FROM external_links WHERE external_child_id=?",
+            (cid,),
+        ).rowcount
+    return {"ok": True, "deleted": bool(deleted)}
+
+
+@app.get(INTEGRATION_API + "students/{external_child_id}/latest")
+def integration_student_latest(
+    req: Request,
+    external_child_id: str,
+    scope: str = "summary",
+    includePhone: bool = False,
+):
+    require_integration_auth(req)
+    cid = validate_external_id(external_child_id, "externalChildId")
+    need(scope in ("summary", "full"), "scope 仅支持 summary 或 full。")
+    overrides = speech_overrides()
+    with db() as c:
+        owner_id = resolve_owner_by_external_child_id(c, cid)
+        check(owner_id is not None, 404, "未找到该外部学生的关联记录。")
+        row = c.execute(
+            "SELECT r.rowid AS rid, r.id, r.owner, r.at, r.payload, o.name, o.phone "
+            "FROM records r JOIN owners o ON r.owner=o.id "
+            "WHERE r.owner=? ORDER BY r.at DESC, r.rowid DESC LIMIT 1",
+            (owner_id,),
+        ).fetchone()
+        check(row is not None, 404, "该学生尚未提交评测。")
+        item = _format_integration_record(
+            c, row, scope=scope, include_phone=includePhone, overrides=overrides
+        )
+        hist = owner_record_history(c, owner_id)
+    return {"record": item, "history": hist}
+
+
+@app.get(INTEGRATION_API + "records")
+def integration_list_records(
+    req: Request,
+    since: int | None = None,
+    until: int | None = None,
+    limit: int = 50,
+    cursor: str | None = None,
+    order: str = "asc",
+    scope: str = "summary",
+    externalChildId: str | None = None,
+    externalFamilyId: str | None = None,
+    phoneQuery: str | None = None,
+    includePhone: bool = False,
+):
+    require_integration_auth(req)
+    need(scope in ("summary", "full"), "scope 仅支持 summary 或 full。")
+    need(order in ("asc", "desc"), "order 仅支持 asc 或 desc。")
+    page_size = max(1, min(100, int(limit)))
+    raw_phone_q = phoneQuery or req.query_params.get("phone")
+    where = ["r.owner NOT LIKE 'survey-v5:%'"]
+    params: list = []
+    if since is not None:
+        where.append("r.at>=?")
+        params.append(int(since))
+    if until is not None:
+        where.append("r.at<?")
+        params.append(int(until))
+    if cursor:
+        parts = cursor.split(":", 1)
+        need(len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit(), "cursor 格式无效。")
+        c_at, c_rid = int(parts[0]), int(parts[1])
+        if order == "asc":
+            where.append("(r.at>? OR (r.at=? AND r.rowid>?))")
+        else:
+            where.append("(r.at<? OR (r.at=? AND r.rowid<?))")
+        params.extend([c_at, c_at, c_rid])
+    if externalChildId:
+        cid = validate_external_id(externalChildId, "externalChildId")
+        where.append("r.owner IN (SELECT owner FROM external_links WHERE external_child_id=? AND owner IS NOT NULL)")
+        params.append(cid)
+    if externalFamilyId:
+        fid = validate_external_id(externalFamilyId, "externalFamilyId")
+        where.append("r.owner IN (SELECT owner FROM external_links WHERE external_family_id=? AND owner IS NOT NULL)")
+        params.append(fid)
+    if raw_phone_q:
+        where.append("o.phone=?")
+        params.append(phone(raw_phone_q))
+
+    direction = "ASC" if order == "asc" else "DESC"
+    sql = (
+        "SELECT r.rowid AS rid, r.id, r.owner, r.at, r.payload, o.name, o.phone "
+        "FROM records r JOIN owners o ON r.owner=o.id "
+        "WHERE " + " AND ".join(where) + f" ORDER BY r.at {direction}, r.rowid {direction} LIMIT ?"
+    )
+    overrides = speech_overrides()
+    items = []
+    next_cursor = None
+    with db() as c:
+        rows = c.execute(sql, (*params, page_size + 1)).fetchall()
+        has_more = len(rows) > page_size
+        page_rows = rows[:page_size]
+        for row in page_rows:
+            payload = unseal(row["payload"])
+            if payload.get("simulation"):
+                continue
+            items.append(
+                _format_integration_record(
+                    c, row, scope=scope, include_phone=includePhone, overrides=overrides
+                )
+            )
+        if has_more and page_rows:
+            last = page_rows[-1]
+            next_cursor = f"{last['at']}:{last['rid']}"
+    return {
+        "items": items,
+        "count": len(items),
+        "hasMore": bool(next_cursor),
+        "nextCursor": next_cursor,
+    }
+
+
+@app.post(INTEGRATION_API + "sessions/revoke")
+def integration_revoke_sessions(req: Request, d: dict):
+    require_integration_auth(req)
+    raw_list: list[str] = []
+    if isinstance(d.get("subject"), str) and d["subject"].strip():
+        raw_list.append(d["subject"].strip())
+    if isinstance(d.get("subjects"), list):
+        for s in d["subjects"]:
+            if isinstance(s, str) and s.strip():
+                raw_list.append(s.strip())
+    need(1 <= len(raw_list) <= 50, "请提供 1 至 50 个待注销的 subject。")
+    targets: list[str] = []
+    for raw in raw_list:
+        val = validate_external_id(raw, "subject")
+        targets.append(val)
+        if not val.startswith("sso:"):
+            targets.append("sso:" + val)
+    targets = list(dict.fromkeys(targets))
+    q_marks = ",".join("?" * len(targets))
+    with db() as c:
+        revoked = c.execute(f"DELETE FROM sessions WHERE subject IN ({q_marks})", tuple(targets)).rowcount
+    return {"ok": True, "revoked": int(revoked)}
+
+
+app.include_router(build_engine_router(ENGINE_API.rstrip("/"), process_fn=process, overrides_fn=speech_overrides))

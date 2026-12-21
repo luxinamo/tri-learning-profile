@@ -970,7 +970,18 @@ dd{font-weight:600;color:var(--ink)}
 .stepCardTop .kept{color:var(--good);background:var(--mint);border-color:color-mix(in srgb,var(--good) 28%,transparent)}
 .stepCard p{font-size:12.5px;line-height:1.58;color:var(--ink-2)}
 
-.factsSection{margin-top:14px;border:1px solid var(--line);border-radius:10px;background:var(--page)}
+.factsSection,.extContextCard{margin-top:14px;border:1px solid var(--line);border-radius:10px;background:var(--page)}
+.extContextHead{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.extContextHead h3{margin:0}
+.extTagRow{display:flex;flex-wrap:wrap;gap:6px}
+.extFieldGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 12px;margin:0}
+.extField{display:grid;gap:2px;min-width:0;padding:8px 10px;border-radius:8px;background:var(--band);border:1px solid var(--line)}
+.extField dt{font-size:11.5px;color:var(--muted);line-height:1.35}
+.extField dd{margin:0;font-size:13px;font-weight:560;color:var(--ink);line-height:1.45;overflow-wrap:anywhere}
+.externalNotice{padding:28px 24px;border:1px solid var(--line);border-radius:14px;background:var(--page)}
+body.isEmbed>header{display:none!important}
+body.isEmbed .pageBody{padding-top:16px}
+body.isEmbed .guideSticky{top:0}
 .insightCard{padding:14px 16px}
 .insightCard h3{font-size:14px;font-weight:720;margin:0 0 10px;color:var(--ink)}
 .factList{list-style:none;padding:0;margin:0;display:grid;gap:5px}

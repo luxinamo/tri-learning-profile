@@ -1,6 +1,6 @@
 # 学习问题分型评测
 
-[独立部署、名录接入与迁移指南（DEPLOY.md）](DEPLOY.md) · [产品流程](PRODUCT.md) · [分型方法](分型方法与特征.md) · [工程维护](工程维护.md) · [页面规范](DESIGN.md)
+[独立部署与迁移（DEPLOY.md）](DEPLOY.md) · [第三方系统集成规范（INTEGRATION.md）](INTEGRATION.md) · [产品流程](PRODUCT.md) · [分型方法](分型方法与特征.md) · [工程维护](工程维护.md) · [页面规范](DESIGN.md)
 
 家长提交问卷、报告和作品，完成后仅展示本次匹配角色（支持同手机号多孩切换，不在家长端显示单孩历史流水）。教师通过外部用户名录登录后台，查看真实分型、角色、答卷、材料、六步判断、家长在线时长与结果访问统计、分型沟通话术与逐生专属话术，并可在话术清单页交叉检索全库话术及段落级“有用 / 没用”计票。
 
@@ -9,12 +9,13 @@
 ## 快速入口与仓库结构
 
 - **独立部署 / 换服务器 / 接自有用户名录 / 单独配置 API Key / 复用模块与 Skill**：先读 **[部署与迁移指南（DEPLOY.md）](DEPLOY.md)**。
+- **第三方（其他业务部门）全能力集成（统一登录 SSO、RBAC 权限、双向数据同步与 Webhook、Iframe 嵌入与 `postMessage`、无状态 `/engine/v1/*` AI/分型引擎接口及 1 分钟升级 SOP）**：直接读 **[第三方系统集成规范（INTEGRATION.md）](INTEGRATION.md)**。
 - **代码仓库**：[luxinamo/tri-learning-profile](https://github.com/luxinamo/tri-learning-profile) 的 `main` 分支（仓库不含任何 API Key、凭据文件或业务数据库）。
 - **核心目录**：
   - 分型策略与校验：`rules.py`、`patterns.py`、`profile_review.py`、`evidence.py`、`strategy.py`、`roles.py`、`static/form.json`
   - 自包含话术知识库与解读引擎：`speech_library/`、`speech_gen.py`、`speech_guard.py`、`tools/build_speech_library.py`
   - 离线材料提取与作品视觉解析：`extract.py`、`advice.py`
-  - Web 服务与前端：`app.py`、`static/`
+  - Web 服务、前端与第三方集成桥接：`app.py`、`auth_bridge.py`、`integration_api.py`、`engine_api.py`、`tools/verify_integration.py`、`static/`
   - 内置工程 Skill 与测试：`.agents/skills/learning-profile-replay/`、`tests/`
 
 ## 按问题找文档
@@ -23,6 +24,7 @@
 
 | 要做什么 | 从这里开始 |
 | --- | --- |
+| **第三方系统全能力集成（SSO 登录、后台 RBAC、双向数据同步、Webhook、Iframe 嵌入、无状态 DeepSeek/分型引擎 API、1 分钟升级）** | **[第三方系统集成规范（INTEGRATION.md）](INTEGRATION.md)** |
 | **部署到其他服务器、配置自己的 API Key、接入其他用户名录、集成到其他前端、迁移知识库/策略/Skill** | **[独立部署与迁移指南（DEPLOY.md）](DEPLOY.md)** |
 | 了解家长和教师能看什么、手机号从哪来 | [产品与使用流程](PRODUCT.md) |
 | 查某一道题或勾选项的作用 | [21 项他评与 48 个题内选项](问卷选项与分型.md) |

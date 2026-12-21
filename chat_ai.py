@@ -766,6 +766,7 @@ def ask_profile_assistant(
     result_view: dict[str, Any] | None = None,
     record_history: list[dict[str, Any]] | None = None,
     cached_script: dict[str, Any] | None = None,
+    external_ai_context: dict[str, Any] | None = None,
     overrides: dict[str, str] | None = None,
     scrub_names: tuple[str, ...] = (),
     call_model=None,
@@ -801,6 +802,13 @@ def ask_profile_assistant(
         ctx_parts.append(
             "【当前对话模式】通用咨询模式（未绑定具体学生）。若对方想查某个具体孩子却只提了昵称或姓名、没给 11 位手机号，直接提醒发家长 11 位手机号。"
         )
+    if external_ai_context:
+        ext_json = scrub_pii(
+            json.dumps(external_ai_context, ensure_ascii=False, separators=(",", ":")),
+            names=scrub_names,
+            dob=dob,
+        )
+        ctx_parts.append("【外部系统补充的脱敏学习背景（可结合参考）】\n" + ext_json)
 
     refs = retrieve_relevant_speeches(
         q_text,

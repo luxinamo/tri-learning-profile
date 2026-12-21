@@ -50,10 +50,42 @@ function portraits(roles,empty=false,{parentTip=false,teacherMarks=false}={}){
   }).join('')}</div>`
 }
 let stopMotion,onLeave;
+const initParams=new URLSearchParams(location.search);
+const embedMode=initParams.get('embed')==='1';
+let ssoTicket=(initParams.get('ticket')||'').trim();
+const embedConfig={
+  view:(initParams.get('view')||'').trim(),
+  recordId:(initParams.get('recordId')||'').trim(),
+  externalChildId:(initParams.get('externalChildId')||'').trim(),
+  tab:(initParams.get('tab')||'').trim(),
+};
+if(ssoTicket){
+  initParams.delete('ticket');
+  const cleanQs=initParams.toString();
+  history.replaceState({},'',location.pathname+(cleanQs?'?'+cleanQs:'')+location.hash);
+}
+if(embedMode)document.body.classList.add('isEmbed');
 const baseHref=()=>location.pathname+location.search;
 let openAfterLogin=staff&&['#guide','#speeches','#catalog'].includes(location.hash)?location.hash:'';
 if(['#qna','#guide','#speeches','#catalog','#record','#family','#chat'].includes(location.hash)||/^#step-\d+$/.test(location.hash))history.replaceState({},'',baseHref());
-let contextToken='',isAdmin=false;
+let contextToken='',isAdmin=false,externalOnly=false,staffPermissions=null,activeRecordScope=null;
+const canUseChat=()=>Boolean(staff&&user&&(!staffPermissions||staffPermissions.includes('chat:use')));
+function embedNotify(type,detail={}){
+  if(!embedMode||!window.parent||window.parent===window)return;
+  try{window.parent.postMessage({source:'tri-learning-profile',type,...detail},'*')}catch{}
+}
+let embedResizeRaf=0;
+function scheduleEmbedResize(){
+  if(!embedMode||embedResizeRaf)return;
+  embedResizeRaf=requestAnimationFrame(()=>{
+    embedResizeRaf=0;
+    const h=Math.max(document.documentElement.scrollHeight,document.body.scrollHeight);
+    embedNotify('resize',{height:Math.ceil(h)});
+  });
+}
+if(embedMode&&typeof ResizeObserver==='function'){
+  new ResizeObserver(()=>scheduleEmbedResize()).observe(document.body);
+}
 let navPop=false,navKey='',lastGuardPop=0;
 let form,opts,items,catalogData=null,user='',phone='',answers,files=[],verified=new Set(),step=0,requestId,historyRows=[],familyChildren=[],activeChildName='',surveyNickname='',surveyMode='current',busy=false,returnPage,started=false,scriptJob=null;
 let actTimer=null,actAccum=0,actDraftSec=0,actLastInput=0,actLastTick=0,actBound=false;
@@ -294,8 +326,8 @@ function stopActivity(){
 function syncChatFab(){
   if(!staff)return;
   let fab=$('#aiChatFab');
-  const show=Boolean(staff&&user&&!chatState.open);
-  if(!user){if(fab)fab.remove();return}
+  const show=Boolean(canUseChat()&&!chatState.open);
+  if(!user||!canUseChat()){if(fab)fab.remove();return}
   if(!fab){
     fab=document.createElement('button');
     fab.type='button';
@@ -320,7 +352,7 @@ function draw(html){
   const isChat=html.includes('class="chatPage"');
   const isFamilyPreview=html.includes('data-family-preview="1"');
   chatState.open=isChat;
-  $('header').hidden=!user||isChat;
+  $('header').hidden=!user||isChat||embedMode;
   main.classList.toggle('landing',!user);
   main.classList.toggle('teacherShell',Boolean(staff&&user&&!isChat));
   if(staff&&user&&isFamilyPreview&&!isChat){
@@ -341,6 +373,7 @@ function draw(html){
   });
   if(scenes.length)stopMotion=()=>scenes.forEach(stop=>stop?.());
   syncChatFab();
+  scheduleEmbedResize();
   window.scrollTo(0,0);message('');
 }
 function message(s,error=false){
@@ -350,7 +383,7 @@ function message(s,error=false){
 }
 async function api(url,data={},blob=false,signal){
   const fd=data instanceof FormData,resuming=url==='session';
-  const authenticating=resuming||url==='enter'||url==='teacher';
+  const authenticating=resuming||url==='enter'||url==='teacher'||url==='sso/exchange';
   const headers={'X-Profile':'1','X-Profile-View':'roles-v1'};
   if(contextToken)headers['X-Profile-Context']=contextToken;
   if(!fd&&!resuming)headers['Content-Type']='application/json';
@@ -365,8 +398,9 @@ async function api(url,data={},blob=false,signal){
     if(err.badPassword)error.badPassword=true;
     if(!authenticating&&(r.status===401||(staff&&[403,409].includes(r.status)))){
       closeActiveDialog();stopScriptJob();stopActivity();resetChatState();
-      user='';isAdmin=false;contextToken='';current=null;previewOrigin=null;started=false;answers=null;files=[];phone='';historyRows=[];familyChildren=[];activeChildName='';surveyNickname='';surveyMode='current';catalogData=null;voteState.clear();paraMeta.clear();speechFilter.tags.clear();returnPage=null;navKey='';login();
-      if(staff)showLoginError(error)
+      user='';isAdmin=false;staffPermissions=null;activeRecordScope=null;contextToken='';current=null;previewOrigin=null;started=false;answers=null;files=[];phone='';historyRows=[];familyChildren=[];activeChildName='';surveyNickname='';surveyMode='current';catalogData=null;voteState.clear();paraMeta.clear();speechFilter.tags.clear();returnPage=null;navKey='';login();
+      if(staff)showLoginError(error);
+      embedNotify('auth_expired',{detail:error.message});
     }
     throw error;
   }
@@ -375,11 +409,21 @@ async function api(url,data={},blob=false,signal){
   else if(nextCtx)contextToken=nextCtx;
   return blob?r.blob():r.json();
 }
-function login(){
+function login(ssoNotice=''){
   previewOrigin=null;
+  activeRecordScope=null;
   navKey='';
   if(location.hash)history.replaceState({},'',baseHref());
   document.title=(staff?'教师查询 · ':'')+'学习问题分型评测';
+  if(externalOnly||embedMode){
+    draw(`<div class="pageBody"><div class="wrap"><section class="welcome externalNotice">
+      <h1>${ssoNotice?'登录凭据已失效':'请从所属平台进入'}</h1>
+      ${ssoNotice
+        ?`<p id="loginError" role="alert" tabindex="-1">${esc(ssoNotice)}</p>`
+        :'<p class="muted">当前系统由所属平台统一管理登录权限，请返回原系统重新打开本页面。</p><p id="loginError" role="alert" tabindex="-1"></p>'}
+    </section></div></div>`);
+    return;
+  }
   draw(`<section class="entry">
     <div class="story"><div class="storyInner"><div class="storyHead"><img class="brandMark" src="assets/map.svg" alt="" width="40" height="40"><h1>学习问题分型评测</h1></div>
     <p>${staff?'教师工作台 · 查阅评测档案、六步判断与全库沟通话术':'从日常学习与生活表现中，精准定位孩子卡住的地方'}</p>
@@ -519,6 +563,7 @@ function renderFamilyHome({replace=false}={}){
 }
 async function home(restoreId,{replace=false}={}){
   current=null;
+  activeRecordScope=null;
   if(staff){
     draw(`<section class="lookup">
       <div class="cmdBand"><div class="wrap cmdInner">
@@ -1382,6 +1427,7 @@ async function submit(){
   activeChildName=saved.name||nick||user;
   actVisitSentAt.delete(activeChildName.toLowerCase());
   started=false;answers=null;files=[];actDraftSec=0;
+  embedNotify('submitted',{recordId:saved.id,name:activeChildName});
   await home(null,{replace:true});message('评测已提交。');
 }
 async function upload(kind,list){
@@ -1433,22 +1479,26 @@ main.addEventListener('input',e=>{
 })
 
 let current,recordTab='answers',answerFilter='all';
-const readPayload=id=>({id,teacher:staff,...(staff?queryScope(phone):{})});
+const readPayload=(id,scopeOverride=null)=>{
+  const scope=scopeOverride||activeRecordScope||(staff?queryScope(phone):{});
+  return {...(id?{id}:{}),teacher:staff,...scope};
+};
 const filePayload=c=>({...readPayload(c.id),...(c.familyPreview?{familyPreview:true}:{})});
 let previewOrigin;
-async function openFamilyView(id){
+async function openFamilyView(id,scopeOverride=null){
   stopScriptJob();
+  if(scopeOverride)activeRecordScope=scopeOverride;
   const origin=previewOrigin||{id,top:window.scrollY};
-  const c=await api('read',{...readPayload(id),familyPreview:true});
+  const c=await api('read',{...readPayload(id,scopeOverride),familyPreview:true});
   if(!c.familyPreview)throw Error('请刷新后重新打开家长视图。');
   previewOrigin=origin;
   current=c;
   draw(`<section class="family" data-family-preview="1">
     <div class="heroBand familyStage"><div class="wrap">
-      <div class="line heroHead"><div class="recordNameGroup">${backIconBtn('closeFamily','返回列表','heroBackIcon')}<h1>${esc(c.name)}</h1></div><span class="heroTag">家长视图预览</span></div>
+      <div class="line heroHead"><div class="recordNameGroup">${embedMode?'':backIconBtn('closeFamily','返回列表','heroBackIcon')}<h1>${esc(c.name)}</h1></div><span class="heroTag">家长视图预览</span></div>
       ${portraits(c.roles,true,{parentTip:true})}
     </div></div></section>`);
-  navSync({view:'familyView',id});
+  navSync({view:'familyView',id:c.id});
   $('#nav [data-action=closeFamily]')?.focus({preventScroll:true})
 }
 async function closeFamilyView(){
@@ -1463,9 +1513,11 @@ async function closeFamilyView(){
       target.scrollIntoView({block:'center'})
   }
 }
-async function readRecord(id,section,documentType){
+async function readRecord(id,section,documentType,scopeOverride=null){
   stopScriptJob(id);
-  current=await api('read',readPayload(id));
+  if(scopeOverride)activeRecordScope=scopeOverride;
+  else if(staff&&!activeRecordScope)activeRecordScope=null;
+  current=await api('read',readPayload(id,scopeOverride));
   recordTab=staff?(section||'result'):'answers';
   answerFilter='all';
   await displayRecord(documentType)
@@ -1590,10 +1642,21 @@ async function loadStudentScript(c,regenerate=false){
     paint();
   }
 }
+function externalContextCard(ext){
+  if(!ext)return '';
+  const tags=Array.isArray(ext.tags)?ext.tags.filter(Boolean):[];
+  const fields=ext.displayFields&&typeof ext.displayFields==='object'?Object.entries(ext.displayFields):[];
+  if(!tags.length&&!fields.length)return '';
+  return `<section class="insightCard extContextCard" aria-label="外部档案补充">
+    <div class="extContextHead"><h3>外部档案补充</h3>${tags.length?`<div class="extTagRow">${tags.map(t=>`<span class="miniTag static">${esc(t)}</span>`).join('')}</div>`:''}</div>
+    ${fields.length?`<dl class="extFieldGrid">${fields.map(([k,v])=>`<div class="extField"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`:''}
+  </section>`;
+}
 function resultBody(c){
   if(!staff)return '';
   const r=c.result;
   const roleCards=`<section class="resultPortraits" aria-label="分型结果">${portraits(c.roles,true,{teacherMarks:true})}</section>`;
+  const extCard=externalContextCard(c.externalContext);
   const part1=c.typeScripts?.length
     ?`<section class="resultSpeeches"><h2>分型沟通话术</h2>${c.typeScripts.map(ts=>renderTypeScriptBlock(ts,{showTitle:true})).join('')}</section>`
     :'';
@@ -1601,7 +1664,7 @@ function resultBody(c){
   const factsCard=hasFacts?`<section class="insightCard factsSection"><h3>这次较明显的表现</h3>
     ${r.facts.length?`<ul class="factList">${r.facts.map(f=>`<li>${esc(displayReason(f).replace(/^(.+?) (\d+) 分（\1）$/,'$1 $2 分'))}</li>`).join('')}</ul>`:''}
     ${r.flags.map(t=>`<p class="note">${esc(t)}</p>`).join('')}</section>`:'';
-  return `${roleCards}${factsCard}${part1}`
+  return `${roleCards}${extCard}${factsCard}${part1}`
 }
 function fullForm(c){
  const teacherMode=staff&&!c.familyPreview;
@@ -2116,31 +2179,123 @@ async function search(value,restoreId){
     panel.append(retry)
   }
 }
+async function navigateEmbedded(cfg,resMeta={}){
+  const view=cfg.view||'';
+  const extCid=cfg.externalChildId||resMeta.externalChildId||'';
+  const recId=cfg.recordId||resMeta.latestRecordId||'';
+  const tab=cfg.tab||'result';
+  if(!staff){
+    if(view==='survey'){
+      const h=await api('history',{});
+      familyChildren=Array.isArray(h.children)?h.children:[];
+      activeChildName=familyChildren.find(c=>c.current)?.name||familyChildren[0]?.name||user;
+      newForm('current');
+      return true;
+    }
+    return false;
+  }
+  if(view==='record'&&(extCid||recId)){
+    const scope=extCid?{externalChildId:extCid}:{ssoDirect:true};
+    await readRecord(extCid?'':recId,tab,undefined,scope);
+    return true;
+  }
+  if(view==='familyView'&&(extCid||recId)){
+    const scope=extCid?{externalChildId:extCid}:{ssoDirect:true};
+    await openFamilyView(extCid?'':recId,scope);
+    return true;
+  }
+  if(view==='guide'){returnPage=home;await openGuide();return true}
+  if(view==='speeches'){returnPage=home;await openSpeeches();return true}
+  if(view==='chat'&&canUseChat()){
+    let studentObj=null;
+    if(extCid||recId){
+      try{
+        const scope=extCid?{externalChildId:extCid}:{ssoDirect:true};
+        const rec=await api('read',readPayload(extCid?'':recId,scope));
+        studentObj={
+          recordId:rec.id,name:rec.name,grade:rec.answers?.grade||'',
+          types:rec.result?.types||[],twicePair:rec.result?.twicePair||null,source:'page',
+        };
+      }catch{}
+    }
+    chatState.origin={view:'home',phone:'',label:'评测记录',student:studentObj};
+    chatState.contextKey=studentObj?`student:${studentObj.recordId}`:'general';
+    chatState.student=studentObj;
+    chatState.messages=[];chatState.pendingImages=[];chatState.lastUserPrompt='';
+    renderChatPage({replace:true});
+    return true;
+  }
+  return false;
+}
 async function enterSite(res){
-  if(staff){roleNames=res.roleNames||{};groups=Object.keys(roleNames);isAdmin=Boolean(res.isAdmin);stopActivity()}
-  else isAdmin=false;
+  externalOnly=false;
+  if(staff){
+    roleNames=res.roleNames||{};groups=Object.keys(roleNames);isAdmin=Boolean(res.isAdmin);
+    staffPermissions=Array.isArray(res.permissions)?res.permissions:null;
+    stopActivity();
+  }else{
+    isAdmin=false;staffPermissions=null;
+  }
   user=res.name;familyChildren=[];activeChildName='';
   if(!staff){
     startActivity();
     initNavGuard({view:'home',child:''});
-    return home(null,{replace:true});
+    const handled=embedConfig.view?await navigateEmbedded(embedConfig,res):false;
+    if(!handled)await home(null,{replace:true});
+    embedNotify('ready',{role:'parent',view:embedConfig.view||'home'});
+    return;
   }
   initNavGuard({view:'home',phone:''});
-  if(!openAfterLogin)return home(null,{replace:true});
+  if(embedConfig.view){
+    try{
+      const handled=await navigateEmbedded(embedConfig,res);
+      if(handled){embedNotify('ready',{role:'teacher',view:embedConfig.view});return}
+    }catch(e){
+      message(e.status?e.message:'未能打开指定页面，已回到记录列表。',true);
+    }
+  }
+  if(!openAfterLogin){
+    await home(null,{replace:true});
+    embedNotify('ready',{role:'teacher',view:'home'});
+    return;
+  }
   returnPage=home;
   const target=openAfterLogin;
   openAfterLogin='';
   if(target==='#guide')await openGuide();else await openSpeeches();
+  embedNotify('ready',{role:'teacher',view:target.slice(1)});
 }
 async function restoreLogin(){
+  if(ssoTicket){
+    const ticket=ssoTicket;
+    ssoTicket='';
+    try{
+      const res=await api('sso/exchange',{ticket});
+      await enterSite(res);
+      return;
+    }catch(error){
+      user='';isAdmin=false;staffPermissions=null;contextToken='';
+      externalOnly=true;
+      const msg=error.status?error.message:'外部登录票据验证失败，请从原系统重新进入。';
+      login(msg);
+      embedNotify('auth_expired',{detail:msg});
+      return;
+    }
+  }
   try{
     const res=await api('session');
-    if(!res.name)return login();
+    if(!res.name){
+      externalOnly=Boolean(res.externalOnly);
+      login();
+      if(embedMode)embedNotify('auth_expired',{detail:'未登录'});
+      return;
+    }
     await enterSite(res)
   }catch(error){
     if([401,403,409,404].includes(error.status)){
-      user='';contextToken='';login();
+      user='';isAdmin=false;staffPermissions=null;contextToken='';login();
       if([403,409].includes(error.status))showLoginError(error);
+      if(embedMode)embedNotify('auth_expired',{detail:error.message});
       return
     }
     user='';
@@ -2379,7 +2534,7 @@ function renderChatPage({replace=false}={}){
   void loadChatFaqs();
 }
 function openChat(){
-  if(!staff||!user)return;
+  if(!canUseChat())return;
   const orig=captureChatOrigin();
   const nextKey=orig.student?`student:${orig.student.recordId}`:'general';
   chatState.origin=orig;
@@ -2415,6 +2570,10 @@ async function restoreChatOrigin(){
 }
 async function closeChat(){
   if(!chatState.open)return;
+  if(embedMode&&embedConfig.view==='chat'){
+    embedNotify('close',{view:'chat'});
+    return;
+  }
   if(history.state?.lpNav&&history.state.view==='chat'){
     history.back();
     return;
@@ -2524,7 +2683,7 @@ document.addEventListener('click',e=>{
  if(k==='share'&&staff&&user){e.preventDefault();void copyFamilyURL();return}
  if(k==='vote'&&staff&&user){void handleVote(btn);return}
  if(k==='editSpeech'&&staff&&user&&isAdmin){openSpeechEditModal(btn.dataset.para);return}
- if(k==='openChat'&&staff&&user){openChat();return}
+ if(k==='openChat'&&canUseChat()){openChat();return}
  if(k==='closeChat'&&staff&&user){void closeChat();return}
  if(k==='chatReset'&&staff&&user){
    abortChatRequest();
@@ -2653,7 +2812,7 @@ document.addEventListener('click',e=>{
     stopScriptJob();
     if(!staff&&user)await flushActivity(true);
     stopActivity();
-    await api('exit',{teacher:staff});started=false;isAdmin=false;history.replaceState({},'',baseHref());location.reload()
+    await api('exit',{teacher:staff});started=false;isAdmin=false;staffPermissions=null;activeRecordScope=null;history.replaceState({},'',baseHref());location.reload()
   }else if(k==='download'){
     const blob=await api('read',{...filePayload(current),file:v},true),u=URL.createObjectURL(blob);
     const a=document.createElement('a');a.href=u;a.download=current.files.find(x=>x.id===v).name;a.click();setTimeout(()=>URL.revokeObjectURL(u),10000)
@@ -2763,6 +2922,26 @@ window.addEventListener('popstate',e=>{
     }
   });
 });
+if(embedMode){
+  window.addEventListener('message',e=>{
+    if(e.source!==window.parent)return;
+    const msg=e.data;
+    if(!msg||typeof msg!=='object'||msg.source!=='tri-learning-profile-host')return;
+    if(msg.type==='navigate'&&user){
+      run(async()=>{
+        const nextCfg={
+          view:String(msg.view||'').trim(),
+          recordId:String(msg.recordId||'').trim(),
+          externalChildId:String(msg.externalChildId||'').trim(),
+          tab:String(msg.tab||'result').trim(),
+        };
+        const ok=await navigateEmbedded(nextCfg);
+        if(!ok)await home(null,{replace:true});
+        embedNotify('ready',{role:staff?'teacher':'parent',view:nextCfg.view||'home'});
+      });
+    }
+  });
+}
 window.addEventListener('beforeunload',e=>{if(started){e.preventDefault();e.returnValue=''}});
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 fetch('assets/form.json').then(r=>r.json()).then(data=>{
