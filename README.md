@@ -1,19 +1,21 @@
 # 学习问题分型评测
 
-[家长评测](https://tri.havingstar.com/learning-profile/) · [教师查记录](https://tri.havingstar.com/learning-profile/teacher/) · [分型说明](https://tri.havingstar.com/learning-profile/teacher/#guide) · [话术清单](https://tri.havingstar.com/learning-profile/teacher/#speeches) · [查看线上版本](https://tri.havingstar.com/learning-profile/health)
+[独立部署、名录接入与迁移指南（DEPLOY.md）](DEPLOY.md) · [产品流程](PRODUCT.md) · [分型方法](分型方法与特征.md) · [工程维护](工程维护.md) · [页面规范](DESIGN.md)
 
-家长提交问卷、报告和作品，完成后仅展示本次匹配角色，不再在家长端显示历史记录列表。在册老师直接用姓名或登记邮箱登录教师后台，查看真实分型、角色、答卷、材料、六步判断、分型沟通话术与逐生专属话术，并可在话术清单页交叉检索全库话术及段落级“有用 / 没用”计票。评测记录独立保存，不回写铁三角学生档案、Dashboard 或家长群。
+家长提交问卷、报告和作品，完成后仅展示本次匹配角色（支持同手机号多孩切换，不在家长端显示单孩历史流水）。教师通过外部用户名录登录后台，查看真实分型、角色、答卷、材料、六步判断、家长在线时长与结果访问统计、分型沟通话术与逐生专属话术，并可在话术清单页交叉检索全库话术及段落级“有用 / 没用”计票。
 
 家长和教师在同一浏览器分别保持登录，刷新或重开页面会自动恢复。家长每次成功访问后保留登录 7 天，满 7 天未使用需重新登录。教师没有定时退出，每次查阅仍核验权限。见[登录与退出清单](PRODUCT.md#登录与退出)。
 
-## 本机在哪里
+## 快速入口与仓库结构
 
-| 要找什么 | 位置 |
-| --- | --- |
-| 应用代码、文档、测试 | `/Users/lux/Nutstore Files/ali-publish/apps/tri-learning-profile/` |
-| 发布配置、核验材料、历次回执 | `/Users/lux/Nutstore Files/ali-publish/apps/tri-learning-profile-ops/` |
-| 各站发布入口 | `/Users/lux/Nutstore Files/ali-publish/网站发布与维护.md` |
-| 代码仓库 | [luxinamo/tri-learning-profile](https://github.com/luxinamo/tri-learning-profile) 的 `main` 分支 |
+- **独立部署 / 换服务器 / 接自有用户名录 / 单独配置 API Key / 复用模块与 Skill**：先读 **[部署与迁移指南（DEPLOY.md）](DEPLOY.md)**。
+- **代码仓库**：[luxinamo/tri-learning-profile](https://github.com/luxinamo/tri-learning-profile) 的 `main` 分支（仓库不含任何 API Key、凭据文件或业务数据库）。
+- **核心目录**：
+  - 分型策略与校验：`rules.py`、`patterns.py`、`profile_review.py`、`evidence.py`、`strategy.py`、`roles.py`、`static/form.json`
+  - 自包含话术知识库与解读引擎：`speech_library/`、`speech_gen.py`、`speech_guard.py`、`tools/build_speech_library.py`
+  - 离线材料提取与作品视觉解析：`extract.py`、`advice.py`
+  - Web 服务与前端：`app.py`、`static/`
+  - 内置工程 Skill 与测试：`.agents/skills/learning-profile-replay/`、`tests/`
 
 ## 按问题找文档
 
@@ -21,6 +23,7 @@
 
 | 要做什么 | 从这里开始 |
 | --- | --- |
+| **部署到其他服务器、配置自己的 API Key、接入其他用户名录、集成到其他前端、迁移知识库/策略/Skill** | **[独立部署与迁移指南（DEPLOY.md）](DEPLOY.md)** |
 | 了解家长和教师能看什么、手机号从哪来 | [产品与使用流程](PRODUCT.md) |
 | 查某一道题或勾选项的作用 | [21 项他评与 48 个题内选项](问卷选项与分型.md) |
 | 查六个方向如何找证据、两种方向如何排序 | [分型方法与特征](分型方法与特征.md) |
