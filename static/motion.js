@@ -354,7 +354,7 @@ window.startProfileMotion = (host, role=null) => {
   const shared=!!host.closest('.guide');
   const pal=ROLE_PALETTES[role||'orbit']||ROLE_PALETTES.orbit;
   let surface,output;
-  let disposed=false, visible=false, failed=false, loading=false;
+  let disposed=false, visible=false, failed=Boolean(role&&!ROLE_PALETTES[role]), loading=false;
   let frame, renderer, geometry, material, scene, camera, width=0, last=0;
   let mx=0,my=0;
   const uniforms={

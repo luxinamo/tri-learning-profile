@@ -1,6 +1,7 @@
 import asyncio
 import base64
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import hmac
 import ipaddress
 import logging
@@ -176,6 +177,9 @@ def initialize():
     CREATE TABLE IF NOT EXISTS scripts(record_id TEXT PRIMARY KEY, version TEXT NOT NULL, at INTEGER NOT NULL, payload BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS speech_votes(para_id TEXT NOT NULL, teacher_id TEXT NOT NULL, vote INTEGER NOT NULL CHECK(vote IN (1, -1)), at INTEGER NOT NULL, PRIMARY KEY(para_id, teacher_id));
     CREATE INDEX IF NOT EXISTS speech_votes_para ON speech_votes(para_id);
+    CREATE TABLE IF NOT EXISTS speech_copies(para_id TEXT NOT NULL, teacher_id TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY(para_id, teacher_id));
+    CREATE INDEX IF NOT EXISTS speech_copies_para ON speech_copies(para_id);
+    CREATE TABLE IF NOT EXISTS speech_edits(para_id TEXT PRIMARY KEY, text TEXT NOT NULL, updated_by TEXT NOT NULL, at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS engagement(owner TEXT PRIMARY KEY, active_seconds INTEGER NOT NULL DEFAULT 0, result_visits INTEGER NOT NULL DEFAULT 0, last_active_at INTEGER NOT NULL DEFAULT 0, last_visit_at INTEGER NOT NULL DEFAULT 0);
         """)
         c.execute("BEGIN IMMEDIATE")
@@ -368,6 +372,65 @@ LOCAL_BROWSER_HELP = "请用原来登录过的浏览器。更换设备请联系�
 TEACHER_HELP = "请核对姓名或邮箱。若填写无误，请联系管理员核对教师权限。"
 BROWSER_LIMIT = "浏览器数量已达上限。请用原来登录过的浏览器，或联系管理员重置。"
 VERIFY_DOWN = "教师登录服务暂时不可用，请稍后重试。"
+LOCAL_ADMINS = frozenset({"admindandan"})
+SPEECH_ADMIN_LOGINS = frozenset({"lux", "admindandan"})
+DEFAULT_ADMIN_HASHES = {
+    "admindandan": "pbkdf2_sha256:600000:94ba0d7c540121ad2363121bb19b09c0:a8dfe026f70ad07a243c2e2e72f0184a381bfe81c40cd067f052eb7ba1d90cf5",
+}
+
+
+def local_admin_hash_spec(login):
+    env_val = os.getenv("PROFILE_ADMIN_PASSWORD_HASH", "").strip()
+    if env_val:
+        return env_val
+    try:
+        file_val = credential("PROFILE_ADMIN_PASSWORD_HASH_FILE", "admin-password-hash")
+    except OSError:
+        file_val = ""
+    if file_val:
+        return file_val.strip()
+    return DEFAULT_ADMIN_HASHES.get(login, "")
+
+
+def local_admin_hash_ver(login):
+    return hashlib.sha256(local_admin_hash_spec(login).encode("utf-8")).hexdigest()[:16]
+
+
+def verify_local_admin_password(login, password):
+    spec = local_admin_hash_spec(login)
+    if not spec or not isinstance(password, str):
+        return False
+    parts = spec.split(":")
+    if len(parts) != 4 or parts[0] != "pbkdf2_sha256":
+        return False
+    try:
+        iters = int(parts[1])
+        salt = bytes.fromhex(parts[2])
+        expected = bytes.fromhex(parts[3])
+    except ValueError:
+        return False
+    if iters < 10000 or not salt or not expected:
+        return False
+    actual = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt, iters, dklen=len(expected)
+    )
+    return hmac.compare_digest(actual, expected)
+
+
+def is_speech_admin(ident, info):
+    extra = {
+        x.strip().casefold()
+        for x in os.getenv("PROFILE_ADMIN_LOGINS", "").split(",")
+        if x.strip()
+    }
+    allowed = SPEECH_ADMIN_LOGINS | extra
+    login_key = str(info.get("login") or "").strip().casefold()
+    name_key = str(info.get("name") or "").strip().casefold()
+    if ident.startswith("local:admin:") and info.get("localAdmin") is True:
+        return login_key in allowed
+    if ident.startswith("local:pie:") and login_key == "lux":
+        return True
+    return login_key in allowed or name_key in allowed
 
 
 def issue_browser(response):
@@ -516,14 +579,24 @@ def who(req, role="parent", *, restoring=False):
     check_context(req, token)
     info = unseal(row["info"])
     if role == "teacher":
-        ident, actual = verify_teacher(req, info["login"])
-        check(
-            ident == row["subject"]
-            and info["browser"] == actual["browser"]
-            and info["epoch"] == actual["epoch"],
-            403,
-            "权限已变化，请重新登录。",
-        )
+        if row["subject"].startswith("local:admin:") and info.get("localAdmin") is True:
+            admin_key = str(info.get("login") or "").strip().casefold()
+            check(
+                admin_key in LOCAL_ADMINS
+                and row["subject"] == "local:admin:" + admin_key
+                and info.get("hashVer") == local_admin_hash_ver(admin_key),
+                403,
+                "权限已变化，请重新登录。",
+            )
+        else:
+            ident, actual = verify_teacher(req, info["login"])
+            check(
+                ident == row["subject"]
+                and info["browser"] == actual["browser"]
+                and info["epoch"] == actual["epoch"],
+                403,
+                "权限已变化，请重新登录。",
+            )
     legacy = row["expires"] is not None
     if role == "parent":
         req.state.parent_session = (token, row["subject"])
@@ -683,6 +756,25 @@ def teacher(req: Request, d: dict):
     name = d["login"].strip()
     need(1 <= len(name) <= 254, "请输入教师姓名或邮箱。")
     need(name.isprintable() and not name.isdecimal(), "请输入教师姓名或邮箱。")
+    admin_key = name.casefold()
+    if admin_key in LOCAL_ADMINS:
+        pwd = d.get("password")
+        if not isinstance(pwd, str) or not pwd:
+            return JSONResponse({"detail": "请输入管理员密码。", "needPassword": True}, 401)
+        rate(req, "admin-login", 12, 600, subject=admin_key)
+        if not verify_local_admin_password(admin_key, pwd):
+            return JSONResponse({"detail": "密码错误，请重新输入。", "badPassword": True}, 403)
+        ident = "local:admin:" + admin_key
+        info = {
+            "login": admin_key,
+            "name": admin_key,
+            "localAdmin": True,
+            "hashVer": local_admin_hash_ver(admin_key),
+        }
+        resp = login_response("teacher", info, ident=ident)
+        session(req, resp, "teacher", ident, info)
+        audit(ident, "login", ident)
+        return resp
     if os.getenv("PROFILE_TEACHER_LOGIN_URL"):
         if not BROWSER_VALUE.fullmatch(req.cookies.get(BROWSER_COOKIE, "")):
             # No registration until a same-origin request returns the cookie.
@@ -693,16 +785,18 @@ def teacher(req: Request, d: dict):
     else:
         # Older deployments support verification of an existing browser only.
         ident, info = verify_teacher(req, name)
-    resp = login_response("teacher", info)
+    resp = login_response("teacher", info, ident=ident)
     session(req, resp, "teacher", ident, info)
     audit(ident, "login", ident)
     return resp
 
 
-def login_response(role, info):
+def login_response(role, info, ident=""):
     data = {"name": info["name"]}
     if role == "teacher":
         data["roleNames"] = {k: v[0] for k, v in ROLES.items()}
+        if is_speech_admin(ident, info):
+            data["isAdmin"] = True
     return JSONResponse(data)
 
 
@@ -720,8 +814,8 @@ def resume(req: Request, role: str):
     if not token:
         return {}
     rate(req, "resume-session", 30, 60, subject=digest(token))
-    _, info = who(req, role, restoring=True)
-    resp = login_response(role, info)
+    ident, info = who(req, role, restoring=True)
+    resp = login_response(role, info, ident=ident)
     resp.headers["X-Profile-Context"] = digest("context:" + token)
     if role == "parent" and not req.cookies.get("lp_device"):
         # A missing device gets a fresh ID, never access to prior originals.
@@ -733,31 +827,38 @@ def vote_stats(teacher_id, para_ids=None):
     voter = digest("vote:" + teacher_id)
     with db() as c:
         if para_ids is None:
-            rows = c.execute(
-                "SELECT para_id, "
-                "SUM(CASE WHEN vote=1 THEN 1 ELSE 0 END), "
-                "SUM(CASE WHEN vote=-1 THEN 1 ELSE 0 END), "
-                "SUM(CASE WHEN teacher_id=? THEN vote ELSE 0 END) "
-                "FROM speech_votes GROUP BY para_id",
-                (voter,),
+            v_rows = c.execute(
+                "SELECT para_id, teacher_id, vote FROM speech_votes"
+            ).fetchall()
+            c_rows = c.execute(
+                "SELECT para_id, teacher_id, n FROM speech_copies"
             ).fetchall()
         else:
             ids = list(dict.fromkeys(para_ids))
             if not ids:
                 return {}
             q = ",".join("?" * len(ids))
-            rows = c.execute(
-                "SELECT para_id, "
-                "SUM(CASE WHEN vote=1 THEN 1 ELSE 0 END), "
-                "SUM(CASE WHEN vote=-1 THEN 1 ELSE 0 END), "
-                "SUM(CASE WHEN teacher_id=? THEN vote ELSE 0 END) "
-                f"FROM speech_votes WHERE para_id IN ({q}) GROUP BY para_id",
-                (voter, *ids),
+            v_rows = c.execute(
+                f"SELECT para_id, teacher_id, vote FROM speech_votes WHERE para_id IN ({q})",
+                ids,
             ).fetchall()
-    return {
-        r[0]: {"up": int(r[1] or 0), "down": int(r[2] or 0), "mine": int(r[3] or 0)}
-        for r in rows
-    }
+            c_rows = c.execute(
+                f"SELECT para_id, teacher_id, n FROM speech_copies WHERE para_id IN ({q})",
+                ids,
+            ).fetchall()
+    votes_by = {(r[0], r[1]): int(r[2]) for r in v_rows}
+    copies_by = {(r[0], r[1]): int(r[2] or 0) for r in c_rows}
+    out = {}
+    for pid, tid in set(votes_by) | set(copies_by):
+        v = votes_by.get((pid, tid), 0)
+        cn = copies_by.get((pid, tid), 0)
+        slot = out.setdefault(pid, {"up": 0, "down": 0, "mine": 0})
+        slot["up"] += max(1 if v == 1 else 0, cn)
+        if v == -1:
+            slot["down"] += 1
+        if tid == voter:
+            slot["mine"] = v
+    return out
 
 
 def cached_script(record_id):
@@ -774,18 +875,76 @@ def cached_script(record_id):
         return None
 
 
+def speech_overrides(para_ids=None):
+    with db() as c:
+        if para_ids is None:
+            rows = c.execute("SELECT para_id, text FROM speech_edits").fetchall()
+        else:
+            ids = list(dict.fromkeys(para_ids))
+            if not ids:
+                return {}
+            q = ",".join("?" * len(ids))
+            rows = c.execute(
+                f"SELECT para_id, text FROM speech_edits WHERE para_id IN ({q})",
+                ids,
+            ).fetchall()
+    return {r[0]: r[1] for r in rows}
+
+
 @app.post(API + "guide")
 def teacher_guide(req: Request):
     ident, _ = who(req, "teacher")
     audit(ident, "guide", "roles")
-    return guide(votes=vote_stats(ident))
+    return guide(votes=vote_stats(ident), overrides=speech_overrides())
 
 
 @app.post(API + "speeches")
 def teacher_speeches(req: Request):
     ident, _ = who(req, "teacher")
     audit(ident, "speeches", "catalog")
-    return catalog_view(votes=vote_stats(ident))
+    return catalog_view(votes=vote_stats(ident), overrides=speech_overrides())
+
+
+@app.post(API + "speech-edit")
+def speech_edit(req: Request, d: dict):
+    ident, info = who(req, "teacher")
+    check(is_speech_admin(ident, info), 403, "仅管理员可修改话术。")
+    rate(req, "speech-edit", 180, subject=ident)
+    pid = d.get("paraId")
+    action = d.get("action", "save")
+    need(type(pid) is str and pid in PARA_INDEX, "未找到该话术段落。")
+    need(action in ("save", "revert"), "请检查操作类型。")
+    original = PARA_INDEX[pid]["text"]
+    now = stamp()
+    if action == "revert":
+        with db() as c:
+            c.execute("DELETE FROM speech_edits WHERE para_id=?", (pid,))
+        audit(ident, "speech_revert", pid)
+        return {"paraId": pid, "text": original, "edited": False}
+    raw = d.get("text")
+    need(isinstance(raw, str), "请填写话术内容。")
+    cleaned = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
+    need(
+        1 <= len(cleaned) <= 4000
+        and not any(
+            unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co") and ch not in ("\n", "\t")
+            for ch in cleaned
+        ),
+        "话术内容不能为空且不能超过 4000 字。",
+    )
+    with db() as c:
+        if cleaned == original:
+            c.execute("DELETE FROM speech_edits WHERE para_id=?", (pid,))
+            edited = False
+        else:
+            c.execute(
+                "INSERT INTO speech_edits(para_id, text, updated_by, at) VALUES(?,?,?,?) "
+                "ON CONFLICT(para_id) DO UPDATE SET text=excluded.text, updated_by=excluded.updated_by, at=excluded.at",
+                (pid, cleaned, ident, now),
+            )
+            edited = True
+    audit(ident, "speech_edit", pid)
+    return {"paraId": pid, "text": cleaned, "edited": edited}
 
 
 @app.post(API + "speech-vote")
@@ -794,9 +953,11 @@ def speech_vote(req: Request, d: dict):
     rate(req, "speech-vote", 600, subject=ident)
     pid = d.get("paraId")
     vote = d.get("vote")
+    copied = d.get("copy") is True
     need(type(pid) is str and pid in PARA_INDEX, "未找到该话术段落。")
     need(type(vote) is int and vote in (-1, 0, 1), "请检查评价选项。")
     voter = digest("vote:" + ident)
+    now = stamp()
     with db() as c:
         if vote == 0:
             c.execute(
@@ -807,8 +968,14 @@ def speech_vote(req: Request, d: dict):
             c.execute(
                 "INSERT INTO speech_votes(para_id, teacher_id, vote, at) VALUES(?,?,?,?) "
                 "ON CONFLICT(para_id, teacher_id) DO UPDATE SET vote=excluded.vote, at=excluded.at",
-                (pid, voter, vote, stamp()),
+                (pid, voter, vote, now),
             )
+            if vote == 1 and copied:
+                c.execute(
+                    "INSERT INTO speech_copies(para_id, teacher_id, n, at) VALUES(?,?,1,?) "
+                    "ON CONFLICT(para_id, teacher_id) DO UPDATE SET n=n+1, at=excluded.at",
+                    (pid, voter, now),
+                )
     stats = vote_stats(ident, [pid]).get(pid, {"up": 0, "down": 0, "mine": 0})
     return {"paraId": pid, **stats}
 
@@ -1111,7 +1278,7 @@ def submit(req: Request, d: dict):
     result = classify(ans, reports, works)
     if sum(len(f["parts"]) for f in files if f["kind"] == "report") > len(reports):
         result["flags"].append(
-            "有报告未识别或未确认，已保留给老师查看，未用于自动分析。"
+            "不是本次自动分型的依据（有上传的报告未能识别或家长未确认，请在“作品与报告”里直接看原件）。"
         )
     payload = {
         "_origin": origin_key(req),
@@ -1416,11 +1583,49 @@ def teacher_result_view(result, record=None):
     # Adjust only explanations produced by older classifiers. Never rewrite
     # stored assessments, free text, answers, diagnoses or attachments.
     def wording(text):
-        return (text.replace("原表强项伴多项困难", "有突出强项，同时有多项困难")
-                    .replace("原表情绪表达组合", "情绪与表达表现")
-                    .replace("旧表情绪、表达与漏读符合原组合，需核同伴互动。", "情绪、表达与漏读需结合同伴互动情况核对。")
-                    .replace("读写两项表现与模型核对", "读写两项表现")
-                    .replace("，模型复核一致。", "。"))
+        return (
+            text.replace("原表强项伴多项困难", "有突出强项，同时有多项困难")
+            .replace("原表情绪表达组合", "情绪与表达表现")
+            .replace("旧表情绪、表达与漏读符合原组合，需核同伴互动。", "情绪、表达与漏读需结合同伴互动情况核对。")
+            .replace("读写两项表现与模型核对", "读写两项表现")
+            .replace("，模型复核一致。", "。")
+            .replace(
+                "注意维持困难仍需支持，教学分组未把它另列一项。",
+                "不是明确的注意力障碍（虽有分心表现，但以当前所列分型为主）。",
+            )
+            .replace(
+                "勾选了物品遗失，不能直接推断学过的内容记不住。",
+                "不是明确的学习记忆问题（家长只勾了容易丢东西，未勾“常忘记所学”）。",
+            )
+            .replace(
+                "多项表现尚不清楚，可以补充一次具体任务的表现。",
+                "不是完整的观察记录（问卷里有多项表现选了“不清楚”，建议先跟家长补充了解）。",
+            )
+            .replace(
+                "作品中暂未读到结构复杂或细节丰富的依据。",
+                "不是明确的规则依赖作品特征（上传作品暂未见明显结构复杂或细节丰富）。",
+            )
+            .replace(
+                "主指数不全，不能据此判断整体偏低。",
+                "不是完整的韦氏主指数报告（缺少部分分项，无法据此判断是否属于迁移性障碍）。",
+            )
+            .replace(
+                "最高和最低两项来自家长手填，未核原报告。",
+                "不是核对过的韦氏原件（最高/最低分来自家长手填，建议结合原报告确认）。",
+            )
+            .replace(
+                "最高和最低项未能配对到同一版韦氏的两项主指数。请核对名称和分数。",
+                "不是同一版本的韦氏主指数（家长手填的最高/最低项无法配对，本次未纳入自动判断）。",
+            )
+            .replace(
+                "多份韦氏指数不一致，逐份保留，待核实版本和日期。",
+                "不是可合并的同一套韦氏分数（多份报告数值不一致，请先核实版本和日期）。",
+            )
+            .replace(
+                "有报告未识别或未确认，已保留给老师查看，未用于自动分析。",
+                "不是本次自动分型的依据（有上传的报告未能识别或家长未确认，请在“作品与报告”里直接看原件）。",
+            )
+        )
 
     out = dict(result)
     for key in ("facts", "evidence", "flags", "comparison"):
@@ -1820,9 +2025,10 @@ def read(req: Request, d: dict):
     # Teacher-only speech payload: Part 1 type scripts (immediate) + cached Part 2 if ready.
     stored = cached_script(row["id"])
     votes = vote_stats(whoid)
-    type_scripts = type_script_view(r["result"]["types"], votes=votes)
+    overrides = speech_overrides()
+    type_scripts = type_script_view(r["result"]["types"], votes=votes, overrides=overrides)
     can_generate = permits_script(r)
-    student_script = hydrate_script(stored, votes) if stored is not None else None
+    student_script = hydrate_script(stored, votes, overrides=overrides) if stored is not None else None
     # Import provenance stays in storage. Only the viewer mode is needed here.
     view = {k: v for k, v in r.items() if k not in ("simulation", "_isolated")}
     if r.get("simulation") or r.get("archive"):
@@ -1830,6 +2036,7 @@ def read(req: Request, d: dict):
     view["result"] = teacher_result_view(r["result"], r)
     return dict(
         **view,
+        roles=cards(r["result"]["types"]),
         at=row["at"],
         name=unseal(row["name"]),
         id=row["id"],
@@ -1857,7 +2064,7 @@ def teacher_script(req: Request, d: dict):
     if not regenerate:
         stored = cached_script(record_id)
         if stored is not None:
-            return hydrate_script(stored, vote_stats(whoid))
+            return hydrate_script(stored, vote_stats(whoid), overrides=speech_overrides())
 
     if not permits_script(record_data):
         return {"supported": False, "version": SCRIPT_VERSION, "items": []}
@@ -1866,7 +2073,7 @@ def teacher_script(req: Request, d: dict):
         if not regenerate:
             stored = cached_script(record_id)
             if stored is not None:
-                return hydrate_script(stored, vote_stats(whoid))
+                return hydrate_script(stored, vote_stats(whoid), overrides=speech_overrides())
         rate(req, "script", 60, subject=whoid)
         if not script_pool.acquire(timeout=30):
             raise HTTPException(503, "当前同时生成的解读较多，请稍后重试。")
@@ -1885,7 +2092,7 @@ def teacher_script(req: Request, d: dict):
                     (record_id, SCRIPT_VERSION, stamp(), seal(generated)),
                 )
     audit(whoid, "script", record_id)
-    return hydrate_script(generated, vote_stats(whoid))
+    return hydrate_script(generated, vote_stats(whoid), overrides=speech_overrides())
 
 
 def render_file(record, file_row, request, actor, staff, viewing, thumb, preview):

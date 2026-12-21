@@ -130,11 +130,18 @@ def _vote_info(para_id: str, votes: dict[str, dict[str, int]] | None) -> dict[st
     }
 
 
-def _para_payload(pid: str, votes: dict[str, dict[str, int]] | None = None) -> dict[str, Any]:
+def _para_payload(
+    pid: str,
+    votes: dict[str, dict[str, int]] | None = None,
+    overrides: dict[str, str] | None = None,
+) -> dict[str, Any]:
     meta = PARA_INDEX[pid]
+    has_override = bool(overrides and pid in overrides)
+    text = overrides[pid] if has_override else meta["text"]
     return {
         "id": pid,
-        "text": meta["text"],
+        "text": text,
+        "edited": has_override,
         "entryId": meta["entryId"],
         "entryTitle": meta["entryTitle"],
         "paraIndex": meta["paraIndex"],
@@ -145,6 +152,7 @@ def _para_payload(pid: str, votes: dict[str, dict[str, int]] | None = None) -> d
 def type_script_view(
     types: list[str] | tuple[str, ...],
     votes: dict[str, dict[str, int]] | None = None,
+    overrides: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Return Part 1 three-section scripts for the given profile types (in order)."""
     out = []
@@ -160,7 +168,8 @@ def type_script_view(
                         "key": sec_key,
                         "title": sec_title,
                         "paragraphs": [
-                            _para_payload(pid, votes) for pid in sec_map.get(sec_key, ())
+                            _para_payload(pid, votes, overrides)
+                            for pid in sec_map.get(sec_key, ())
                         ],
                     }
                     for sec_key, sec_title in SECTION_META
@@ -170,7 +179,10 @@ def type_script_view(
     return out
 
 
-def catalog_view(votes: dict[str, dict[str, int]] | None = None) -> dict[str, Any]:
+def catalog_view(
+    votes: dict[str, dict[str, int]] | None = None,
+    overrides: dict[str, str] | None = None,
+) -> dict[str, Any]:
     """Return complete self-contained cross-index catalog for the teacher 话术清单 page."""
     entries_out = []
     for entry in ENTRIES:
@@ -195,7 +207,8 @@ def catalog_view(votes: dict[str, dict[str, int]] | None = None) -> dict[str, An
                     {
                         "id": p["id"],
                         "index": p["index"],
-                        "text": p["text"],
+                        "text": overrides[p["id"]] if (overrides and p["id"] in overrides) else p["text"],
+                        "edited": bool(overrides and p["id"] in overrides),
                         "ownerEntryId": PARA_INDEX[p["id"]]["entryId"],
                         "ownerEntryTitle": PARA_INDEX[p["id"]]["entryTitle"],
                         "ownerParaIndex": PARA_INDEX[p["id"]]["paraIndex"],
@@ -217,9 +230,11 @@ def catalog_view(votes: dict[str, dict[str, int]] | None = None) -> dict[str, An
 
 
 def hydrate_script(
-    script: dict[str, Any], votes: dict[str, dict[str, int]] | None = None
+    script: dict[str, Any],
+    votes: dict[str, dict[str, int]] | None = None,
+    overrides: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Attach live vote counts and canonical verbatim text onto a cached Part 2 script."""
+    """Attach live vote counts and canonical (or admin-edited) text onto a cached Part 2 script."""
     if not script or not script.get("supported"):
         return dict(script or {"supported": False, "version": SCRIPT_VERSION, "items": []})
     items = []
@@ -228,7 +243,7 @@ def hydrate_script(
         for p in item.get("paragraphs", ()):
             pid = p.get("id")
             if pid in PARA_INDEX:
-                paras.append(_para_payload(pid, votes))
+                paras.append(_para_payload(pid, votes, overrides))
             else:
                 paras.append({**p, **_vote_info(str(pid or ""), votes)})
         items.append({**item, "paragraphs": paras})

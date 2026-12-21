@@ -206,13 +206,17 @@ def validate_library() -> tuple[list[str], dict]:
         seen_in_type: set[str] = set()
         for sec in EXPECTED_SECTIONS:
             pids = sec_map.get(sec)
-            if not isinstance(pids, list) or len(pids) < 3:
-                errors.append(f"type_scripts.json[{tname}][{sec}] must have at least 3 canonical paraIds")
+            if not isinstance(pids, list) or not (1 <= len(pids) <= 2):
+                errors.append(f"type_scripts.json[{tname}][{sec}] must have 1 to 2 canonical paraIds")
                 continue
             type_para_counts[tname][sec] = len(pids)
             for pid in pids:
                 if pid not in canonical_text_by_id:
                     errors.append(f"type_scripts.json[{tname}][{sec}] references unknown paraId {pid!r}")
+                elif len(canonical_text_by_id[pid]) > 150:
+                    errors.append(
+                        f"type_scripts.json[{tname}][{sec}] paraId {pid!r} exceeds 150 chars ({len(canonical_text_by_id[pid])})"
+                    )
                 if pid in seen_in_type:
                     errors.append(f"type_scripts.json[{tname}] repeats paraId {pid!r}")
                 seen_in_type.add(pid)

@@ -203,7 +203,7 @@ class Evidence:
             self.blocks = [manual]
         elif form.get("low") or form.get("high"):
             self.notes.append(
-                "最高和最低项未能配对到同一版韦氏的两项主指数。请核对名称和分数。"
+                "不是同一版本的韦氏主指数（家长手填的最高/最低项无法配对，本次未纳入自动判断）。"
             )
         self.joined = form.get("scale") == "four-v2"
         self.four = self.joined or form.get("scale") == "four-v1"
@@ -323,7 +323,7 @@ class Evidence:
         else:
             self.sub = "分项表现不均衡"
         if self.source == "conflict":
-            msg = "多份韦氏指数不一致，逐份保留，待核实版本和日期。"
+            msg = "不是可合并的同一套韦氏分数（多份报告数值不一致，请先核实版本和日期）。"
             self.notes.append(msg)
             return (False, msg), (False, "不跨报告拼接主指数。")
         if self.blocks:
@@ -340,10 +340,10 @@ class Evidence:
             if valid:
                 b = f"{len(ix)} 项主指数齐全，最高 {high} 分，平均 {sum(ix.values()) / len(ix):g} 分。"
             else:
-                b = "主指数不全，不能据此判断整体偏低。"
+                b = "不是完整的韦氏主指数报告（缺少部分分项，无法据此判断是否属于迁移性障碍）。"
                 self.notes.append(b)
             if self.source == "manual":
-                self.notes.append("最高和最低两项来自家长手填，未核原报告。")
+                self.notes.append("不是核对过的韦氏原件（最高/最低分来自家长手填，建议结合原报告确认）。")
             self.cite(E, "同份韦氏差值", other=[self.source])
             self.cite(B, "全部主指数", other=[self.source])
             twice, borderline = index_signals(ix)
@@ -467,7 +467,7 @@ class Evidence:
                 b += "数学没有稳定成绩，小测通常做完一半左右。"
         return (e, reason), (broad, b)
 
-    art_missing = "作品中暂未读到结构复杂或细节丰富的依据。"
+    art_missing = "不是明确的规则依赖作品特征（上传作品暂未见明显结构复杂或细节丰富）。"
 
     def artwork_evidence(self):
         hits = [
@@ -717,15 +717,15 @@ class Evidence:
         if self.has("calc", "前面算得好，后面正确率大幅下降"):
             trace.append("把同样难度的计算分成两段，看看休息后正确率有没有恢复。")
         if self.has("forget", "遗失物品") and not self.has("forget", "常忘记所学"):
-            self.notes.append("勾选了物品遗失，不能直接推断学过的内容记不住。")
+            self.notes.append("不是明确的学习记忆问题（家长只勾了容易丢东西，未勾“常忘记所学”）。")
         missing = sum(v is None for v in self.s.values()) if not self.joined else sum(
             self.s[k] is None and (k not in TASKS or self.s[k + "Life"] is None)
             for k in CURRENT
         )
         if missing >= 8:
-            self.notes.append("多项表现尚不清楚，可以补充一次具体任务的表现。")
+            self.notes.append("不是完整的观察记录（问卷里有多项表现选了“不清楚”，建议先跟家长补充了解）。")
         if (self.high("focus") or self.high("focusLife")) and A not in tags:
-            self.notes.append("注意维持困难仍需支持，教学分组未把它另列一项。")
+            self.notes.append("不是明确的注意力障碍（虽有分心表现，但以当前所列分型为主）。")
         ordered = sorted(
             [k for k in self.weak if self.high(k, 5)], key=lambda k: -self.s[k]
         )

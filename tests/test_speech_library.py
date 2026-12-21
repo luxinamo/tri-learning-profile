@@ -345,9 +345,7 @@ def test_live_mode_recovers_missing_entries_and_isolated_batch_blip(monkeypatch)
         cands = payload["候选话术"]
         fact_id = next(iter(payload["可引用事实"]))
         # Simulate one persistent transient upstream error on one batch only
-        if all(c["primaryTag"] == calc_label for c in cands) or (
-            len(cands) <= 10 and any(c["primaryTag"] == calc_label for c in cands)
-        ):
+        if any(c["primaryTag"] == calc_label for c in cands):
             raise RuntimeError("transient 502")
         # Simulate missing 1 entry in a multi-item batch + extra fields on unselected
         if len(cands) >= 3 and temperature == 0:
@@ -598,7 +596,13 @@ def test_expc_precision_preschool_unknown_grade_forget_life_and_part1_neutrality
     )
     assert len(prefixes) == 1
 
-    # 6. Part 1 type_scripts for 2E, ADHD, 读写障碍 contain zero high-score / primary-only mismatch paragraphs
+    # 6. Part 1 type_scripts: strictly 1-2 answers per section, each <= 150 chars, zero mismatch paragraphs
+    for tname in TYPES:
+        for sec, pids in speech_gen.TYPE_SCRIPTS[tname].items():
+            assert 1 <= len(pids) <= 2, (tname, sec, len(pids))
+            for pid in pids:
+                txt = speech_gen.PARA_INDEX[pid]["text"]
+                assert len(txt) <= 150, (tname, sec, pid, len(txt))
     for tname, forbidden in (
         ("2E", {"S149:0", "S149:1"}),
         ("ADHD", {"C151:0"}),

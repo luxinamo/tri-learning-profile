@@ -64,6 +64,8 @@ python3.12 -m venv .venv
 | `PROFILE_TEACHER_LOGIN_TOKEN_FILE` | 教师端必填 | `teacher-login` | 调用登录接口时的 Bearer 凭据文件 |
 | `PROFILE_TEACHER_VERIFY_URL` | 教师端必填 | — | 外部教师实时权限复核接口（见第二章） |
 | `PROFILE_TEACHER_VERIFY_TOKEN_FILE` | 教师端必填 | `teacher-verify-token` | 调用复核接口时的 Bearer 凭据文件 |
+| `PROFILE_ADMIN_PASSWORD_HASH_FILE` | 可选 | `admin-password-hash` | 覆盖本地话术管理员 `admindandan` 的 `pbkdf2_sha256` 密码哈希文件（亦可用 `PROFILE_ADMIN_PASSWORD_HASH` 环境变量覆盖） |
+| `PROFILE_ADMIN_LOGINS` | 可选 | — | 额外授予在线话术编辑权限的教师登录名（逗号分隔；默认已含 `lux` 与 `admindandan`） |
 
 **生成数据库主加密密钥（务必安全备份，丢失后历史加密库无法恢复）：**
 

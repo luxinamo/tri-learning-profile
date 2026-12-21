@@ -34,17 +34,81 @@ function portraits(roles,empty=false){
     </article>`).join('')}</div>`
 }
 let stopMotion,onLeave;
+const baseHref=()=>location.pathname+location.search;
 let openAfterLogin=staff&&['#guide','#speeches','#catalog'].includes(location.hash)?location.hash:'';
-if(['#qna','#guide','#speeches','#catalog'].includes(location.hash))history.replaceState({},'',location.pathname+location.search);
-let contextToken='';
+if(['#qna','#guide','#speeches','#catalog','#record','#family'].includes(location.hash)||/^#step-\d+$/.test(location.hash))history.replaceState({},'',baseHref());
+let contextToken='',isAdmin=false;
+let navPop=false,navKey='',lastGuardPop=0;
 let form,opts,items,catalogData=null,user='',phone='',answers,files=[],verified=new Set(),step=0,requestId,historyRows=[],familyChildren=[],activeChildName='',surveyNickname='',surveyMode='current',busy=false,returnPage,started=false,scriptJob=null;
 let actTimer=null,actAccum=0,actDraftSec=0,actLastInput=0,actLastTick=0,actBound=false;
 const actVisitSentAt=new Map();
-const voteState=new Map(),votingSet=new Set();
+const voteState=new Map(),votingSet=new Set(),paraMeta=new Map();
 const speechFilter={type:'全部',kind:'全部',sort:'default',tags:new Set(),query:''};
-const THUMB_UP='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 11v9H4v-9Zm3 9h7.3a2 2 0 0 0 1.9-1.5l1.3-5.2A2 2 0 0 0 18.6 11H14l.8-3.8a1.6 1.6 0 0 0-1.6-2h-.3L10 11Z"/></svg>';
+const BACK_ICON='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="m12 5-7 7 7 7"/></svg>';
+const COPY_ICON='<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const EDIT_ICON='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
 const THUMB_DOWN='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 13V4h3v9Zm-3-9H6.7a2 2 0 0 0-1.9 1.5L3.5 10.7A2 2 0 0 0 5.4 13H10l-.8 3.8a1.6 1.6 0 0 0 1.6 2h.3L14 13Z"/></svg>';
 const SEARCH_ICON='<svg class="searchIcon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>';
+const backIconBtn=(act,label,cls='heroBackIcon',value='')=>`<button type="button" class="${cls}" data-action="${act}"${value?` data-value="${esc(value)}"`:''} aria-label="${esc(label)}" title="${esc(label)}">${BACK_ICON}</button>`;
+function navStateUrl(st){
+  const b=baseHref();
+  if(!st||st.guard||st.view==='home')return b;
+  if(st.view==='guide')return b+'#guide';
+  if(st.view==='speeches')return b+'#speeches';
+  if(st.view==='record')return b+'#record';
+  if(st.view==='familyView')return b+'#family';
+  if(st.view==='survey')return b+'#step-'+(Number(st.step||0)+1);
+  return b;
+}
+function navStateKey(st){
+  return JSON.stringify([st.role,st.view,st.id||'',st.tab||'',st.child||'',st.step??'',st.phone||'']);
+}
+function initNavGuard(initialState){
+  const role=staff?'teacher':'parent';
+  const guard={lpNav:true,guard:true,role};
+  history.replaceState(guard,'',baseHref());
+  const state={lpNav:true,role,...initialState};
+  navKey=navStateKey(state);
+  history.pushState(state,'',navStateUrl(state));
+}
+function navSync(nextState,{replace=false,forcePush=false}={}){
+  if(!user)return;
+  const state={lpNav:true,role:staff?'teacher':'parent',...nextState};
+  const key=navStateKey(state);
+  if(navPop){navKey=key;return}
+  const url=navStateUrl(state);
+  if(replace||(!forcePush&&key===navKey)){
+    navKey=key;
+    history.replaceState(state,'',url);
+    return;
+  }
+  navKey=key;
+  history.pushState(state,'',url);
+}
+function closeActiveDialog(){
+  const dlg=$('dialog.modalDialog[open]');
+  if(dlg)dlg.close();
+}
+async function copyParagraphText(text){
+  try{
+    await navigator.clipboard.writeText(text);
+    return true;
+  }catch{
+    const field=document.createElement('textarea');
+    field.value=text;
+    field.className='copyField';
+    const previous=document.activeElement;
+    let ok=false;
+    document.body.append(field);
+    try{
+      field.focus();field.select();field.setSelectionRange(0,field.value.length);
+      ok=document.execCommand('copy');
+    }catch{}finally{
+      field.remove();previous?.focus({preventScroll:true});
+    }
+    return ok;
+  }
+}
 const CAT_LABELS={trait:'孩子特征',goal:'教学目标',advice:'沟通与教法',stage:'学段与背景'};
 const POSITIVE_ITEMS=new Set(['absorb','repeat','logic','talk']);
 const button=(title,act,cls='plain',value='')=>`<button type="button" class="${cls}" data-action="${act}" data-value="${esc(value)}">${esc(title)}</button>`;
@@ -185,9 +249,11 @@ async function api(url,data={},blob=false,signal){
     const err=await r.json().catch(()=>({}));
     const error=new Error(err.detail|| (r.status===413?'文件过大，请缩小后重试。':'请求未完成，请稍后重试。'));
     error.status=r.status;
+    if(err.needPassword)error.needPassword=true;
+    if(err.badPassword)error.badPassword=true;
     if(!authenticating&&(r.status===401||(staff&&[403,409].includes(r.status)))){
-      stopScriptJob();stopActivity();
-      user='';contextToken='';current=null;started=false;answers=null;files=[];phone='';historyRows=[];familyChildren=[];activeChildName='';surveyNickname='';surveyMode='current';catalogData=null;voteState.clear();speechFilter.tags.clear();returnPage=null;login();
+      closeActiveDialog();stopScriptJob();stopActivity();
+      user='';isAdmin=false;contextToken='';current=null;started=false;answers=null;files=[];phone='';historyRows=[];familyChildren=[];activeChildName='';surveyNickname='';surveyMode='current';catalogData=null;voteState.clear();paraMeta.clear();speechFilter.tags.clear();returnPage=null;navKey='';login();
       if(staff)showLoginError(error)
     }
     throw error;
@@ -199,6 +265,8 @@ async function api(url,data={},blob=false,signal){
 }
 function login(){
   previewOrigin=null;
+  navKey='';
+  if(location.hash)history.replaceState({},'',baseHref());
   document.title=(staff?'教师查询 · ':'')+'学习问题分型评测';
   draw(`<section class="entry">
     <div class="story"><div class="storyInner"><div class="storyHead"><img class="brandMark" src="assets/map.svg" alt="" width="40" height="40"><h1>学习问题分型评测</h1></div>
@@ -230,6 +298,54 @@ function showLoginError(error){
     input.focus();input.select()
   }else field.focus()
 }
+function promptAdminPassword(loginName){
+  return new Promise(resolve=>{
+    closeActiveDialog();
+    const dlg=document.createElement('dialog');
+    dlg.className='modalDialog adminLoginDialog';
+    dlg.innerHTML=`<form class="modalBox" novalidate>
+      <div class="modalHead">
+        <div><h3>管理员密码验证</h3><p class="modalSub">账号：${esc(loginName)}</p></div>
+        <button type="button" class="modalClose" aria-label="关闭">×</button>
+      </div>
+      <div class="modalBody">
+        <label class="modalField">管理员密码<input type="password" name="password" autocomplete="current-password" required placeholder="请输入管理员密码"></label>
+        <p class="modalError" role="alert"></p>
+      </div>
+      <div class="modalFoot">
+        <button type="button" class="outline" data-role="cancel">取消</button>
+        <button type="submit" class="primary">确认登录</button>
+      </div>
+    </form>`;
+    document.body.append(dlg);
+    const formEl=dlg.querySelector('form'),inp=dlg.querySelector('input[name="password"]'),errEl=dlg.querySelector('.modalError'),submitBtn=dlg.querySelector('button[type="submit"]');
+    let done=false,submitting=false;
+    const finish=val=>{if(done)return;done=true;dlg.close();dlg.remove();resolve(val)};
+    dlg.querySelector('.modalClose').onclick=()=>finish(null);
+    dlg.querySelector('[data-role="cancel"]').onclick=()=>finish(null);
+    dlg.addEventListener('cancel',e=>{e.preventDefault();if(!submitting)finish(null)});
+    dlg.addEventListener('click',e=>{if(e.target===dlg&&!submitting)finish(null)});
+    inp.addEventListener('input',()=>{errEl.textContent='';inp.removeAttribute('aria-invalid')});
+    formEl.addEventListener('submit',async e=>{
+      e.preventDefault();
+      if(submitting)return;
+      const pwd=inp.value;
+      if(!pwd){errEl.textContent='请输入管理员密码。';inp.setAttribute('aria-invalid','true');inp.focus();return}
+      submitting=true;submitBtn.disabled=true;submitBtn.textContent='验证中…';errEl.textContent='';
+      try{
+        const res=await api('teacher',{login:loginName,password:pwd});
+        finish(res);
+      }catch(error){
+        errEl.textContent=error.message||'验证失败，请稍后重试。';
+        inp.value='';inp.setAttribute('aria-invalid','true');inp.focus();
+      }finally{
+        submitting=false;if(submitBtn.isConnected){submitBtn.disabled=false;submitBtn.textContent='确认登录'}
+      }
+    });
+    dlg.showModal();
+    inp.focus();
+  });
+}
 async function teacherLogin(f,d){
   const submit=f.querySelector('button[type=submit]'),label=submit.firstChild;
   const text=label.textContent;
@@ -240,6 +356,11 @@ async function teacherLogin(f,d){
     if(!login)throw Object.assign(new Error('请输入教师姓名或邮箱。'),{status:422});
     try{return await api('teacher',{login})}
     catch(error){
+      if(error.needPassword){
+        const res=await promptAdminPassword(login);
+        if(!res)return null;
+        return res;
+      }
       // The first request only set the browser cookie. Never retry a denial.
       if(error.status!==428)throw error;
       return await api('teacher',{login})
@@ -252,7 +373,7 @@ function queryScope(value){
   if(!value)return {recent:true,grouped:true};
   return {query:value,grouped:true}
 }
-function renderFamilyHome(){
+function renderFamilyHome({replace=false}={}){
   if(!familyChildren.length){
     const start=button('开始评测','start','primary');
     draw(`<div class="pageBody"><div class="wrap"><section class="welcome"><h1>为${esc(user)}填写评测</h1>
@@ -260,6 +381,7 @@ function renderFamilyHome(){
     <ol>${titles.map(t=>`<li>${t}</li>`).join('')}</ol>
     <p class="muted">可以准备一份评估报告或孩子最近的作品，在第 4 步上传。没有材料也可以填写。</p>
     ${start}</section></div></div>`);
+    navSync({view:'home',child:''},{replace});
     return;
   }
   const active=familyChildren.find(c=>c.name===activeChildName)||familyChildren.find(c=>c.current)||familyChildren[0];
@@ -280,9 +402,10 @@ function renderFamilyHome(){
       ${switcher}
       ${portraits(active.roles,true)}
     </div></div></section>`);
+  navSync({view:'home',child:active.name},{replace});
   recordResultVisit(active.name);
 }
-async function home(restoreId){
+async function home(restoreId,{replace=false}={}){
   current=null;
   if(staff){
     draw(`<section class="lookup">
@@ -299,6 +422,7 @@ async function home(restoreId){
       <div class="pageBody"><div class="wrap"><div id="rows" aria-live="polite"></div></div></div>
     </section>`);
     $('#nav [data-action="home"]')?.setAttribute('aria-current','page');
+    navSync({view:'home',phone},{replace});
     const field=$('#search input'),clear=$('#clearPhone');
     const reset=()=>{field.value='';clear.hidden=true;field.focus();search('')};
     clear.addEventListener('click',reset);
@@ -326,7 +450,7 @@ async function home(restoreId){
   user=result.name;historyRows=result.rows;
   familyChildren=Array.isArray(result.children)?result.children:(historyRows.length?[{name:user,current:true,roles:result.latest||[]}]:[]);
   if(!familyChildren.some(c=>c.name===activeChildName))activeChildName=(familyChildren.find(c=>c.current)||familyChildren[0])?.name||'';
-  renderFamilyHome();
+  renderFamilyHome({replace});
 }
 function birthText(dob,at){
   if(!dob)return '';
@@ -365,10 +489,127 @@ function rememberVote(p){
   if(!p||!p.id)return {up:0,down:0,mine:0};
   const stats={up:Number(p.up||0),down:Number(p.down||0),mine:Number(p.mine||0)};
   voteState.set(p.id,stats);
+  paraMeta.set(p.id,{
+    text:String(p.text||''),
+    edited:Boolean(p.edited),
+    title:String(p.ownerEntryTitle||p.entryTitle||paraMeta.get(p.id)?.title||''),
+  });
   return stats;
 }
 function liveVote(p){
   return voteState.get(p.id)||rememberVote(p);
+}
+function syncSpeechTextAcrossData(pid,text,edited){
+  const prev=paraMeta.get(pid)||{};
+  paraMeta.set(pid,{...prev,text,edited:Boolean(edited)});
+  const patch=list=>{
+    for(const p of list||[])if(p.id===pid){p.text=text;p.edited=Boolean(edited)}
+  };
+  if(catalogData){
+    for(const e of catalogData.entries)patch(e.paragraphs);
+  }
+  if(current?.typeScripts){
+    for(const ts of current.typeScripts)for(const s of ts.sections)patch(s.paragraphs);
+  }
+  if(current?.studentScript?.items){
+    for(const item of current.studentScript.items)patch(item.paragraphs);
+  }
+}
+function syncSpeechTextDom(pid,text,edited){
+  syncSpeechTextAcrossData(pid,text,edited);
+  for(const box of $$('.speechPara')){
+    if(box.dataset.paraId!==pid)continue;
+    box.classList.toggle('isEdited',Boolean(edited));
+    const body=box.querySelector('.paraBody');
+    if(body)body.textContent=text;
+    const foot=box.querySelector('.paraFoot');
+    let badge=box.querySelector('.editedTag');
+    if(edited&&!badge&&foot){
+      badge=document.createElement('span');
+      badge.className='editedTag';
+      badge.textContent='已修改';
+      foot.prepend(badge);
+    }else if(!edited&&badge){
+      badge.remove();
+    }
+  }
+}
+function openSpeechEditModal(pid){
+  if(!staff||!user||!isAdmin||!pid)return;
+  closeActiveDialog();
+  const boxEl=$$('.speechPara').find(el=>el.dataset.paraId===pid);
+  const meta=paraMeta.get(pid)||{text:boxEl?.querySelector('.paraBody')?.textContent||'',edited:Boolean(boxEl?.classList.contains('isEdited')),title:''};
+  const currentText=boxEl?.querySelector('.paraBody')?.textContent||meta.text||'';
+  const dlg=document.createElement('dialog');
+  dlg.className='modalDialog speechEditDialog';
+  dlg.innerHTML=`<div class="modalBox">
+    <div class="modalHead">
+      <div class="modalTitleGroup">
+        <h3>修改话术</h3>
+        <div class="modalMetaRow"><span class="entryCode">${esc(pid)}</span>${meta.edited?'<span class="editedTag">当前已修改</span>':'<span class="v1Tag">第一版</span>'}</div>
+      </div>
+      <button type="button" class="modalClose" aria-label="关闭">×</button>
+    </div>
+    <div class="modalBody">
+      ${meta.title?`<p class="modalSub">${esc(meta.title)}</p>`:''}
+      <textarea class="speechEditArea" rows="7" maxlength="4000" aria-label="话术正文">${esc(currentText)}</textarea>
+      <div class="editCountRow"><span class="editCharCount">共 ${currentText.length} 字</span><span class="muted">原始第一版永久保留，随时可一键回退</span></div>
+      <p class="modalError" role="alert"></p>
+    </div>
+    <div class="modalFoot speechEditFoot">
+      <button type="button" class="outline" data-role="cancel">取消</button>
+      <button type="button" class="outline warnBtn" data-role="revert">回退到第一版</button>
+      <button type="button" class="primary" data-role="save">保存</button>
+    </div>
+  </div>`;
+  document.body.append(dlg);
+  const ta=dlg.querySelector('.speechEditArea'),countEl=dlg.querySelector('.editCharCount'),errEl=dlg.querySelector('.modalError');
+  const btnCancel=dlg.querySelector('[data-role="cancel"]'),btnRevert=dlg.querySelector('[data-role="revert"]'),btnSave=dlg.querySelector('[data-role="save"]');
+  let saving=false;
+  const setBusy=on=>{
+    saving=on;
+    btnCancel.disabled=on;btnRevert.disabled=on;btnSave.disabled=on;ta.readOnly=on;
+  };
+  const close=()=>{dlg.close();dlg.remove()};
+  dlg.querySelector('.modalClose').onclick=()=>{if(!saving)close()};
+  btnCancel.onclick=()=>{if(!saving)close()};
+  dlg.addEventListener('cancel',e=>{e.preventDefault();if(!saving)close()});
+  dlg.addEventListener('click',e=>{if(e.target===dlg&&!saving)close()});
+  ta.addEventListener('input',()=>{
+    errEl.textContent='';
+    countEl.textContent=`共 ${ta.value.trim().length} 字`;
+  });
+  btnRevert.onclick=async()=>{
+    if(saving)return;
+    setBusy(true);errEl.textContent='';
+    try{
+      const res=await api('speech-edit',{paraId:pid,action:'revert'});
+      syncSpeechTextDom(pid,res.text,res.edited);
+      close();
+      message('已回退到第一版');
+    }catch(e){
+      errEl.textContent=e.message||'回退失败，请稍后重试。';
+      setBusy(false);
+    }
+  };
+  btnSave.onclick=async()=>{
+    if(saving)return;
+    const text=ta.value.trim();
+    if(!text){errEl.textContent='话术内容不能为空。';ta.focus();return}
+    setBusy(true);errEl.textContent='';
+    try{
+      const res=await api('speech-edit',{paraId:pid,action:'save',text});
+      syncSpeechTextDom(pid,res.text,res.edited);
+      close();
+      message(res.edited?'已保存话术修改':'已恢复与第一版一致');
+    }catch(e){
+      errEl.textContent=e.message||'保存失败，请稍后重试。';
+      setBusy(false);
+    }
+  };
+  dlg.showModal();
+  ta.focus();
+  ta.setSelectionRange(ta.value.length,ta.value.length);
 }
 function syncVoteAcrossData(pid,stats){
   voteState.set(pid,stats);
@@ -406,6 +647,32 @@ async function handleVote(btn){
   if(!staff||!user)return;
   const pid=btn.dataset.para,clicked=Number(btn.dataset.vote);
   if(!pid||![1,-1].includes(clicked)||votingSet.has(pid))return;
+  if(clicked===1){
+    const text=btn.closest('.speechPara')?.querySelector('.paraBody')?.textContent||paraMeta.get(pid)?.text||'';
+    const copied=await copyParagraphText(text);
+    const lbl=btn.querySelector('.voteLabel');
+    clearTimeout(btn._copyTimer);
+    btn.classList.add('isCopied');
+    if(lbl)lbl.textContent='已拷贝';
+    btn._copyTimer=setTimeout(()=>{
+      if(!btn.isConnected)return;
+      btn.classList.remove('isCopied');
+      if(lbl)lbl.textContent='拷贝';
+    },1600);
+    if(copied)message('已拷贝话术');
+    votingSet.add(pid);
+    btn.disabled=true;
+    try{
+      const res=await api('speech-vote',{paraId:pid,vote:1,copy:true});
+      syncVoteDom(pid,{up:res.up,down:res.down,mine:res.mine});
+    }catch(e){
+      if(user)message(e.status?e.message:'统计保存失败，请稍后重试。',true);
+    }finally{
+      votingSet.delete(pid);
+      if(btn.isConnected)btn.disabled=false;
+    }
+    return;
+  }
   const prev=voteState.get(pid)||{up:0,down:0,mine:0};
   const nextVote=prev.mine===clicked?0:clicked;
   votingSet.add(pid);
@@ -422,12 +689,17 @@ async function handleVote(btn){
 }
 function speechPara(p){
   const v=liveVote(p);
-  return `<div class="speechPara" data-para-id="${esc(p.id)}">
-    <p class="paraBody">${esc(p.text)}</p>
+  const meta=paraMeta.get(p.id);
+  const text=meta?meta.text:p.text;
+  const edited=meta?meta.edited:Boolean(p.edited);
+  return `<div class="speechPara${edited?' isEdited':''}" data-para-id="${esc(p.id)}">
+    <p class="paraBody">${esc(text)}</p>
     <div class="paraFoot">
-      <div class="voteBar" role="group" aria-label="本段话术评价">
-        <button type="button" class="voteBtn voteUp" data-action="vote" data-para="${esc(p.id)}" data-vote="1" aria-pressed="${v.mine===1}">${THUMB_UP}<span>有用</span><b class="voteNum">${v.up}</b></button>
-        <button type="button" class="voteBtn voteDown" data-action="vote" data-para="${esc(p.id)}" data-vote="-1" aria-pressed="${v.mine===-1}">${THUMB_DOWN}<span>没用</span><b class="voteNum">${v.down}</b></button>
+      ${edited?'<span class="editedTag">已修改</span>':''}
+      <div class="voteBar" role="group" aria-label="本段话术操作">
+        ${isAdmin?`<button type="button" class="voteBtn voteEdit" data-action="editSpeech" data-para="${esc(p.id)}">${EDIT_ICON}<span>修改</span></button>`:''}
+        <button type="button" class="voteBtn voteUp" data-action="vote" data-para="${esc(p.id)}" data-vote="1" aria-pressed="${v.mine===1}">${COPY_ICON}<span class="voteLabel">拷贝</span><b class="voteNum">${v.up}</b></button>
+        <button type="button" class="voteBtn voteDown" data-action="vote" data-para="${esc(p.id)}" data-vote="-1" aria-pressed="${v.mine===-1}">${THUMB_DOWN}<span class="voteLabel">没用</span><b class="voteNum">${v.down}</b></button>
       </div>
     </div>
   </div>`;
@@ -448,7 +720,7 @@ async function openGuide(){
   if(!staff||!user)return;
   draw(`<section class="guide">
     <div class="heroBand guideSticky"><div class="wrap guideBar">
-      <div class="guideBarHead">${button('← 返回','back','heroBack')}<h1>分型说明</h1></div>
+      <div class="guideBarHead">${backIconBtn('back','返回','heroBackIcon compactBack')}<h1>分型说明</h1></div>
       <div class="filters heroFilters" role="navigation" aria-label="分型快捷导航">${list.map((r,i)=>`<button type="button" class="heroChip roleJump${i===0?' isActive':''}" data-action="jumpRole" data-value="${i}" data-type="${esc(r.type)}" aria-pressed="${i===0}">${esc(dual(r.type))}</button>`).join('')}</div>
     </div></div>
     <div class="pageBody"><div class="wrap">
@@ -464,6 +736,7 @@ async function openGuide(){
       <p>其余组合中，规则依赖排在 2E、迁移性障碍或语言性学习障碍之前；只有 2E 和注意力障碍时，2E 在前。早慧不再要求智商或高分，仅在其余五类方向均未命中时单列，不覆盖任何已命中的方向。</p></section>
     </div></div></section>`);
   $('#nav [data-action="guide"]').setAttribute('aria-current','page');
+  navSync({view:'guide'});
   const setActive=idx=>{
     for(const b of $$('.guideSticky .roleJump')){
       const on=Number(b.dataset.value)===idx;
@@ -512,7 +785,7 @@ function filteredCatalog(){
       const existing=paraMap.get(p.id);
       if(!existing){
         paraMap.set(p.id,{
-          id:p.id,text:p.text,ownerEntryId:p.ownerEntryId,ownerEntryTitle:p.ownerEntryTitle,
+          id:p.id,text:p.text,edited:Boolean(p.edited),ownerEntryId:p.ownerEntryId,ownerEntryTitle:p.ownerEntryTitle,
           ownerParaIndex:p.ownerParaIndex,coreRefs:p.coreRefs||[],
           profileTypes:[...e.profileTypes],tagIds:[...e.tagIds],
           up:v.up,down:v.down,mine:v.mine
@@ -542,7 +815,7 @@ function updateCatalogSummary(){
     const v=liveVote(p);
     totalUp+=v.up;totalDown+=v.down;
   }
-  box.innerHTML=`<span>共 <b>${entries.length}</b> 条话术</span><span>共 <b>${paragraphs.length}</b> 段话术</span><span class="sumUp">有用 <b>${totalUp}</b></span><span class="sumDown">没用 <b>${totalDown}</b></span>`;
+  box.innerHTML=`<span>共 <b>${entries.length}</b> 条话术</span><span>共 <b>${paragraphs.length}</b> 段话术</span><span class="sumUp">拷贝(有用) <b>${totalUp}</b></span><span class="sumDown">没用 <b>${totalDown}</b></span>`;
 }
 function renderSpeechList(){
   const listEl=$('#speechList'),activeEl=$('#activeTagBar');
@@ -595,7 +868,7 @@ function renderSpeechList(){
       <div class="paraList">${e.paragraphs.map(p=>speechPara(p)).join('')}</div>
     </article>`).join('');
   }else{
-    const sortHint=speechFilter.sort==='up'?'按有用次数从高到低':speechFilter.sort==='down'?'按没用次数从高到低':'按总点击次数从高到低';
+    const sortHint=speechFilter.sort==='up'?'按拷贝（有用）次数从高到低':speechFilter.sort==='down'?'按没用次数从高到低':'按总点击次数从高到低';
     listEl.innerHTML=`<p class="muted rankHint">${sortHint}</p>`+
       paragraphs.map((p,idx)=>`<article class="paraRankCard">
         <div class="rankHead">
@@ -620,7 +893,7 @@ async function openSpeeches(){
   for(const e of catalogData.entries)for(const p of e.paragraphs)rememberVote(p);
   const typeBtns=['全部',...catalogData.types].map(t=>`<button type="button" class="${t===speechFilter.type?'primary':'outline'}${t==='全部'?'':' roleJump'}" data-action="spType" data-value="${esc(t)}"${t==='全部'?'':` data-type="${esc(t)}"`} aria-pressed="${t===speechFilter.type}">${esc(t==='全部'?'全部分型':dual(t))}</button>`).join('');
   const kindBtns=[['全部','全部条目'],['core','分型核心话术'],['standalone','独立话术'],['cross','交叉话术']].map(([k,lbl])=>`<button type="button" class="${k===speechFilter.kind?'primary':'outline'}" data-action="spKind" data-value="${k}" aria-pressed="${k===speechFilter.kind}">${lbl}</button>`).join('');
-  const sortBtns=[['default','默认顺序'],['up','按有用次数'],['down','按没用次数'],['total','按总点击']].map(([k,lbl])=>`<button type="button" class="${k===speechFilter.sort?'primary':'outline'}" data-action="spSort" data-value="${k}" aria-pressed="${k===speechFilter.sort}">${lbl}</button>`).join('');
+  const sortBtns=[['default','默认顺序'],['up','按拷贝(有用)'],['down','按没用次数'],['total','按总点击']].map(([k,lbl])=>`<button type="button" class="${k===speechFilter.sort?'primary':'outline'}" data-action="spSort" data-value="${k}" aria-pressed="${k===speechFilter.sort}">${lbl}</button>`).join('');
   const catGroups=['trait','goal','advice','stage'].map(cat=>{
     const list=catalogData.tags.filter(t=>t.category===cat);
     if(!list.length)return '';
@@ -628,7 +901,7 @@ async function openSpeeches(){
   }).join('');
   draw(`<section class="speechCatalog">
     <div class="cmdBand"><div class="wrap">
-      <div class="line catalogTop"><div class="cmdTitle">${button('← 返回','back')}<h1>话术清单</h1></div><div id="catalogSummary" class="catalogSummary"></div></div>
+      <div class="line catalogTop"><div class="cmdTitle">${backIconBtn('back','返回','cmdBackIcon')}<h1>话术清单</h1></div><div id="catalogSummary" class="catalogSummary"></div></div>
     </div></div>
     <div class="pageBody"><div class="wrap catalogLayout">
       <aside class="catalogRail" aria-label="话术筛选条件">
@@ -645,6 +918,7 @@ async function openSpeeches(){
     </div></div>
   </section>`);
   $('#nav [data-action="speeches"]').setAttribute('aria-current','page');
+  navSync({view:'speeches'});
   const searchEl=$('#speechSearch');
   searchEl.addEventListener('input',()=>{speechFilter.query=searchEl.value;renderSpeechList()});
   renderSpeechList();
@@ -860,7 +1134,8 @@ function edit(){
   </div>`);
   if(step===0){syncBirthday();if(surveyMode==='other'&&!surveyNickname)$('[name="childNickname"]')?.focus({preventScroll:true})}
   if(step===2)limitGoals();
-  fileList();counter()
+  fileList();counter();
+  navSync({view:'survey',step});
 }
 function limitGoals(){
   const full=answers.goals.length>=2;
@@ -937,7 +1212,7 @@ async function submit(){
   activeChildName=saved.name||nick||user;
   actVisitSentAt.delete(activeChildName.toLowerCase());
   started=false;answers=null;files=[];actDraftSec=0;
-  await home();message('评测已提交。');
+  await home(null,{replace:true});message('评测已提交。');
 }
 async function upload(kind,list){
  if(!answers.accept)missing('accept','请先勾选下方材料使用授权，再上传文件。');
@@ -1000,9 +1275,10 @@ async function openFamilyView(id){
   current=c;
   draw(`<section class="family">
     <div class="heroBand familyStage"><div class="wrap">
-      <div class="line heroHead"><h1>${esc(c.name)}</h1><span class="heroTag">家长视图预览</span></div>
+      <div class="line heroHead"><div class="recordNameGroup">${backIconBtn('closeFamily','返回列表','heroBackIcon')}<h1>${esc(c.name)}</h1></div><span class="heroTag">家长视图预览</span></div>
       ${portraits(c.roles,true)}
     </div></div></section>`);
+  navSync({view:'familyView',id});
   $('#nav [data-action=closeFamily]').focus({preventScroll:true})
 }
 async function closeFamilyView(){
@@ -1023,20 +1299,6 @@ async function readRecord(id,section,documentType){
   recordTab=staff?(section||'result'):'answers';
   answerFilter='all';
   await displayRecord(documentType)
-}
-function stepList(steps,types,twicePair){
-  if(!staff||!Array.isArray(steps?.checks))return '';
-  const rank=x=>x.kept?types.indexOf(x.name):types.length;
-  const sub2e=twiceText(twicePair);
-  const rows=[...steps.checks].sort((a,b)=>rank(a)-rank(b)).map(item=>{
-    const status=item.kept?'已列入':!item.matched?'未列入':'符合条件，按顺序未保留';
-    const pairHtml=item.name==='2E'&&item.matched&&sub2e?`<em class="stepSub">${esc(sub2e)}</em>`:'';
-    return `<li class="stepCard${item.kept?' isKept':''}" data-type="${esc(item.name)}">
-      <div class="stepCardTop"><b>${esc(dual(item.name))}${pairHtml}</b><span class="${item.kept?'kept':''}">${status}</span></div>
-      <p>${esc(displayReason(item.reason))}</p>
-    </li>`;
-  });
-  return `<section class="checkSteps"><h2>分型依据</h2><ol class="stepCards">${rows.join('')}</ol></section>`;
 }
 function stopScriptJob(keepId){
   if(scriptJob&&scriptJob.id!==keepId){scriptJob.ctrl.abort();scriptJob=null}
@@ -1161,6 +1423,7 @@ async function loadStudentScript(c,regenerate=false){
 function resultBody(c){
   if(!staff)return '';
   const r=c.result;
+  const roleCards=`<section class="resultPortraits" aria-label="分型结果">${portraits(c.roles,true)}</section>`;
   const part1=c.typeScripts?.length
     ?`<section class="resultSpeeches"><h2>分型沟通话术</h2>${c.typeScripts.map(ts=>renderTypeScriptBlock(ts,{showTitle:true})).join('')}</section>`
     :'';
@@ -1168,7 +1431,7 @@ function resultBody(c){
   const factsCard=hasFacts?`<section class="insightCard factsSection"><h3>这次较明显的表现</h3>
     ${r.facts.length?`<ul class="factList">${r.facts.map(f=>`<li>${esc(displayReason(f).replace(/^(.+?) (\d+) 分（\1）$/,'$1 $2 分'))}</li>`).join('')}</ul>`:''}
     ${r.flags.map(t=>`<p class="note">${esc(t)}</p>`).join('')}</section>`:'';
-  return `${stepList(r.steps,r.types,r.twicePair)}${factsCard}${part1}`
+  return `${roleCards}${factsCard}${part1}`
 }
 function fullForm(c){
  const teacherMode=staff&&!c.familyPreview;
@@ -1581,7 +1844,7 @@ async function displayRecord(documentType){
  const hasScript=teacherMode&&(c.studentScript?.supported||c.studentScriptPending||c.studentScriptError||scriptJob?.id===c.id);
  const sections=c.scaleOnly?{answers:'历史量表'}:{...(teacherMode?{result:'评测结果',...(hasScript?{script:'专项解读'}:{})}:{}),answers:'完整答卷',files:'作品与报告'};
  if(!Object.hasOwn(sections,recordTab))recordTab=teacherMode?'result':'answers';
- const back=c.familyPreview?button('← 返回家长视图','familyView','heroBack',c.id):button('← 返回记录','home','heroBack');
+ const back=c.familyPreview?backIconBtn('familyView','返回家长视图','heroBackIcon',c.id):backIconBtn('home','返回记录','heroBackIcon');
  const imported=teacherMode&&(c.materialGallery||c.archive);
  const amount=c.files.length;
  const r=c.result;
@@ -1610,9 +1873,11 @@ async function displayRecord(documentType){
    <div class="heroBand recordHero"><div class="wrap">
      <div class="recordHeroBar">
        <div class="recordHeroLeft">
-         ${back}
          <div class="recordTitleLine">
-           <h1>${esc(c.name)}</h1>
+           <div class="recordNameGroup">
+             ${back}
+             <h1>${esc(c.name)}</h1>
+           </div>
            <p class="recordMeta">${histPicker}${c.scaleOnly?'':`<span>${amount} 份材料</span>`}${engageMeta}</p>
          </div>
        </div>
@@ -1624,6 +1889,7 @@ async function displayRecord(documentType){
    <div class="pageBody"><div class="wrap"><div id="pane">${paneBody}</div>
    ${!teacherMode&&!staff&&!c.scaleOnly?button('删除本次记录及附件','remove','danger',c.id):''}</div></div>
  </section>`);
+ if(teacherMode)navSync({view:'record',id:c.id,tab:recordTab});
  if(teacherMode&&c.studentScriptPending&&!c.studentScriptError&&scriptJob?.id!==c.id)void loadStudentScript(c,false);
  if(recordTab==='files'&&!imported)loadDocuments(c);
  if(recordTab==='files'&&imported&&amount)loadOriginals(c,documentType)
@@ -1676,13 +1942,20 @@ async function search(value,restoreId){
   }
 }
 async function enterSite(res){
-  if(staff){roleNames=res.roleNames||{};groups=Object.keys(roleNames);stopActivity()}
+  if(staff){roleNames=res.roleNames||{};groups=Object.keys(roleNames);isAdmin=Boolean(res.isAdmin);stopActivity()}
+  else isAdmin=false;
   user=res.name;familyChildren=[];activeChildName='';
-  if(!staff){startActivity();return home()}
-  if(!openAfterLogin)return home();
+  if(!staff){
+    startActivity();
+    initNavGuard({view:'home',child:''});
+    return home(null,{replace:true});
+  }
+  initNavGuard({view:'home',phone:''});
+  if(!openAfterLogin)return home(null,{replace:true});
   returnPage=home;
-  if(openAfterLogin==='#guide')await openGuide();else await openSpeeches();
-  openAfterLogin=''
+  const target=openAfterLogin;
+  openAfterLogin='';
+  if(target==='#guide')await openGuide();else await openSpeeches();
 }
 async function restoreLogin(){
   try{
@@ -1711,7 +1984,7 @@ document.addEventListener('submit',e=>{
   if(f.id==='login'){
     if(staff){
       const res=await teacherLogin(f,d);
-      await enterSite(res);
+      if(res)await enterSite(res);
     }else{
       const p=cleanPhone(d.phone),nick=String(d.nickname||'').trim();
       if(!/^1[3-9][0-9]{9}$/.test(p))throw Object.assign(new Error('请填写 11 位手机号。'),{status:422,field:'phone'});
@@ -1728,6 +2001,7 @@ document.addEventListener('click',e=>{
  const {action:k,value:v}=btn.dataset;
  if(k==='share'&&staff&&user){e.preventDefault();void copyFamilyURL();return}
  if(k==='vote'&&staff&&user){void handleVote(btn);return}
+ if(k==='editSpeech'&&staff&&user&&isAdmin){openSpeechEditModal(btn.dataset.para);return}
  if(k==='ansFilter'&&current){
    answerFilter=v==='high'?'high':'all';
    const pane=$('#pane');if(pane)pane.innerHTML=fullForm(current);
@@ -1812,7 +2086,7 @@ document.addEventListener('click',e=>{
     stopScriptJob();
     if(!staff&&user)await flushActivity(true);
     stopActivity();
-    await api('exit',{teacher:staff});started=false;location.reload()
+    await api('exit',{teacher:staff});started=false;isAdmin=false;history.replaceState({},'',baseHref());location.reload()
   }else if(k==='download'){
     const blob=await api('read',{...filePayload(current),file:v},true),u=URL.createObjectURL(blob);
     const a=document.createElement('a');a.href=u;a.download=current.files.find(x=>x.id===v).name;a.click();setTimeout(()=>URL.revokeObjectURL(u),10000)
@@ -1833,6 +2107,81 @@ for(const k of ['dragover','dragleave','drop'])document.addEventListener(k,e=>{
  e.preventDefault();const node=e.target.closest('.drop');if(!node)return;
  node.classList.toggle('drag',k==='dragover');
  if(k==='drop'){const list=Array.from(e.dataTransfer.files);run(()=>upload(node.dataset.kind,list))}
+});
+window.addEventListener('popstate',e=>{
+  if(!user)return;
+  const st=e.state;
+  const role=staff?'teacher':'parent';
+  if(!st||!st.lpNav||st.role!==role)return;
+  closeActiveDialog();
+  if(st.guard){
+    const now=Date.now();
+    if(now-lastGuardPop<2500){
+      lastGuardPop=0;
+      history.back();
+      return;
+    }
+    lastGuardPop=now;
+    const stay=staff
+      ?{lpNav:true,role:'teacher',view:'home',phone}
+      :{lpNav:true,role:'parent',view:'home',child:activeChildName};
+    navKey=navStateKey(stay);
+    history.pushState(stay,'',baseHref());
+    message('再按一次返回将退出当前页面');
+    return;
+  }
+  run(async()=>{
+    navPop=true;
+    try{
+      if(staff){
+        if(st.view==='home'){
+          stopScriptJob();previewOrigin=null;phone=st.phone||'';
+          await home();
+        }else if(st.view==='record'&&st.id){
+          if(current&&current.id===st.id&&!current.familyPreview){
+            recordTab=st.tab||'result';
+            await displayRecord();
+          }else{
+            await readRecord(st.id,st.tab||'result');
+          }
+        }else if(st.view==='familyView'&&st.id){
+          await openFamilyView(st.id);
+        }else if(st.view==='guide'){
+          await openGuide();
+        }else if(st.view==='speeches'){
+          await openSpeeches();
+        }else{
+          await home();
+        }
+      }else{
+        if(st.view==='survey'){
+          if(started&&answers){
+            step=Math.max(0,Math.min(4,Number(st.step)||0));
+            edit();
+          }else{
+            navPop=false;
+            renderFamilyHome({replace:true});
+          }
+        }else{
+          if(started){
+            if(!confirm('离开会清空未提交的答案。确定返回？')){
+              navPop=false;
+              navSync({view:'survey',step},{forcePush:true});
+              return;
+            }
+            started=false;
+          }
+          if(st.child&&familyChildren.some(c=>c.name===st.child)&&st.child!==activeChildName){
+            void flushActivity(false,activeChildName);
+            activeChildName=st.child;
+          }
+          renderFamilyHome();
+        }
+      }
+    }finally{
+      navPop=false;
+    }
+  });
 });
 window.addEventListener('beforeunload',e=>{if(started){e.preventDefault();e.returnValue=''}});
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});

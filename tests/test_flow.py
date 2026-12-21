@@ -1151,7 +1151,7 @@ def test_guide_and_report_inventory(monkeypatch):
         assert item["scene"] == ROLES[item["type"]][1]
         secs = item["script"]["sections"]
         assert [s["key"] for s in secs] == ["traits", "schoolMismatch", "approach"]
-        assert all(len(s["paragraphs"]) >= 3 for s in secs)
+        assert all(1 <= len(s["paragraphs"]) <= 2 for s in secs)
         assert all({"id", "text", "entryId", "paraIndex", "up", "down", "mine"} <= set(p) for s in secs for p in s["paragraphs"])
     staff["epoch"] = 2
     post(teacher, "guide", {}, 403)
@@ -2625,5 +2625,172 @@ def test_parent_engagement_tracking_and_teacher_visibility(monkeypatch):
     assert "engagement" not in preview
     parent_read = post(parent, "read", {"id": r_small["id"]})
     assert "engagement" not in parent_read
+
+
+def test_copy_counts_plain_flags_teacher_roles_and_admin_speech_edits(monkeypatch):
+    import hashlib
+    import types
+    import speech_gen
+
+    # Override local admin hash strictly for this unit test (no real password in test code)
+    salt = "00112233445566778899aabbccddeeff"
+    test_pwd = "unit-test-secret-99"
+    dk = hashlib.pbkdf2_hmac("sha256", test_pwd.encode("utf-8"), bytes.fromhex(salt), 10000, dklen=32)
+    monkeypatch.setenv("PROFILE_ADMIN_PASSWORD_HASH", f"pbkdf2_sha256:10000:{salt}:{dk.hex()}")
+
+    # 1. Parent submits a record that triggers focus-with-ASD note ("不是明确的注意力障碍...")
+    parent = client()
+    parent.headers["X-Profile-IP"] = "192.0.2.241"
+    phone = "13900119922"
+    post(parent, "enter", {"phone": phone, "nickname": "明轩"})
+    ans = current_form()
+    ans.pop("sources", None)
+    ans["diagnoses"] = ["谱系/ASD"]
+    ans["scores"].update({"focus": 4, "forget": 3})
+    ans["detail"].update({"focus": ["学习任务"], "forget": ["遗失物品"]})
+    rec = post(parent, "submit", {"requestId": uuid.uuid4().hex, "answers": ans, "files": []})
+
+    # 2. Regular teacher: sees roles cards & plain-Chinese flags, CANNOT edit speeches
+    lux_uuid = "22222222-3333-4444-8555-666666666666"
+
+    def fake_teacher_post(url, headers=None, json=None, **kw):
+        login = (json or {}).get("login")
+        if login == "lux":
+            return httpx.Response(200, json={
+                "schema_version": 1,
+                "teacher": {
+                    "identity_source": "pie_local",
+                    "pie_teacher_id": lux_uuid,
+                    "local_approved": True,
+                    "name": "lux",
+                    "active": True,
+                    "blocked": False,
+                    "epoch": 3,
+                },
+                "principal": {
+                    "source": "pie_local",
+                    "subject": "local:pie:" + lux_uuid,
+                    "name": "lux",
+                    "eligible": True,
+                    "browser_verified": True,
+                    "epoch": 3,
+                },
+            })
+        return httpx.Response(200, json={
+            "schema_version": 1,
+            "teacher": {
+                "stuhub_teacher_id": 701,
+                "is_employed": True,
+                "name": "合成教师",
+                "active": True,
+                "blocked": False,
+                "epoch": 2,
+            },
+            "principal": {
+                "source": "stuhub",
+                "subject": "stuhub:701",
+                "name": "合成教师",
+                "eligible": True,
+                "browser_verified": True,
+                "epoch": 2,
+            },
+        })
+
+    monkeypatch.setattr(app.app.state, "teacher_client", types.SimpleNamespace(post=fake_teacher_post), raising=False)
+    regular = client()
+    regular.headers["X-Profile-IP"] = "192.0.2.242"
+    regular.cookies.set(app.BROWSER_COOKIE, "b" * 43)
+    teacher_login_reply = post(regular, "teacher", {"login": "合成教师"})
+    assert "isAdmin" not in teacher_login_reply
+    detail = post(regular, "read", {"teacher": True, "recent": True, "grouped": True, "id": rec["id"]})
+    assert detail["roles"] and detail["roles"][0]["name"] == "规则依赖"
+    assert any(f.startswith("不是明确的注意力障碍") for f in detail["result"]["flags"])
+    assert any(f.startswith("不是明确的学习记忆问题") for f in detail["result"]["flags"])
+
+    # Historical flag wording translation on legacy saved strings
+    legacy_view = app.teacher_result_view({
+        "types": ["谱系"],
+        "facts": [],
+        "evidence": [],
+        "flags": [
+            "注意维持困难仍需支持，教学分组未把它另列一项。",
+            "勾选了物品遗失，不能直接推断学过的内容记不住。",
+            "多项表现尚不清楚，可以补充一次具体任务的表现。",
+            "作品中暂未读到结构复杂或细节丰富的依据。",
+            "主指数不全，不能据此判断整体偏低。",
+            "最高和最低两项来自家长手填，未核原报告。",
+            "最高和最低项未能配对到同一版韦氏的两项主指数。请核对名称和分数。",
+            "多份韦氏指数不一致，逐份保留，待核实版本和日期。",
+            "有报告未识别或未确认，已保留给老师查看，未用于自动分析。",
+        ],
+    })
+    assert all(f.startswith("不是") for f in legacy_view["flags"])
+
+    # Copy-as-useful increments cumulatively on every copy click and stays compatible with down toggle
+    pid = detail["typeScripts"][0]["sections"][0]["paragraphs"][0]["id"]
+    orig_text = speech_gen.PARA_INDEX[pid]["text"]
+    r1 = post(regular, "speech-vote", {"paraId": pid, "vote": 1, "copy": True})
+    assert (r1["up"], r1["down"], r1["mine"]) == (1, 0, 1)
+    r2 = post(regular, "speech-vote", {"paraId": pid, "vote": 1, "copy": True})
+    assert (r2["up"], r2["down"], r2["mine"]) == (2, 0, 1)
+    r3 = post(regular, "speech-vote", {"paraId": pid, "vote": -1})
+    assert (r3["up"], r3["down"], r3["mine"]) == (2, 1, -1)
+    r4 = post(regular, "speech-vote", {"paraId": pid, "vote": 0})
+    assert (r4["up"], r4["down"], r4["mine"]) == (2, 0, 0)
+
+    # Regular teacher blocked from editing speeches
+    post(regular, "speech-edit", {"paraId": pid, "action": "save", "text": "非法修改"}, 403)
+
+    # 3. Local admin admindandan: password prompt -> wrong pwd -> right pwd -> isAdmin=True
+    admin = client()
+    admin.headers["X-Profile-IP"] = "192.0.2.243"
+    need_pwd = post(admin, "teacher", {"login": "admindandan"}, 401)
+    assert need_pwd["needPassword"] is True
+    bad_pwd = post(admin, "teacher", {"login": "admindandan", "password": "wrong"}, 403)
+    assert bad_pwd["badPassword"] is True
+    admin_reply = post(admin, "teacher", {"login": "admindandan", "password": test_pwd})
+    assert admin_reply["name"] == "admindandan" and admin_reply["isAdmin"] is True
+
+    # Session resume keeps isAdmin=True
+    resumed = admin.get(
+        app.API + "session?role=teacher",
+        headers={"X-Profile": "1", "Origin": app.ORIGIN},
+    )
+    assert resumed.status_code == 200 and resumed.json().get("isAdmin") is True
+
+    # 4. Admin edits paragraph -> immediately visible across guide, speeches, and student read
+    edited_text = "管理员修订后的新话术，用来测试跨页实时生效与回退第一版。"
+    saved = post(admin, "speech-edit", {"paraId": pid, "action": "save", "text": edited_text})
+    assert saved == {"paraId": pid, "text": edited_text, "edited": True}
+
+    g = post(admin, "guide", {})
+    found_g = [p for role in g for sec in role["script"]["sections"] for p in sec["paragraphs"] if p["id"] == pid]
+    assert found_g and found_g[0]["text"] == edited_text and found_g[0]["edited"] is True
+
+    cat = post(admin, "speeches", {})
+    found_c = [p for e in cat["entries"] for p in e["paragraphs"] if p["id"] == pid]
+    assert found_c and found_c[0]["text"] == edited_text and found_c[0]["edited"] is True
+
+    read_after = post(regular, "read", {"teacher": True, "recent": True, "grouped": True, "id": rec["id"]})
+    found_r = [p for ts in read_after["typeScripts"] for s in ts["sections"] for p in s["paragraphs"] if p["id"] == pid]
+    assert found_r and found_r[0]["text"] == edited_text and found_r[0]["edited"] is True
+
+    # 5. lux (via pie_local) also has admin permission and can revert back to permanent v1
+    lux_client = client()
+    lux_client.headers["X-Profile-IP"] = "192.0.2.244"
+    lux_client.cookies.set(app.BROWSER_COOKIE, "a" * 43)
+    lux_reply = post(lux_client, "teacher", {"login": "lux"})
+    assert lux_reply["name"] == "lux" and lux_reply["isAdmin"] is True
+
+    reverted = post(lux_client, "speech-edit", {"paraId": pid, "action": "revert"})
+    assert reverted == {"paraId": pid, "text": orig_text, "edited": False}
+    cat2 = post(admin, "speeches", {})
+    found_c2 = [p for e in cat2["entries"] for p in e["paragraphs"] if p["id"] == pid]
+    assert found_c2 and found_c2[0]["text"] == orig_text and found_c2[0]["edited"] is False
+
+    # 6. Rotating admin password hash immediately invalidates old admindandan session
+    monkeypatch.setenv("PROFILE_ADMIN_PASSWORD_HASH", f"pbkdf2_sha256:10000:{salt}:{'ff'*32}")
+    post(admin, "speeches", {}, 403)
+
 
 
