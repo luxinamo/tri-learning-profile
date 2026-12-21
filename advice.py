@@ -388,7 +388,7 @@ def recommend(d, r, reports, works):
                 or (
                     len(res[k].strip()) >= 4
                     and not re.search(
-                        r"天赋|猎人|祭司|驯兽师|工匠|探路者|战略家|分型|多动型|发育迟缓|对立违抗",
+                        r"天赋|早慧|规则依赖|猎人|祭司|驯兽师|工匠|探路者|战略家|分型|多动型|发育迟缓|对立违抗",
                         res[k],
                     )
                 )

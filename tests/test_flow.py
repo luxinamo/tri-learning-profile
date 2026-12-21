@@ -238,7 +238,7 @@ def test_full(monkeypatch):
     assert set(parent_result) == {"id", "at", "name", "answers", "files", "roles"}
     summary = post(c, "history")
     assert summary["latest"] == parent_result["roles"]
-    assert summary["rows"][0]["roles"] == ["驯兽师"]
+    assert summary["rows"][0]["roles"] == ["2E"]
     assert set(summary["latest"][0]) == {"name", "theme", "scene", "story", "practice"}
     assert "types" not in post(c, "history")["rows"][0]
     assert all("parts" not in f for f in parent_result["files"])
@@ -680,7 +680,15 @@ def test_verified_local_teacher_and_revocation(monkeypatch):
     assert post(c, "teacher", login, 403)["detail"] == app.LOCAL_BROWSER_HELP
     c.cookies.set("pie_web_browser", "c" * 43)
     login_reply = post(c, "teacher", login)
-    assert login_reply["name"] == "lux" and login_reply["roleNames"]["2E"] == "驯兽师"
+    assert login_reply["name"] == "lux" and login_reply["roleNames"]["2E"] == "2E"
+    assert login_reply["roleNames"] == {
+        "ADHD": "注意力障碍",
+        "谱系": "规则依赖",
+        "2E": "2E",
+        "边缘智力": "迁移性障碍",
+        "读写障碍": "语言性学习障碍",
+        "天赋": "早慧",
+    }
     assert app.teacher_subject("lux", local) == "local:pie:" + local["pie_teacher_id"]
     assert post(c, "speeches")["entries"]
     search = dict(teacher=True, phone="19900009998")
@@ -1280,7 +1288,7 @@ def test_attach_once_bound_to_exact_owner(tmp_path, monkeypatch):
     preview_row = post(teacher, "read", family)
     assert set(preview_row) == {"name", "id", "at", "answers", "roles", "files", "familyPreview"}
     assert preview_row["files"] == []
-    assert [r["name"] for r in preview_row["roles"]] == ["驯兽师"]
+    assert [r["name"] for r in preview_row["roles"]] == ["2E"]
     assert post(teacher, "read", dict(teacher=True, recent=True, id=row["id"],
                                       familyPreview=True)) == preview_row
     post(teacher, "read", dict(family, code="P002"), 404)
@@ -1416,12 +1424,12 @@ def test_current_report_only_uses_confirmed_material(monkeypatch):
             archive.writestr(f"{i}.docx", doc)
 
     for selected, types, attention in [
-        ([], [], "unknown"),
+        ([], ["天赋"], "unknown"),
         ([0], ["ADHD"], "diagnosis"),
         ([1], ["ADHD"], "report"),
-        ([2], [], "unknown"),
+        ([2], ["天赋"], "unknown"),
         ([1, 2], ["谱系"], "report"),
-        ([0, 2, 3], [], "excluded"),
+        ([0, 2, 3], ["天赋"], "excluded"),
     ]:
         upload = c.post(
             app.API + "file",
@@ -1481,7 +1489,7 @@ def test_current_artwork_two_independent_signals(monkeypatch, structure, detail,
     assert work
     result = classify(current_form(), works=[work])
     assert result["art"] is bool(expected)
-    assert result["types"] == (["谱系"] if expected else [])
+    assert result["types"] == (["谱系"] if expected else ["天赋"])
     if expected:
         assert result["steps"]["artPages"][0]["scores"] == expected
 
@@ -1539,15 +1547,15 @@ def test_adhd_from_attention_question_matches_confirmed_report():
     assert diagnosis_labels(a, []) == diagnosis_labels(blank, parts) == ["ADHD"]
     assert "家长" in p["evidence"][0]
     assert "家长" not in r["evidence"][0]
-    # Explicit exclusion still overrides
+    # Explicit exclusion still overrides ADHD; with no other issue, falls into 早慧
     excl = dict(diagnosis_form("ADHD"), attention="明确排除")
-    assert classify(excl)["types"] == []
+    assert classify(excl)["types"] == ["天赋"]
     assert diagnosis_labels(excl, []) == ["非 ADHD"]
 
 
 @pytest.mark.parametrize("choice, direction", [
     ("ADHD", ["ADHD"]), ("谱系/ASD", ["谱系"]),
-    ("冲动多动", []), ("发育迟缓", []), ("对立违抗", []),
+    ("冲动多动", ["天赋"]), ("发育迟缓", ["天赋"]), ("对立违抗", ["天赋"]),
 ])
 def test_same_condition_from_form_and_confirmed_report(choice, direction):
     from extract import current_report
@@ -1563,7 +1571,7 @@ def test_same_condition_from_form_and_confirmed_report(choice, direction):
     assert not p["report"]
     assert diagnosis_labels(a, []) == diagnosis_labels(blank, parts) == [choice]
     assert packet(a) == packet(blank, parts)
-    if direction:
+    if direction and direction != ["天赋"]:
         assert "家长" in p["evidence"][0]
         assert "家长" not in r["evidence"][0]
     elif choice == "发育迟缓":
@@ -2091,10 +2099,12 @@ def test_direct_gift_and_report_twice_label_are_separate():
     plain = [dict(indices={}, flags=[TWICE_DX])]
     assert "2E" in diagnosis_labels(a, plain)
     assert "2E" not in classify(a, plain)["types"]
-    # High IQ with no ASD/dysgraphia still yields direct gift even if ADHD is present
+    # Clean form with high IQ (and no other issue) yields 早慧; adding ADHD does NOT get overridden
     clean_gift = [dict(indices=dict.fromkeys(W4, 131), flags=[TWICE_DX])]
     assert classify(a, clean_gift)["types"] == ["天赋"]
-    # Explicit ASD & dysgraphia diagnoses are NEVER overwritten by direct gift
+    adhd_hi_iq = dict(a, attention="明确诊断", scores={**a["scores"], "write": None})
+    assert classify(adhd_hi_iq, clean_gift)["types"] == ["ADHD"]
+    # Explicit ASD & dysgraphia diagnoses are NEVER overwritten
     full = [dict(indices=dict.fromkeys(W4, 131), flags=[TWICE_DX, FLAGS[1], FLAGS[2]])]
     r = classify(a, full)
     assert "2E" in diagnosis_labels(a, full) and r["types"] == ["谱系", "读写障碍"]
@@ -2110,7 +2120,97 @@ def test_direct_gift_and_report_twice_label_are_separate():
         "read": ["漏读", "猜读"],
         "write": ["字迹难辨", "影响做题"],
     })
-    assert classify(asd_form)["types"] == ["谱系", "2E"]
+    res_asd = classify(asd_form)
+    assert res_asd["types"] == ["谱系", "2E"]
+    assert res_asd["twicePair"] == {"strong": "逻辑推理", "weak": "文字理解", "label": "逻辑推理强 / 文字理解弱"}
+
+
+def test_zaohui_default_rule_and_2e_backend_twice_pair(monkeypatch):
+    from evidence import resolve_twice_pair
+
+    # 1. 早慧 requires neither IQ nor high grades when no other problem matches
+    low_score = current_form()
+    low_score["math"] = "70～89 分"
+    low_score["chinese"] = "70～89 分"
+    assert classify(low_score)["types"] == ["天赋"]
+
+    very_low = current_form()
+    very_low["math"] = "40～69 分"
+    very_low["scores"]["word"] = 3
+    very_low["detail"]["word"] = ["应用题"]
+    assert classify(very_low)["types"] == ["天赋"]
+
+    preschool = current_form()
+    preschool["grade"] = "大班"
+    preschool["math"] = preschool["chinese"] = OPT["grades"][4]
+    assert classify(preschool)["types"] == ["天赋"]
+
+    # 2. 2E two-dimension extraction across WISC, manual WISC, semantic, oral, and uneven paths
+    wisc_res = classify(
+        current_form(),
+        [dict(indices={"言语理解": 128, "知觉推理": 110, "工作记忆": 94, "加工速度": 84}, flags=[])],
+    )
+    assert wisc_res["types"] == ["2E"]
+    assert wisc_res["twicePair"]["strong"] == "言语理解"
+    assert wisc_res["twicePair"]["weak"] == "加工速度"
+    assert wisc_res["twicePair"]["label"] == "言语理解强 / 加工速度弱"
+    assert "128" in wisc_res["twicePair"]["detail"] and "84" in wisc_res["twicePair"]["detail"]
+
+    manual_form = current_form()
+    manual_form.update(highName="VCI", high=124, lowName="WMI", low=86)
+    manual_res = classify(manual_form)
+    assert manual_res["types"] == ["2E"]
+    assert manual_res["twicePair"]["label"] == "言语理解强 / 工作记忆弱"
+
+    sem_lang = current_form()
+    sem_lang["scores"].update(logic=4, express=4, listen=4)
+    sem_lang["detail"].update(
+        logic=[ITEMS["logic"]["choices"][0]],
+        express=[ITEMS["express"]["choices"][0]],
+    )
+    assert classify(sem_lang)["twicePair"]["label"] == "逻辑推理强 / 听说表达弱"
+
+    oral_quiz = current_form()
+    oral_quiz["math"] = OPT["grades"][4]
+    oral_quiz["quiz"] = "做完一半左右"
+    oral_quiz["scores"]["word"] = 1
+    assert classify(oral_quiz)["twicePair"]["label"] == "应用题理解强 / 课堂小测弱"
+
+    uneven_form = current_form()
+    uneven_form["math"] = "90 分及以上"
+    uneven_form["scores"].update(write=4, forget=4, calc=1, express=1, listen=1)
+    uneven_form["detail"].update(write=["写字极慢"], forget=["常忘记所学"])
+    assert classify(uneven_form)["twicePair"]["label"] == "数学成绩强 / 书写与记忆弱"
+
+    # 3. Historical 2E record without persisted twicePair resolves dynamically for teachers only
+    legacy_payload = {
+        "answers": sem_lang,
+        "result": {"types": ["2E"], "sub": "偏爱逻辑推理，理解文字或组织语言较吃力", "evidence": [], "facts": [], "flags": []},
+        "verifiedReports": [],
+        "files": [],
+    }
+    assert resolve_twice_pair(legacy_payload)["label"] == "逻辑推理强 / 听说表达弱"
+
+    # 4. API end-to-end: teacher roster + detail + history show twicePair; parent view never leaks it
+    parent = client()
+    parent.headers["X-Profile-IP"] = "192.0.2.211"
+    post(parent, "enter", {"phone": "19900008811", "nickname": "双项测试"})
+    rid = post(parent, "submit", {"answers": manual_form, "files": [], "verified": [], "requestId": uuid.uuid4().hex})["id"]
+    parent_read = post(parent, "read", {"id": rid})
+    assert "twicePair" not in str(parent_read)
+    assert [r["name"] for r in parent_read["roles"]] == ["2E"]
+
+    account = dict(login="teacher", name="教师", epoch=1, browser="test")
+    monkeypatch.setattr(app, "verify_teacher", lambda *_: ("test-2e", account))
+    teacher = client()
+    post(teacher, "teacher", {"login": "teacher"})
+    q_rows = post(teacher, "history", {"teacher": True, "query": "双项测试", "grouped": True})["rows"]
+    assert q_rows and q_rows[0]["twicePair"]["label"] == "言语理解强 / 工作记忆弱"
+    t_read = post(teacher, "read", {"teacher": True, "query": "双项测试", "grouped": True, "id": rid})
+    assert t_read["result"]["twicePair"]["label"] == "言语理解强 / 工作记忆弱"
+    assert t_read["recordHistory"][0]["twicePair"]["label"] == "言语理解强 / 工作记忆弱"
+    preview = post(teacher, "read", {"teacher": True, "query": "双项测试", "grouped": True, "id": rid, "familyPreview": True})
+    assert "twicePair" not in str(preview)
 
 
 def test_numeric_observation_preserves_page_but_not_contact_numbers():

@@ -20,10 +20,15 @@ function fmtVisits(n){
   return v?`${v} 次`:'—';
 }
 let groups=[], roleNames={};
-const dual=t=>roleNames[t]?((t==='天赋'?'高天赋':t)+' · '+roleNames[t]):t;
+const dual=t=>roleNames[t]||t;
+const twiceText=tp=>tp&&typeof tp==='object'?(tp.label||(tp.strong&&tp.weak?`${tp.strong}强 / ${tp.weak}弱`:'')):(typeof tp==='string'?tp:'');
+const typeLabel=(t,tp)=>{
+  const base=dual(t),sub=t==='2E'?twiceText(tp):'';
+  return sub?`${base} · ${sub}`:base;
+};
 function portraits(roles,empty=false){
-  if(!roles?.length)return empty?'<p class="muted">已保存答卷，本次暂未匹配到角色。</p>':'';
-  return `<div class="portraits" aria-label="部落角色">${roles.map(r=>`<article class="portrait" data-role="${esc(r.scene)}">
+  if(!roles?.length)return empty?'<p class="muted">已保存答卷，本次暂未匹配到学习分型。</p>':'';
+  return `<div class="portraits" aria-label="学习特征分型">${roles.map(r=>`<article class="portrait" data-role="${esc(r.scene)}">
     <div class="stage"><div class="art" aria-hidden="true" data-scene="${esc(r.scene)}"></div></div>
     <div class="portraitText"><h2>${esc(r.name)}</h2><strong>${esc(r.theme)}</strong><p>${esc(r.story)}</p><p>${esc(r.practice)}</p></div>
     </article>`).join('')}</div>`
@@ -44,7 +49,11 @@ const CAT_LABELS={trait:'孩子特征',goal:'教学目标',advice:'沟通与教�
 const POSITIVE_ITEMS=new Set(['absorb','repeat','logic','talk']);
 const button=(title,act,cls='plain',value='')=>`<button type="button" class="${cls}" data-action="${act}" data-value="${esc(value)}">${esc(title)}</button>`;
 const box=(name,title,checked=false)=>`<label class="check"><input type="checkbox" name="${name}" ${checked?'checked':''}><span>${title}</span></label>`;
-const chips=types=>types.map(t=>`<span class="chip" data-type="${esc(t)}">${esc(dual(t))}</span>`).join(' ')||'待补充观察';
+const chips=(types,tp)=>types.map(t=>{
+  const sub=t==='2E'?twiceText(tp):'';
+  const title=t==='2E'&&tp?.detail?` title="${esc(tp.detail)}"`:'';
+  return `<span class="chip${sub?' hasTwice':''}" data-type="${esc(t)}"${title}><span>${esc(dual(t))}</span>${sub?`<em class="chipSub">${esc(sub)}</em>`:''}</span>`;
+}).join(' ')||'待补充观察';
 const titles=['基本信息与学习情况','学习与日常表现','家庭期望','评估与材料','核对并提交'];
 const familyURL=new URL('/learning-profile/',location.origin).href;
 async function copyFamilyURL(){
@@ -348,7 +357,7 @@ function rows(){
       ${cell(columns[1],esc(r.phone),'isPhone')}${cell(columns[2],esc(birthText(r.dob,r.at)),'isMuted')}
       ${cell(columns[3],esc(r.grade))}${cell(columns[4],esc(r.schoolType))}
       ${cell(columns[5],diagnoses(r),'isWide')}${cell(columns[6],dt(r.at),'isMuted')}
-      ${cell(columns[7],engagementCell(r),'isEngage')}${cell(columns[8],chips(r.types),'isTypes')}
+      ${cell(columns[7],engagementCell(r),'isEngage')}${cell(columns[8],chips(r.types,r.twicePair),'isTypes')}
       <div class="rowActions">${button('查看记录','read','outline',r.id)}
       <button type="button" class="ghostBtn" data-action="familyView" data-value="${esc(r.id)}" aria-label="查看${esc(r.name)}的家长视图">家长视图</button></div></div>`).join('')}</div>`
 }
@@ -446,13 +455,13 @@ async function openGuide(){
       ${list.map((r,i)=>`<article class="guideRole" id="guide-${i}" data-role="${esc(r.scene)}" data-type="${esc(r.type)}" tabindex="-1">
         <div class="portrait" data-role="${esc(r.scene)}"><div class="stage"><div class="art" aria-hidden="true" data-scene="${esc(r.scene)}"></div></div>
         <div class="portraitText"><h2>${esc(dual(r.type))}</h2><strong>${esc(r.theme)}</strong></div></div>
-        <div class="storyText"><h3>角色故事</h3><p>${esc(r.story)}</p><p>${esc(r.practice)}</p></div>
+        <div class="storyText"><h3>学习特征与应试错位</h3><p>${esc(r.story)}</p><p>${esc(r.practice)}</p></div>
         <div class="criteria"><h3>分型依据</h3><ul>${r.criteria.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>
         ${r.script?`<div class="guideScript"><h3>分型沟通话术</h3>${renderTypeScriptBlock(r.script)}</div>`:''}
       </article>`).join('')}
       <section class="criteria"><h2>多个方向同时符合时</h2>
-      <p>2E 和边缘智力互斥，同时符合时保留边缘智力。谱系与能力方向（边缘智力、2E）均优先于读写障碍，其中一项与读写障碍同时符合时，先列谱系或能力方向，再列读写障碍。</p>
-      <p>其余组合中，谱系排在 2E、边缘智力或读写障碍之前；只有 2E 和 ADHD 时，2E 在前。高天赋仅在未命中谱系、边缘智力、2E 和读写障碍时单列，不覆盖已有诊断或专项障碍方向。</p></section>
+      <p>2E 和迁移性障碍互斥，同时符合时保留迁移性障碍。规则依赖与能力方向（迁移性障碍、2E）均优先于语言性学习障碍，其中一项与语言性学习障碍同时符合时，先列规则依赖或能力方向，再列语言性学习障碍。</p>
+      <p>其余组合中，规则依赖排在 2E、迁移性障碍或语言性学习障碍之前；只有 2E 和注意力障碍时，2E 在前。早慧不再要求智商或高分，仅在其余五类方向均未命中时单列，不覆盖任何已命中的方向。</p></section>
     </div></div></section>`);
   $('#nav [data-action="guide"]').setAttribute('aria-current','page');
   const setActive=idx=>{
@@ -486,7 +495,7 @@ function filteredCatalog(){
     if(reqTags.length&&!reqTags.every(tid=>e.tagIds.includes(tid)))return false;
     if(tokens.length){
       const hay=[
-        e.id,e.title,...e.profileTypes,
+        e.id,e.title,...e.profileTypes,...e.profileTypes.map(dual),
         ...e.tagIds.map(tid=>tagById[tid]?.label||''),
         ...e.paragraphs.map(p=>p.id+' '+p.text)
       ].join(' ').toLowerCase();
@@ -1015,13 +1024,15 @@ async function readRecord(id,section,documentType){
   answerFilter='all';
   await displayRecord(documentType)
 }
-function stepList(steps,types){
+function stepList(steps,types,twicePair){
   if(!staff||!Array.isArray(steps?.checks))return '';
   const rank=x=>x.kept?types.indexOf(x.name):types.length;
+  const sub2e=twiceText(twicePair);
   const rows=[...steps.checks].sort((a,b)=>rank(a)-rank(b)).map(item=>{
     const status=item.kept?'已列入':!item.matched?'未列入':'符合条件，按顺序未保留';
+    const pairHtml=item.name==='2E'&&item.matched&&sub2e?`<em class="stepSub">${esc(sub2e)}</em>`:'';
     return `<li class="stepCard${item.kept?' isKept':''}" data-type="${esc(item.name)}">
-      <div class="stepCardTop"><b>${esc(dual(item.name))}</b><span class="${item.kept?'kept':''}">${status}</span></div>
+      <div class="stepCardTop"><b>${esc(dual(item.name))}${pairHtml}</b><span class="${item.kept?'kept':''}">${status}</span></div>
       <p>${esc(displayReason(item.reason))}</p>
     </li>`;
   });
@@ -1157,7 +1168,7 @@ function resultBody(c){
   const factsCard=hasFacts?`<section class="insightCard factsSection"><h3>这次较明显的表现</h3>
     ${r.facts.length?`<ul class="factList">${r.facts.map(f=>`<li>${esc(displayReason(f).replace(/^(.+?) (\d+) 分（\1）$/,'$1 $2 分'))}</li>`).join('')}</ul>`:''}
     ${r.flags.map(t=>`<p class="note">${esc(t)}</p>`).join('')}</section>`:'';
-  return `${stepList(r.steps,r.types)}${factsCard}${part1}`
+  return `${stepList(r.steps,r.types,r.twicePair)}${factsCard}${part1}`
 }
 function fullForm(c){
  const teacherMode=staff&&!c.familyPreview;
@@ -1576,13 +1587,17 @@ async function displayRecord(documentType){
  const r=c.result;
  const extraEvidence=teacherMode&&r?r.evidence.filter(t=>!r.steps?.checks?.some(x=>x.reason===t)):[];
  const roleBadges=teacherMode
-   ?(r.types.map(x=>`<span class="resultRole" data-type="${esc(x)}">${esc(dual(x))}</span>`).join('')||'<span class="resultRole">再观察几个具体情境</span>')
+   ?(r.types.map(x=>{
+     const sub=x==='2E'?twiceText(r.twicePair):'';
+     const title=x==='2E'&&r.twicePair?.detail?` title="${esc(r.twicePair.detail)}"`:'';
+     return `<span class="resultRole${sub?' hasTwice':''}" data-type="${esc(x)}"${title}><span>${esc(dual(x))}</span>${sub?`<em class="roleSub">${esc(sub)}</em>`:''}</span>`;
+   }).join('')||'<span class="resultRole">再观察几个具体情境</span>')
    :(c.roles?.map(x=>`<span class="resultRole" data-role="${esc(x.scene)}">${esc(x.name)}</span>`).join('')||'');
  const hist=teacherMode&&Array.isArray(c.recordHistory)?c.recordHistory:[];
  const histPicker=hist.length>1
    ?`<label class="historyPicker"><span class="srOnly">切换历次评测</span><select class="historySelect" data-action="switchRecord">${hist.map((h,idx)=>{
      const num=hist.length-idx;
-     const sub=[h.grade,h.types?.length?h.types.join(' / '):''].filter(Boolean).join(' · ');
+     const sub=[h.grade,h.types?.length?h.types.map(t=>typeLabel(t,h.twicePair)).join(' / '):''].filter(Boolean).join(' · ');
      return `<option value="${esc(h.id)}"${h.id===c.id?' selected':''}>第 ${num} 次${idx===0?'（最新）':''} · ${esc(dt(h.at))}${sub?' · '+esc(sub):''}</option>`;
    }).join('')}</select></label>`
    :`<span>${dt(c.at)}</span>`;

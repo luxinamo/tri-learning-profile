@@ -41,18 +41,19 @@ def form(**values):
 
 def test_roles():
     assert names([A, S, E, B, R, G]) == [
-        "猎人",
-        "祭司",
-        "驯兽师",
-        "工匠",
-        "探路者",
-        "战略家",
+        "注意力障碍",
+        "规则依赖",
+        "2E",
+        "迁移性障碍",
+        "语言性学习障碍",
+        "早慧",
     ]
     assert len(set(r[1] for r in ROLES.values())) == 6
-    assert cards([]) == [] and names([E, R]) == ["驯兽师", "探路者"]
+    assert cards([]) == [] and names([E, R]) == ["2E", "语言性学习障碍"]
+    retired = ("猎人", "祭司", "驯兽师", "工匠", "探路者", "战略家", "ADHD", "谱系", "边缘智力", "读写障碍", "高天赋")
     for row in cards(ROLES):
         assert set(row) == {"name", "scene", "theme", "story", "practice"}
-        assert not any(k in str(row) for k in ROLES)
+        assert not any(term in str(row) for term in retired)
 
 
 @pytest.mark.parametrize("grade", [0, 5, 10, -1, True, 2.2, "3"])
@@ -72,8 +73,8 @@ def test_known_absence(value):
     assert classify(form(focus=3, write=value), [{"flags": [FLAGS[2]], "indices": {}}])[
         "types"
     ] == [R]
-    assert not classify(form(focus=value, focusLife=value))["types"]
-    assert not classify(form(focus=value))["types"]
+    assert classify(form(focus=value, focusLife=value))["types"] == [G]
+    assert classify(form(focus=value))["types"] == [G]
     assert not classify(form())["types"]
     d = form(rigid=value)
     d["detail"] = {"rigid": [COMPULSION]}
@@ -91,26 +92,29 @@ def test_independent_evidence(value):
     d["attention"] = "明确诊断"
     assert classify(d)["types"] == [S]
     d["attention"] = "明确排除"
-    assert not classify(d)["types"]
+    assert classify(d)["types"] == [G]
     assert classify(form(refuse=value, school=value))["types"] == [S]
-    assert not classify(form(refuse=value))["types"]
+    assert classify(form(refuse=value))["types"] == [G]
     assert classify(form(logic=value, word=value, focus=3))["types"] == [E, A]
 
 
 @pytest.mark.parametrize("keys", [W4, W5])
 def test_gift_and_gap(keys):
-    def check(first, other):
+    def check(first, other, **ratings):
         return classify(
-            form(focus=4),
+            form(**ratings),
             [{"indices": dict(zip(keys, [first] + [other] * (len(keys) - 1)))}],
         )["types"]
 
-    assert check(131, 131) == [G]
-    assert check(130, 130) == [A]
-    assert check(150, 130) == [E, A]
-    assert check(149, 130) == [G]
-    assert check(95, 75) == [B]
-    assert check(100, 75) == [E, A]
+    # High IQ no longer overrides 注意力障碍 (A); without other issues, any IQ falls into 早慧 (G)
+    assert check(131, 131, focus=4) == [A]
+    assert check(130, 130, focus=4) == [A]
+    assert check(131, 131, focus=1) == [G]
+    assert check(102, 100, focus=1) == [G]
+    assert check(150, 130, focus=4) == [E, A]
+    assert check(149, 130, focus=4) == [A]
+    assert check(95, 75, focus=4) == [B]
+    assert check(100, 75, focus=4) == [E, A]
 
 
 @pytest.mark.parametrize(
@@ -126,9 +130,10 @@ def test_gift_and_gap(keys):
         ([B, A], [B]),
         ([A, R], [R]),
         ([A, S, R], [S, R]),
-        ([A, G], [G]),
+        ([A, G], [A]),
         ([S, G], [S]),
         ([R, G], [R]),
+        ([G], [G]),
     ],
 )
 def test_order(raw, expected):

@@ -28,6 +28,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from advice import artwork, credential, recommend
+from evidence import resolve_twice_pair
 from roles import ROLES, cards, guide, names
 from rules import FORM, ROOT, classify, need, validate, valid_minutes
 from speech_guard import permits_script
@@ -1411,7 +1412,7 @@ def record_window(scope, code):
     )
 
 
-def teacher_result_view(result):
+def teacher_result_view(result, record=None):
     # Adjust only explanations produced by older classifiers. Never rewrite
     # stored assessments, free text, answers, diagnoses or attachments.
     def wording(text):
@@ -1431,6 +1432,10 @@ def teacher_result_view(result):
             dict(item, reason=wording(item["reason"])) if item.get("reason") else item
             for item in steps["checks"]
         ])
+    if "2E" in (out.get("types") or ()) and not out.get("twicePair") and record is not None:
+        pair = resolve_twice_pair(record)
+        if pair:
+            out["twicePair"] = pair
     return out
 
 
@@ -1514,6 +1519,7 @@ def listed_records(ident, scope, code, query=None, *, grouped=False):
                     phone=None if data.get("simulation") else owners[r["owner"]],
                     onlineSeconds=eng.get("onlineSeconds", 0),
                     resultVisits=eng.get("resultVisits", 0),
+                    twicePair=resolve_twice_pair(data),
                     **teacher_summary(data),
                 )
                 if grouped:
@@ -1554,6 +1560,7 @@ def listed_records(ident, scope, code, query=None, *, grouped=False):
                         count=owner_counts[r["owner"]],
                         onlineSeconds=eng.get("onlineSeconds", 0),
                         resultVisits=eng.get("resultVisits", 0),
+                        twicePair=resolve_twice_pair(data),
                         **teacher_summary(data),
                     )
                 )
@@ -1722,6 +1729,7 @@ def owner_record_history(c, owner_id):
                 "at": h["at"],
                 "grade": (hp.get("answers") or {}).get("grade") or "",
                 "types": (hp.get("result") or {}).get("types") or [],
+                "twicePair": resolve_twice_pair(hp),
             }
         )
     return out
@@ -1819,7 +1827,7 @@ def read(req: Request, d: dict):
     view = {k: v for k, v in r.items() if k not in ("simulation", "_isolated")}
     if r.get("simulation") or r.get("archive"):
         view["materialGallery"] = True
-    view["result"] = teacher_result_view(r["result"])
+    view["result"] = teacher_result_view(r["result"], r)
     return dict(
         **view,
         at=row["at"],

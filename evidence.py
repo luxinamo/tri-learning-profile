@@ -1,8 +1,162 @@
 """Find evidence in the agreed order. Never consult a previous group or a target."""
 
 from patterns import effective, EXEC, MEMORY, ORDER, differences, joint, select
-from rules import CURRENT, TASKS, FLAGS, NAMES, A, B, E, G, R, S, grade, need, quiz_level, labels_for
+from rules import CURRENT, TASKS, FLAGS, NAMES, A, B, E, G, R, S, analysis_fields, grade, need, quiz_level, labels_for
 from strategy import LEGACY, complete, index_signals, manual_pair, model_types, report_fields
+
+_EXEC_LABELS = {"write": "书写", "read": "读题", "focus": "专注", "forget": "记忆"}
+_SUB_FALLBACK_PAIR = {
+    "偏爱逻辑推理，理解文字或组织语言较吃力": ("逻辑推理", "文字与语言"),
+    "应用题理解较顺，课堂小测只做完一半左右": ("应用题理解", "课堂小测"),
+    "应用题理解顺畅，卷面成绩较低": ("应用题理解", "数学成绩"),
+    "理解和执行有落差": ("理解", "执行输出"),
+}
+
+
+def _make_twice_pair(strong, weak, detail=""):
+    out = {"strong": strong, "weak": weak, "label": f"{strong}强 / {weak}弱"}
+    if detail:
+        out["detail"] = detail
+    return out
+
+
+def _wisc_twice_pair(ix):
+    if not isinstance(ix, dict) or len(ix) < 2:
+        return None
+    hi_val = max(ix.values())
+    lo_val = min(ix.values())
+    gap = hi_val - lo_val
+    if gap < 20:
+        return None
+    hi_names = "、".join(k for k, v in ix.items() if v == hi_val)
+    lo_names = "、".join(k for k, v in ix.items() if v == lo_val)
+    return _make_twice_pair(
+        hi_names,
+        lo_names,
+        f"{hi_names} {hi_val} · {lo_names} {lo_val}（相差 {gap} 分）",
+    )
+
+
+def _scale_twice_pair(grades, scores, values, patterns, old, *, four, legacy, quiz_half):
+    def hi(k, n=7):
+        v = scores.get(k)
+        return v is not None and v >= (3 if four else n)
+
+    def lo(k, n=3):
+        v = scores.get(k)
+        return v is not None and v <= (2 if four else n)
+
+    logic = hi("logic", 8) or old.get("logic", False)
+    strong_flag = logic or (bool(grades) and max(grades) == 3) or old.get("strength", False)
+    semantic = logic and (hi("word") or (hi("express") and hi("listen")))
+    low_math = (bool(grades) and 0 <= grades[0] <= 1) or quiz_half
+    oral = lo("word") and low_math
+    uneven = bool(patterns.get("uneven"))
+    heavy = bool(patterns.get("heavy"))
+
+    if semantic:
+        if hi("word") and hi("express") and hi("listen"):
+            weak = "文字与听说理解"
+        elif hi("word"):
+            weak = "文字理解"
+        else:
+            weak = "听说表达"
+        return _make_twice_pair("逻辑推理", weak)
+    if oral:
+        return _make_twice_pair("应用题理解", "课堂小测" if quiz_half else "数学成绩")
+    if strong_flag and (uneven or (legacy is not None and heavy)):
+        has_math = len(grades) >= 1 and grades[0] == 3
+        has_chi = len(grades) >= 2 and grades[1] == 3
+        if has_math and has_chi:
+            strong = "语数与逻辑" if logic else "语数成绩"
+        elif has_math:
+            strong = "数学与逻辑" if logic else "数学成绩"
+        elif has_chi:
+            strong = "语文与逻辑" if logic else "语文成绩"
+        elif logic:
+            strong = "逻辑推理"
+        else:
+            strong = "强项表现"
+        if uneven:
+            output = ("write", "read", "focus", "forget")
+            highs = [k for k in output if hi(k)]
+            highs.sort(key=lambda k: (-(values.get(k) or 0), output.index(k)))
+            top = highs[:2]
+            if set(top) == {"write", "read"}:
+                weak = "读写"
+            elif len(top) == 2:
+                weak = f"{_EXEC_LABELS[top[0]]}与{_EXEC_LABELS[top[1]]}"
+            elif len(top) == 1:
+                weak = _EXEC_LABELS[top[0]]
+            else:
+                weak = "执行输出"
+        else:
+            weak = "读写与执行" if (hi("write") or hi("read")) else "多项执行"
+        return _make_twice_pair(strong, weak)
+    return None
+
+
+def resolve_twice_pair(record):
+    """Return the two contrasting dimensions for a 2E record (live or historical)."""
+    if not isinstance(record, dict):
+        return None
+    result = record.get("result") or {}
+    if E not in (result.get("types") or ()):
+        return None
+    stored = result.get("twicePair")
+    if isinstance(stored, dict) and stored.get("strong") and stored.get("weak"):
+        return stored
+    raw_answers = record.get("answers")
+    reports = record.get("verifiedReports") or ()
+    if isinstance(raw_answers, dict):
+        try:
+            _, blocks = report_fields(reports)
+            if len(blocks) == 1:
+                pair = _wisc_twice_pair(blocks[0])
+                if pair:
+                    return pair
+            elif not blocks:
+                manual = manual_pair(raw_answers)
+                if manual:
+                    pair = _wisc_twice_pair(manual)
+                    if pair:
+                        return pair
+            if not blocks:
+                form = (
+                    analysis_fields(raw_answers)
+                    if raw_answers.get("scale") == "four-v2"
+                    and isinstance(raw_answers.get("scores"), dict)
+                    and set(CURRENT) <= set(raw_answers["scores"])
+                    else raw_answers
+                )
+                scores = form.get("scores") or {}
+                joined = raw_answers.get("scale") == "four-v2"
+                four = joined or raw_answers.get("scale") == "four-v1"
+                values = effective(scores) if four else scores
+                diff = differences(values, joined=joined)
+                patterns = joint(values, diff, four=four)
+                grades = [
+                    grade(form, k) if k in form else -1 for k in ("math", "chinese")
+                ]
+                quiz_half = quiz_level(form) == "一半" if "math" in form else False
+                pair = _scale_twice_pair(
+                    grades,
+                    scores,
+                    values,
+                    patterns,
+                    {},
+                    four=four,
+                    legacy=None,
+                    quiz_half=quiz_half,
+                )
+                if pair:
+                    return pair
+        except Exception:
+            pass
+    sub = (result.get("sub") or "").strip()
+    if sub in _SUB_FALLBACK_PAIR:
+        return _make_twice_pair(*_SUB_FALLBACK_PAIR[sub])
+    return None
 
 
 def artwork_signals(page):
@@ -40,6 +194,7 @@ class Evidence:
         self.works = works
         self.art = False
         self.sub = ""
+        self.twice_pair = None
         self.source = "scale"
         if self.blocks:
             self.source = "verified" if len(self.blocks) == 1 else "conflict"
@@ -192,6 +347,10 @@ class Evidence:
             self.cite(E, "同份韦氏差值", other=[self.source])
             self.cite(B, "全部主指数", other=[self.source])
             twice, borderline = index_signals(ix)
+            if twice:
+                self.twice_pair = _wisc_twice_pair(ix)
+                if self.twice_pair and self.sub == "分项表现不均衡":
+                    self.sub = f"{self.twice_pair['strong']}强，{self.twice_pair['weak']}弱"
             return (twice, e), (borderline, b)
         material_only = bool(self.choices.get("forget")) and not self.has(
             "forget", "常忘记所学"
@@ -217,6 +376,17 @@ class Evidence:
                 and 0 <= self.grades[1] <= 1
             )
         e = semantic or oral or strong and (uneven or self.legacy is not None and heavy)
+        if e:
+            self.twice_pair = _scale_twice_pair(
+                self.grades,
+                self.s,
+                self.values,
+                self.patterns,
+                self.old,
+                four=self.four,
+                legacy=self.legacy,
+                quiz_half=quiz_half,
+            )
         if semantic:
             self.cite(
                 E,
@@ -575,7 +745,7 @@ class Evidence:
             facts.append(label)
             if len(facts) == 4:
                 break
-        return dict(
+        out = dict(
             types=tags,
             sub=self.sub if E in tags else "",
             evidence=trace,
@@ -588,3 +758,6 @@ class Evidence:
             version=self.version,
             steps=self.audit,
         )
+        if E in tags and self.twice_pair:
+            out["twicePair"] = self.twice_pair
+        return out

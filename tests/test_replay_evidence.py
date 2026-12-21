@@ -75,7 +75,7 @@ def test_rank_all_six_combinations():
             assert tags == [B if b else E, R]
         if a and e and not (s or r or b):
             assert tags == [E, A] and choose(vector, allow_joint=False) == [E]
-        if g and not (e or b or s or r):
+        if g and not (a or e or b or s or r):
             assert tags == [G]
 
 

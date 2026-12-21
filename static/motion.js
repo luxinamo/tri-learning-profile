@@ -10,37 +10,37 @@ const ROLE_PALETTES = {
     [0.78, 0.36, 1.00], // orchid violet
     [1.00, 0.86, 0.34], // starlight gold
   ],
-  bow: [
+  pulse: [
     [0.08, 0.62, 1.00], // electric azure
     [0.02, 0.98, 0.86], // neon aqua
     [1.00, 0.68, 0.16], // solar amber
     [1.00, 0.94, 0.56], // champagne spark
   ],
-  moon: [
+  lattice: [
     [0.36, 0.44, 1.00], // starlight indigo
     [0.10, 0.94, 0.98], // ice cyan
     [0.90, 0.28, 0.98], // prism magenta-violet
     [0.98, 0.84, 1.00], // lunar diamond
   ],
-  paw: [
+  prism: [
     [0.16, 0.50, 1.00], // deep sapphire
     [0.12, 0.96, 0.68], // neon emerald-mint
     [1.00, 0.38, 0.58], // luminous coral-rose
     [1.00, 0.88, 0.66], // warm pearl
   ],
-  hammer: [
+  bridge: [
     [1.00, 0.50, 0.16], // molten copper-amber
     [1.00, 0.86, 0.28], // radiant gold
     [0.08, 0.92, 0.84], // luminous teal
     [1.00, 0.96, 0.78], // forge glint
   ],
-  compass: [
+  glyph: [
     [0.04, 0.86, 0.62], // aurora emerald
     [0.08, 0.95, 1.00], // cyan wave
     [0.68, 0.42, 1.00], // iridescent violet
     [0.82, 1.00, 0.92], // polar star
   ],
-  summit: [
+  horizon: [
     [0.24, 0.66, 1.00], // diamond ice-blue
     [1.00, 0.84, 0.22], // prism gold
     [0.94, 0.40, 0.98], // royal orchid
@@ -58,91 +58,279 @@ function roleSurface(scene,add){
       for(let j=0;j<count;j++){
         const phi=tau*(j+(i%2)*.5)/count, h=cos(phi)*r;
         const u=x-h*sin(ang), v=y+h*cos(ang);
-        add(u*cos(turn)-v*sin(turn),u*sin(turn)+v*cos(turn),5+z+r*sin(phi))
+        const cz=Math.max(-.55,Math.min(.55,z+r*sin(phi)));
+        add(u*cos(turn)-v*sin(turn),u*sin(turn)+v*cos(turn),5+cz)
       }
     }
   }
   function line(a,b,r=.022,turn=0){
-    tube(Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])*55),
-      t=>a.map((x,i)=>x*(1-t)+b[i]*t),r,turn)
+    const az=a[2]||0, bz=b[2]||0;
+    const dist=Math.hypot(b[0]-a[0],b[1]-a[1],bz-az);
+    tube(Math.max(8,Math.ceil(dist*55)),
+      t=>[a[0]*(1-t)+b[0]*t,a[1]*(1-t)+b[1]*t,az*(1-t)+bz*t],r,turn)
   }
   function ellipse(x,y,rx,ry,angle=0,z=0){
-    const n=Math.ceil(ry*106);
+    const n=Math.max(6,Math.ceil(ry*106));
     for(let i=0;i<n;i++){
       const b=Math.PI*((i+.5)/n-.5),m=Math.max(3,Math.round(rx*cos(b)*299));
       for(let j=0;j<m;j++){
         const u=rx*cos(b)*cos(tau*j/m),v=ry*sin(b);
-        add(x+u*cos(angle)-v*sin(angle),y+v*cos(angle)+u*sin(angle),5+z+.58*rx*cos(b)*sin(tau*j/m))
+        const cz=Math.max(-.55,Math.min(.55,z+.58*rx*cos(b)*sin(tau*j/m)));
+        add(x+u*cos(angle)-v*sin(angle),y+v*cos(angle)+u*sin(angle),5+cz)
       }
     }
   }
-  const ring=(r,w)=>tube(300,t=>[r*cos(t*tau),r*sin(t*tau)],w);
+  function arc(r,a0,a1,w=.024,z=0){
+    const n=Math.max(16,Math.ceil(Math.abs(a1-a0)*r*64));
+    tube(n,t=>{const a=a0+(a1-a0)*t;return [r*cos(a),r*sin(a),z]},w);
+  }
+  function star(x,y,r,z=0,w=.018){
+    tube(84,t=>{const a=tau*t;return [x+r*cos(a)**3,y+r*sin(a)**3,z]},w);
+  }
   switch(scene){
-    case 'bow':{
-      const turn=.66;
+    case 'pulse':{
+      // 注意力障碍: Short high-energy attention pulse + broken radar arcs & stimulus sparks in open gaps.
+      const wave=[
+        [-1.08,0,.04],[-.66,0,.04],[-.48,.22,.10],[-.32,-.28,.08],
+        [-.12,.76,.16],[.10,-.64,.14],[.30,.46,.10],[.48,-.16,.06],
+        [.66,.14,.04],[.80,0,.04],[1.08,0,.04],
+      ];
+      for(let i=0;i<wave.length-1;i++){
+        const p=wave[i], q=wave[i+1];
+        const peak=(i>=3&&i<=6);
+        line(p,q,peak?.044:.025);
+        line([p[0],p[1]*.72,(p[2]||0)-.20],[q[0],q[1]*.72,(q[2]||0)-.20],.012);
+      }
+      // Segmented short-window radar arcs with clean open gaps for popping stimulus sparks
+      const segs=[[.24,1.12],[1.78,2.66],[3.38,4.26],[4.92,5.80]];
+      for(const [a0,a1] of segs){
+        arc(.90,a0,a1,.025,-.06);
+        arc(1.06,a0+.14,a1-.14,.013,.08);
+      }
+      for(let i=0;i<16;i++){
+        const a=i*tau/16;
+        line([.80*cos(a),.80*sin(a),-.04],[.93*cos(a),.93*sin(a),-.04],i%4===0?.016:.009);
+      }
+      // Popping attention-distraction sparks cleanly positioned inside the open radar gaps
+      for(const [ang,r,sr] of [[1.45,.96,.15],[4.58,.96,.14],[.02,.96,.13]]){
+        const sx=r*cos(ang), sy=r*sin(ang);
+        star(sx,sy,sr,.16,.016);
+        ellipse(sx,sy,.038,.038,0,.18);
+      }
+      ellipse(-.12,.76,.056,.056,0,.18);
+      ellipse(.10,-.64,.048,.048,0,.16);
+      break;
+    }
+    case 'lattice':{
+      // 规则依赖: Nested isometric precision cube lattice with deterministic sequential step ring.
+      const rot3=([x,y,z])=>{
+        const ya=.64, xa=.46;
+        const x1=x*cos(ya)+z*sin(ya), z1=-x*sin(ya)+z*cos(ya);
+        const y2=y*cos(xa)-z1*sin(xa), z2=y*sin(xa)+z1*cos(xa);
+        return [x1,y2,z2*.42];
+      };
+      const cube=(s,r,nodes=false)=>{
+        const v=[];
+        for(const x of [-s,s])for(const y of [-s,s])for(const z of [-s,s])v.push(rot3([x,y,z]));
+        const edges=[[0,1],[0,2],[0,4],[1,3],[1,5],[2,3],[2,6],[3,7],[4,5],[4,6],[5,7],[6,7]];
+        for(const [i,j] of edges)line(v[i],v[j],r);
+        if(nodes)for(const p of v)ellipse(p[0],p[1],.046,.046,0,p[2]);
+        return v;
+      };
+      const outer=cube(.66,.028,true);
+      const inner=cube(.33,.023,true);
+      for(let i=0;i<8;i++)line(outer[i],inner[i],.014);
+      // Crisp ordered grid divisions on the visible crystal faces
+      for(const u of [-.22,.22]){
+        line(rot3([u,-.66,.66]),rot3([u,.66,.66]),.012);
+        line(rot3([-.66,u,.66]),rot3([.66,u,.66]),.012);
+        line(rot3([.66,-.66,u]),rot3([.66,.66,u]),.012);
+        line(rot3([.66,u,-.66]),rot3([.66,u,.66]),.012);
+      }
+      // Deterministic sequential step nodes encircling the cube (no skipped steps)
+      const steps=8;
+      for(let i=0;i<steps;i++){
+        const a=i*tau/steps+.22, b=(i+1)*tau/steps+.22;
+        const p=rot3([1.02*cos(a),0,1.02*sin(a)]);
+        const q=rot3([1.02*cos(b),0,1.02*sin(b)]);
+        line(p,q,.014);
+        ellipse(p[0],p[1],.042,.042,0,p[2]);
+      }
+      ellipse(0,0,.088,.088,0,.08);
+      break;
+    }
+    case 'prism':{
+      // 2E: High-contrast twin crystal prisms (soaring cognitive peak + compact lower prism) with spectral bridge.
+      const apex=[-.36,1.00,.08];
+      const base=[[-.78,-.56,.16],[-.26,-.68,.30],[.06,-.52,-.08],[-.46,-.42,-.24]];
+      const mid=base.map(p=>[p[0]*.52+apex[0]*.48,p[1]*.52+apex[1]*.48,p[2]*.52+apex[2]*.48]);
+      for(let i=0;i<4;i++){
+        const j=(i+1)%4;
+        line(apex,base[i],.034);
+        line(base[i],base[j],.025);
+        line(mid[i],mid[j],.016);
+      }
+      for(let k=1;k<6;k++){
+        const f=k/6;
+        const p=[base[0][0]*(1-f)+base[1][0]*f,base[0][1]*(1-f)+base[1][1]*f,base[0][2]*(1-f)+base[1][2]*f];
+        line(apex,p,.011);
+      }
+      ellipse(apex[0],apex[1],.068,.068,0,.14);
+      // Halo ring orbiting just below the high cognitive peak
+      tube(96,t=>{const a=t*tau;return [apex[0]+.28*cos(a),apex[1]-.24+.08*sin(a),.18*sin(a)]},.014);
+
+      // Compact contrasting lower crystal prism on the right
+      const loTop=[.62,-.02,.06];
+      const loBase=[[.34,-.58,.14],[.68,-.66,.22],[.92,-.54,-.06],[.58,-.46,-.18]];
+      for(let i=0;i<4;i++){
+        const j=(i+1)%4;
+        line(loTop,loBase[i],.028);
+        line(loBase[i],loBase[j],.022);
+      }
+      ellipse(loTop[0],loTop[1],.058,.058,0,.12);
+
+      // Graceful luminous contrast arc bridging the tall peak to the lower peak
+      tube(84,t=>{
+        const x=apex[0]*(1-t)+loTop[0]*t;
+        const y=apex[1]*(1-t)+loTop[1]*t+.14*sin(Math.PI*t);
+        return [x,y,.14*sin(Math.PI*t)];
+      },t=>.016+.012*sin(Math.PI*t));
+      // Minimalist elevation comparison dashes in the open space between the two peaks
+      for(const y of [.96,.48,-.02]){
+        line([.14,y,.02],[.30,y,.02],.013);
+      }
+      line([-.88,-.74,0],[.98,-.74,0],.016);
+      break;
+    }
+    case 'bridge':{
+      // 迁移性障碍: Grounded familiar platform + stepped arch bridge crossing to an abstract target platform.
+      const disc=(cx,cy,rx,ry,z,w)=>{
+        tube(120,t=>{const a=t*tau;return [cx+rx*cos(a),cy+ry*sin(a),z+.08*sin(a)]},w);
+      };
+      // Left grounded familiar platform (dense concentric foundation)
+      disc(-.70,-.36,.36,.15,.08,.034);
+      disc(-.70,-.48,.34,.14,.06,.022);
+      disc(-.70,-.36,.20,.08,.09,.020);
+      for(let i=0;i<6;i++){
+        const a=i*tau/6;
+        line([-.70+.34*cos(a),-.36+.14*sin(a),.08],[-.70+.34*cos(a),-.48+.14*sin(a),.06],.015);
+      }
+      ellipse(-.70,-.24,.068,.068,0,.14);
+
+      // Right elevated abstract target platform (crystalline octahedron + concentric ring)
+      disc(.72,.14,.32,.13,-.04,.028);
+      disc(.72,.14,.17,.07,-.03,.016);
+      const tx=.72, ty=.56;
+      const dPts=[[tx,ty+.30,0],[tx+.23,ty,.10],[tx,ty-.25,0],[tx-.23,ty,-.10]];
+      for(let i=0;i<4;i++)line(dPts[i],dPts[(i+1)%4],.025);
+      line(dPts[0],dPts[2],.013);line(dPts[1],dPts[3],.013);
+      ellipse(tx,ty,.054,.054,0,.06);
+
+      // Clean double-ribbed luminous arch + crisp floating stepping slabs across the transfer gap
+      tube(110,t=>{
+        const x=-.66+1.34*t;
+        const y=-.32+.46*t+.44*sin(Math.PI*t);
+        return [x,y,.10*sin(Math.PI*t)];
+      },t=>.022+.018*sin(Math.PI*t));
+      tube(96,t=>{
+        const x=-.64+1.30*t;
+        const y=-.42+.46*t+.24*sin(Math.PI*t);
+        return [x,y,-.08*sin(Math.PI*t)];
+      },.014);
+      for(let i=1;i<=5;i++){
+        const t=i/6;
+        const sx=-.66+1.34*t;
+        const sy=-.34+.46*t+.24*sin(Math.PI*t);
+        line([sx-.095,sy,.06],[sx+.095,sy,.06],.026);
+        line([sx-.06,sy-.05,.04],[sx+.06,sy-.05,.04],.012);
+      }
+      break;
+    }
+    case 'glyph':{
+      // 语言性学习障碍: Open 3D luminous book pages with floating decoded glyph cards & ordered sequence beads.
       for(const s of [-1,1]){
-        tube(94,t=>[.38-.78*t*t+.04*cos(t*tau),s*t*1.03,.07*sin(Math.PI*t)],t=>.024+.073*(1-t),turn);
-        line([-.36,1.03*s],[-.83,0],.013,turn);
-        line([.60,.20*s],[1.09,0],t=>.018+.042*sin(t*Math.PI),turn);
-        for(let i=0;i<4;i++)line([-.64-i*.085,0],[-.80-i*.085,s*.136],.023,turn);
+        for(let k=0;k<7;k++){
+          const f=k/6;
+          const y=-.72+f*.58;
+          tube(44,t=>{
+            const x=s*(.03+.92*t);
+            const curve=.18*sin(Math.PI*t)-.08*t;
+            const z=.16*cos(Math.PI*t*.7)-.08*f;
+            return [x,y+curve,z];
+          },k===0||k===6?.028:.014);
+        }
+        line([s*.95,-.80,-.02],[s*.95,-.22,-.10],.024);
       }
-      line([-.96,0],[1.08,0],.03,turn);break;
+      line([0,-.72,.16],[0,-.14,.08],.032);
+
+      // Three floating holographic glyph frames lifting cleanly above the open pages
+      const tile=(cx,cy,w,h,z,tilt,lines)=>{
+        const c=cos(tilt), s=sin(tilt);
+        const pt=(dx,dy)=>[cx+dx*c-dy*s,cy+dx*s+dy*c,z];
+        const corners=[pt(-w,-h),pt(w,-h),pt(w,h),pt(-w,h)];
+        for(let i=0;i<4;i++)line(corners[i],corners[(i+1)%4],.022);
+        for(const [a,b] of lines)line(pt(a[0],a[1]),pt(b[0],b[1]),.018);
+      };
+      // Left floating character tile
+      tile(-.58,.40,.22,.22,.08,.12,[
+        [[-.11,.08],[.11,.08]],[[-.11,-.02],[.07,-.02]],[[-.11,-.11],[.11,-.11]],
+      ]);
+      // Center elevated primary decoded glyph tile
+      tile(0,.66,.26,.25,.18,0,[
+        [[-.13,.09],[.13,.09]],[[0,.09],[0,-.12]],[[-.12,-.03],[.12,-.03]],[[-.09,-.12],[.09,-.12]],
+      ]);
+      // Right floating character tile
+      tile(.58,.42,.22,.22,.06,-.12,[
+        [[-.10,.09],[.10,.09]],[[-.10,-.01],[.10,-.01]],[[-.10,-.10],[.05,-.10]],
+      ]);
+      // Ascending luminous sequence ribbon & ordered beads flowing from the book spine across the 3 tiles
+      tube(92,t=>{
+        const x=-.56+1.12*t;
+        const y=.08+.22*sin(Math.PI*t)+.08*sin(t*tau);
+        return [x,y,.20*sin(Math.PI*t)];
+      },.013);
+      for(let i=0;i<5;i++){
+        const t=i/4;
+        const x=-.52+1.04*t;
+        const y=.08+.22*sin(Math.PI*t)+.08*sin(t*tau);
+        ellipse(x,y,.040,.040,0,.20*sin(Math.PI*t)+.04);
+      }
+      break;
     }
-    case 'moon':{
-      // A thick crescent surrounding a small stellar constellation.
-      tube(220,t=>{const a=1.38+4.15*t;return [.05+.77*cos(a),.04+.77*sin(a)]},
-        t=>.012+.23*Math.pow(sin(Math.PI*t),1.28));
-      const star=(x,y,r)=>tube(92,t=>{const a=tau*t;return [x+r*cos(a)**3,y+1.25*r*sin(a)**3]},.018);
-      star(.27,.23,.32);star(.79,.68,.12);star(.82,-.24,.145);
-      ellipse(.27,.23,.065,.079);ellipse(-.09,-.36,.046,.046);
-      break
-    }
-    case 'paw':{
+    case 'horizon':{
+      // 早慧: Radiant 3D 8-point starburst lifting off a sweeping curved horizon with twin ascending light-wings.
+      tube(150,t=>{
+        const a=Math.PI*(.14+.72*t);
+        return [1.14*cos(a),-.84+.44*sin(a),.14*sin(a)-.08];
+      },t=>.016+.024*sin(Math.PI*t));
+      tube(110,t=>{
+        const a=Math.PI*(.20+.60*t);
+        return [.92*cos(a),-.94+.34*sin(a),-.14];
+      },.014);
+
+      // Twin sweeping trajectory wings fanning outward and upward from the horizon
       for(const s of [-1,1]){
-        ellipse(s*.265,.60,.195,.315,-s*.18);
-        ellipse(s*.735,.25,.173,.265,-s*.43,-.05)
+        tube(90,t=>[
+          s*(.10+.94*t),
+          -.34+.96*Math.pow(t,.85)+.14*sin(Math.PI*t),
+          .14*sin(Math.PI*t),
+        ],t=>.014+.030*sin(Math.PI*t));
+        tube(72,t=>[
+          s*(.18+.66*t),
+          -.42+.62*t+.10*sin(Math.PI*t),
+          -.12*sin(Math.PI*t),
+        ],.015);
       }
-      // The palm is a domed, three-lobed cushion.
-      for(let i=0;i<35;i++){
-        const r=(i+.5)/35,n=Math.round(197*r);
-        for(let j=0;j<n;j++){
-          const a=tau*j/n,h=1-.19*sin(3*a);
-          add(.585*h*r*cos(a),-.395+.49*h*r*sin(a),5+.21*Math.sqrt(1-r*r))
-        }
-      }
-      break
-    }
-    case 'hammer':{
-      const turn=-.54;
-      tube(88,t=>[0,-1.09+1.51*t],t=>.094+.024*cos(t*tau),turn);
-      tube(87,t=>[-.78+t*1.56,.47],t=>.19+.063*cos(t*tau),turn);
-      for(const x of [-.74,-.58,.58,.74])line([x,.21],[x,.73],.028,turn);
-      for(let i=0;i<6;i++)line([-.115,-.99+i*.095],[.115,-.93+i*.095],.013,turn);
-      break
-    }
-    case 'compass':{
-      ring(.88,.024);ring(.96,.014);
-      for(let i=0;i<32;i++){
-        const a=i*tau/32;line([.845,0],[i%8?.78:.64,0],i%8?.01:.022,a)
-      }
-      for(let i=0;i<2;i++){
-        const a=1.04+Math.PI*i;
-        tube(64,t=>[t*1.08,0,.04],t=>.21*(1-t)+.006,a)
-      }
-      ellipse(0,0,.122,.122,0,.20);break
-    }
-    case 'summit':{
-      // Three ridges, route and a pennant at the highest point.
-      for(const [x,y,r,z] of [[-.62,.06,.53,-.19],[.66,.13,.51,-.2],[0,.54,.89,.15]]){
-        for(let j=0;j<13;j++){
-          const q=j/13;
-          for(const s of [-1,1])line([x,y-q*.70,z+.25*q],[x+s*r*(1-.74*q),-.65,z+.19*q],.011)
-        }
-      }
-      line([0,.54],[0,1.13],.021);
-      for(let j=0;j<14;j++)line([0,1.10-j*.019],[.51,.98],.011);
-      for(let i=0;i<5;i++)ellipse([-.50,-.13,-.28,.11,0][i],-.65+.28*i,.045,.045,0,.51);
-      break
+
+      // Clean iconic 3D 8-point starburst centered high above the horizon
+      const cy=.40;
+      tube(160,t=>{const a=tau*t;return [.54*cos(a)**3,cy+.62*sin(a)**3,.12*sin(2*a)]},.030);
+      tube(120,t=>{const a=tau*t+Math.PI/4;return [.36*cos(a)**3,cy+.36*sin(a)**3,-.10*cos(2*a)]},.021);
+      line([0,-.42,.04],[0,cy+.62,.08],.022);
+      line([-.56,cy,.06],[.56,cy,.06],.018);
+      tube(110,t=>{const a=t*tau;return [.36*cos(a),cy+.11*sin(a),.22*sin(a)]},.015);
+      ellipse(0,cy,.105,.105,0,.16);
+      break;
     }
   }
 }

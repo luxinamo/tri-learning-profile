@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 from advice import MODEL, _http_client, credential, unique_fields
 from profile_review import project_archive
+from roles import ROLES
 from speech_guard import EVAL_SYSTEM_PROMPT, permits_script, validate_batch
 from rules import (
     A,
@@ -470,9 +471,10 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
 
     # 1. Profile types (primary & secondary)
     for idx, t in enumerate(types):
-        add(f"type:{t}", f"评测分型第 {idx + 1} 方向：{t}", highlight=True)
+        t_name = ROLES[t][0] if t in ROLES else t
+        add(f"type:{t}", f"评测分型第 {idx + 1} 方向：{t_name}", highlight=True)
     if any(t in (B, S, E) for t in types):
-        add("goal:change_path", f"分型为 {' / '.join(types)}")
+        add("goal:change_path", f"分型为 {' / '.join(ROLES[x][0] if x in ROLES else x for x in types)}")
 
     # A diagnosis is not itself a retained teaching direction.
     # Only the local, ordered types above can activate a type-specific bucket.
@@ -870,8 +872,11 @@ def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> di
     if student_stage != "stage:preschool" and "math" in answers and quiz_level(answers):
         levels.append("课堂小测" + answers["quiz"])
     levels.extend("期望" + goal for goal in answers.get("goals", ()))
-    levels.extend(f"第{i}方向为{v}" for i, v in enumerate(result.get("types", ()), 1)
-                  if v in TYPE_SCRIPTS)
+    levels.extend(
+        f"第{i}方向为{ROLES[v][0] if v in ROLES else v}"
+        for i, v in enumerate(result.get("types", ()), 1)
+        if v in TYPE_SCRIPTS
+    )
     for key in sorted(CURRENT):
         if scores.get(key) in (3, 4) or (key == "talk" and scores.get(key) in (1, 2)):
             levels.append(_format_signal(key, scores, detail))
@@ -891,7 +896,9 @@ def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> di
             "家庭期望": list(answers.get("goals", ())),
         },
         "分型结果": {
-            "匹配分型（主到次）": list(result.get("types", ())),
+            "匹配分型（主到次）": [
+                ROLES[v][0] if v in ROLES else v for v in result.get("types", ())
+            ],
             "项目反差": dict(result.get("patterns") or {}),
         },
         "家长勾选的最严重问题（4档）": severe_issues,

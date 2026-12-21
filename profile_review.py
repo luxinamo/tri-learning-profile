@@ -45,10 +45,10 @@ def choose(bits, *, allow_joint=True):
     """A low broad profile takes precedence over a discrepancy within that profile.
 
     Priority hierarchy:
-    - Core tier: 谱系 (S) and capability (边缘智力 B takes precedence over 2E E; B and E never coexist).
-    - Secondary tier: 读写障碍 (R) ranks strictly below 边缘智力, 2E, and 谱系.
-    - Gifted (G) applies only when none of S, B, E, or R is present.
-    - Lowest tier: ADHD (A) ranks below all other difficulty profiles.
+    - Core tier: 规则依赖 (S) and capability (迁移性障碍 B takes precedence over 2E E; B and E never coexist).
+    - Secondary tier: 语言性学习障碍 (R) ranks strictly below 迁移性障碍, 2E, and 规则依赖.
+    - Attention tier: 注意力障碍 (A) pairs with 2E when explicit, or stands alone when no higher tier applies.
+    - Default tier: 早慧 (G) applies only when none of A, E, B, S, or R is present.
     """
     a, e, b, s, r, g = bits
     capability = B if b else E if e else None
@@ -60,9 +60,9 @@ def choose(bits, *, allow_joint=True):
         return [capability] + ([A] if a and not b and allow_joint else [])
     if r:
         return [R]
-    if g:
-        return [G]
-    return [A] if a else []
+    if a:
+        return [A]
+    return [G] if g else []
 
 
 def project_archive(source):
@@ -113,9 +113,7 @@ class Review(Evidence):
         else:
             validate(answers)
         if answers.get("scale") == "four-v2":
-            self.version = "2026.12.18.four.3" if project_v1 else "2026.12.18.four.4"
-            if "diagnoses" in answers:
-                self.version = "2026.12.18.four.5"
+            self.version = "2026.12.21.four.3" if project_v1 else "2026.12.21.four.6"
             answers = analysis_fields(answers)
         if not isinstance(observed, Observations) or minimum not in (3, 7, None):
             raise ValueError("请核对观察记录和对照条件")
@@ -279,22 +277,30 @@ class Review(Evidence):
         ) + "，同时有" + "、".join(self.audit["contrastWitnesses"]) + "。"
 
     def gift(self, others):
-        base = super().gift(others)
-        ix = self.blocks[0] if self.source == "verified" else {}
-        direct = (
-            complete(ix)
-            and not others[1]
-            and self.audit["delta"][0] < 20
-            and sum(ix.values()) > 130 * len(ix)
+        self.weak = [
+            k
+            for k in self.s
+            if k not in ("logic", "talk", "negotiate", "absorb", "repeat", "refuse")
+        ]
+        self.audit["directGift"] = False
+        if self.source == "conflict":
+            return False, "多份韦氏指数不一致，待核实后再判断。"
+        has_input = (
+            any(v is not None for v in self.s.values())
+            or bool(self.blocks)
+            or bool(self.flags)
+            or bool(self.works)
         )
-        self.audit["directGift"] = direct
-        if not direct:
-            return base
-        self.support[G] = []
-        self.cite(G, "完整主指数均分超过130且极差低于20", other=["verified"])
+        if not has_input:
+            return False, "尚无有效作答或核实材料，暂不归入早慧。"
+        ok = not any(others)
+        if ok:
+            self.cite(G, "未命中其余五类学习障碍方向", other=["default"])
         return (
-            True,
-            f"完整主指数均分 {sum(ix.values()) / len(ix):g}，同份极差 {self.audit['delta'][0]}。",
+            ok,
+            "未命中其余五类学习障碍方向，归入早慧。"
+            if ok
+            else "已命中其余学习障碍方向，不归入早慧。",
         )
 
     def resolve(self, bits):

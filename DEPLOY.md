@@ -320,10 +320,10 @@ hydrated = hydrate_script(script)
    - **BFF 服务端集成**：由其他前端自己的后端直接 `import` 本仓库 Python 模块（3.1 节），或通过内网请求本服务，前端完全按自有鉴权与 API 协议通信。
    - **跨域 SPA / `iframe` 嵌入**：若必须跨域直连或嵌入 `iframe`，需自行在 `app.py` 的 `guard()` 中间件显式配置可信 `Origin` 白名单、CORS 预检响应、Cookie `SameSite=None` 及精确的 `frame-ancestors <parent-origin>`（**禁止配置 `*` 通配符**）。
 3. **信息隔离边界（迁移改造时务必保持）**：
-   - **家长端与家长视图**严禁暴露真实分型名（如 ADHD、谱系、边缘智力）、六步判断依据、话术库正文、投票统计及在线时长统计，仅展示部落角色故事与本人答卷。
+   - **家长端与家长视图**严禁暴露 2E 具体双项维度明细（`twicePair`）、六步判断依据、话术库正文、投票统计及在线时长统计，仅展示六类学习特征分型说明（注意力障碍、规则依赖、2E、迁移性障碍、语言性学习障碍、早慧）与本人答卷。
    - **话术库文件 `speech_library/*.json`** 不得放进公开静态目录。
-4. **独立复用 Three.js 角色动效**：
-   - 将 `static/three.module.js`、`static/motion.js` 及 `static/*.webp` 静态兜底图拷贝到目标前端，在容器中调用 `const stop = window.startProfileMotion(el, sceneName)`（`sceneName` 可选 `""`/`bow`/`moon`/`paw`/`hammer`/`compass`/`summit`），组件卸载时调用 `stop()` 释放 WebGL 上下文即可；支持 `prefers-reduced-motion` 自动降级静态图。
+4. **独立复用 Three.js 分型动效**：
+   - 将 `static/three.module.js`、`static/motion.js` 及 `static/*.webp` 静态兜底图拷贝到目标前端，在容器中调用 `const stop = window.startProfileMotion(el, sceneName)`（`sceneName` 可选 `""`/`pulse`/`lattice`/`prism`/`bridge`/`glyph`/`horizon`），组件卸载时调用 `stop()` 释放 WebGL 上下文即可；支持 `prefers-reduced-motion` 自动降级静态图。
 
 ---
 
