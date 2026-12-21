@@ -839,3 +839,208 @@ def ask_profile_assistant(
         CHAT_POOL.release()
     cleaned = sanitize_chat_reply(raw_reply, max_chars=MAX_REPLY_CHARS)
     return cleaned or raw_reply.strip()[:MAX_REPLY_CHARS]
+
+
+# ---------------------------------------------------------------------------
+# Weekly FAQ Auto-Aggregation (De-identified real teacher questions -> Top 3)
+# ---------------------------------------------------------------------------
+
+MIN_FAQ_QUESTIONS = 3
+FAQ_WINDOW_DAYS = 30
+FAQ_RETENTION_DAYS = 90
+FAQ_RETRY_COOLDOWN_SEC = 3600
+
+_FAQ_BOILERPLATE_RE = re.compile(
+    r"^请结合(?:这位孩子|「[^」]{1,12}」)的原始评测记录(?:回答(?:我)?刚才的问题|，用大白话讲讲)[：:，,\s]*"
+)
+_FAQ_BARE_LOOKUP_RE = re.compile(
+    r"^(?:帮我|请|帮忙)?(?:查|看|搜|找)(?:一下|一查|一看|看|查)?\s*"
+    r"(?:这(?:位|个)?(?:孩子|同学|学生)?的?)?(?:情况|记录|评测|结果|档案)?[？?。.\s]*$"
+)
+_FAQ_FORBIDDEN_TERMS: tuple[str, ...] = (
+    "二访", "中控台", "话术库", "stuhub", "逻辑格", "铁三角", "deepseek",
+)
+_FAQ_REFUSAL_MARKERS: tuple[str, ...] = (
+    "其他话题帮不上忙",
+    "这张图不是文字",
+    "换一张发给我",
+    "不能只按昵称或姓名查人",
+)
+_FAQ_LINE_PREFIX_RE = re.compile(r"^\s*(?:[-*·•]|\d+[.、)）]|[一二三][、.．])\s*")
+
+
+def current_week_key(now_ts: int | None = None) -> str:
+    """Return Beijing-time ISO week key (e.g. '2026-W52'), rolling over every Monday 00:00 +08:00."""
+    tz = timezone(timedelta(hours=8))
+    dt = datetime.fromtimestamp(now_ts if now_ts is not None else int(time.time()), tz=tz)
+    iso = dt.isocalendar()
+    return f"{iso.year}-W{iso.week:02d}"
+
+
+def is_refusal_reply(reply: str) -> bool:
+    if not isinstance(reply, str):
+        return False
+    return any(tok in reply for tok in _FAQ_REFUSAL_MARKERS)
+
+
+def sanitize_question_for_faq(
+    message: str,
+    *,
+    scrub_names: tuple[str, ...] = (),
+    dob: str | None = None,
+) -> str | None:
+    """De-identify a teacher's chat question for weekly FAQ aggregation. Returns None if noise/too short."""
+    if not isinstance(message, str) or not message.strip():
+        return None
+    s = _norm_phone_chars(message.strip())
+    # Strip any 11-digit phone numbers completely (we do not even want masked digits in FAQ text)
+    s = _PHONE_CANDIDATE_RE.sub("", s)
+    s = scrub_pii(s, names=scrub_names, dob=dob)
+    s = _FAQ_BOILERPLATE_RE.sub("", s)
+    s = re.sub(r"\s+", " ", s).strip(" ，,。.；;：:（）()")
+    if not s or _FAQ_BARE_LOOKUP_RE.match(s):
+        return None
+    # Require at least 4 meaningful Chinese/alnum characters
+    meaningful = re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", s)
+    if len(meaningful) < 4:
+        return None
+    if len(s) > 120:
+        s = s[:120].rstrip("，,；; ")
+    return s
+
+
+def _faq_jaccard(a: str, b: str) -> float:
+    ba, bb = _bigrams(a), _bigrams(b)
+    if not ba or not bb:
+        return 1.0 if a == b else 0.0
+    inter = len(ba & bb)
+    union = len(ba | bb)
+    return inter / union if union else 0.0
+
+
+def _clean_faq_candidate(raw: str) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    s = _norm_phone_chars(raw).strip()
+    s = _FAQ_LINE_PREFIX_RE.sub("", s).strip(" \"'“”‘’")
+    if not s or _PHONE_CANDIDATE_RE.search(s):
+        return None
+    low = s.casefold()
+    if any(tok in low for tok in _FAQ_FORBIDDEN_TERMS):
+        return None
+    if not (6 <= len(s) <= 44):
+        return None
+    return s
+
+
+def _merge_unique_faqs(candidates: list[str], defaults: tuple[str, ...]) -> list[str]:
+    out: list[str] = []
+
+    def _try_add(item: str) -> None:
+        if len(out) >= 3:
+            return
+        for existing in out:
+            if item == existing or _faq_jaccard(item, existing) >= 0.65:
+                return
+        out.append(item)
+
+    for c in candidates:
+        cleaned = _clean_faq_candidate(c)
+        if cleaned:
+            _try_add(cleaned)
+    for d in defaults:
+        _try_add(d)
+    return out[:3]
+
+
+def _call_faq_model(mode: str, weighted_questions: list[tuple[str, int]]) -> list[str]:
+    try:
+        key = credential("DEEPSEEK_API_KEY_FILE", "deepseek-api-key")
+    except OSError:
+        key = ""
+    if not key:
+        raise RuntimeError("no_api_key")
+    url = (
+        os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
+        + "/chat/completions"
+    )
+    mode_desc = (
+        "非单生通用咨询模式（老师未锁定具体学生，问分型特点、家长常见异议或截图解读）"
+        if mode == "general"
+        else "单生详情咨询模式（老师正在看某位具体孩子的记录，问这个孩子的卡点、沟通方法或下一步做法）"
+    )
+    rows = [f"- ({cnt}次) {q}" for q, cnt in weighted_questions[:50]]
+    sys_prompt = (
+        "你是教研产品编辑，要把老师们近 30 天的真实提问聚合成 3 个最常问的快捷问题按钮。\n"
+        f"当前场景：{mode_desc}。\n"
+        "严格要求：\n"
+        "1. 结合提问频次把语义相近的提问合并归类，提炼出最多 3 个最具代表性的高频问题。\n"
+        "2. 每句控制在 10～32 字，口语自然、零专业门槛，点击后可直接作为提问发送。\n"
+        "3. 绝对不能出现任何孩子姓名/昵称、手机号、日期，也不能出现「二访/中控台/话术库/StuHub/铁三角」等内部词。\n"
+        "4. 不要带编号（1. 2. 3.）或引号；若真实提问只覆盖 1～2 个独立主题，只输出这 1～2 句即可，不要硬凑。\n"
+        '5. 只输出合法 JSON 对象：{"questions": ["问题1", "问题2", "问题3"]}。'
+    )
+    body = {
+        "model": MODEL,
+        "messages": [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": "近 30 天老师真实提问统计（已脱敏）：\n" + "\n".join(rows)},
+        ],
+        "max_tokens": 300,
+        "temperature": 0.1,
+        "thinking": {"type": "disabled"},
+        "response_format": {"type": "json_object"},
+        "stream": False,
+    }
+    use_patched = httpx.post is not _ORIGINAL_HTTPX_POST
+    if use_patched:
+        resp = httpx.post(
+            url,
+            headers={"Authorization": "Bearer " + key},
+            json=body,
+            timeout=25,
+            trust_env=False,
+        )
+    else:
+        resp = _http_client().post(
+            url,
+            headers={"Authorization": "Bearer " + key},
+            json=body,
+            timeout=25,
+        )
+    resp.raise_for_status()
+    content = resp.json()["choices"][0]["message"]["content"]
+    parsed = json.loads(content)
+    qs = parsed.get("questions") if isinstance(parsed, dict) else None
+    if not isinstance(qs, list):
+        raise ValueError("invalid faq json")
+    return [str(x) for x in qs if isinstance(x, str)]
+
+
+def summarize_weekly_faqs(
+    mode: str,
+    weighted_questions: list[tuple[str, int]],
+    *,
+    call_model=None,
+) -> tuple[list[str], bool]:
+    """Aggregate weighted real teacher questions into 3 clean FAQ prompts.
+
+    Returns (questions_3, refreshed_ok).
+    `refreshed_ok` is True when clustering succeeded (or when deterministic fallback was explicitly not needed
+    due to clean LLM result); False when an upstream error occurred so caller can retry after cooldown.
+    """
+    defaults = QUICK_QUESTIONS_GENERAL if mode == "general" else QUICK_QUESTIONS_STUDENT
+    total = sum(cnt for _, cnt in weighted_questions)
+    if total < MIN_FAQ_QUESTIONS:
+        return list(defaults), False
+
+    runner = call_model or _call_faq_model
+    try:
+        raw_qs = runner(mode, weighted_questions)
+    except Exception as exc:
+        logger.warning("每周常见问题聚合失败 mode=%s err=%s", mode, exc)
+        return list(defaults), False
+
+    merged = _merge_unique_faqs(raw_qs, defaults)
+    return merged, True
+

@@ -3266,6 +3266,155 @@ def test_chat_humanizer_pii_scrub_alternating_history_and_confidence_fixes(monke
     assert "不是明确的注意力障碍" in serialized
 
 
+def test_weekly_chat_faq_auto_aggregation_and_privacy(monkeypatch, isolated_vault):
+    import types
+    import chat_ai
+
+    monkeypatch.setattr(advice, "chat", lambda *_: {})
+
+    # Prepare one student record for student-mode questions
+    p = client()
+    p.headers["X-Profile-IP"] = "192.0.2.210"
+    phone_num = "13900116688"
+    post(p, "enter", {"phone": phone_num, "nickname": "晨熙"})
+    ans = current_form()
+    ans.pop("sources", None)
+    ans["diagnoses"] = ["谱系/ASD"]
+    rec = post(p, "submit", {"requestId": uuid.uuid4().hex, "answers": ans, "files": []})
+
+    # Anonymous & parent blocked from /api/chat-faqs
+    post(client(), "chat-faqs", {}, 401)
+    post(p, "chat-faqs", {}, 401)
+
+    # Teacher login
+    def fake_staff_post(url, headers=None, json=None, **kw):
+        return httpx.Response(200, json={
+            "schema_version": 1,
+            "teacher": {"stuhub_teacher_id": 706, "is_employed": True, "name": "周更测试师", "active": True, "blocked": False, "epoch": 1},
+            "principal": {"source": "stuhub", "subject": "stuhub:706", "name": "周更测试师", "eligible": True, "browser_verified": True, "epoch": 1},
+        })
+
+    monkeypatch.setattr(app.app.state, "teacher_client", types.SimpleNamespace(post=fake_staff_post), raising=False)
+    t = client()
+    t.headers["X-Profile-IP"] = "192.0.2.211"
+    t.cookies.set(app.BROWSER_COOKIE, "g" * 43)
+    post(t, "teacher", {"login": "周更测试师"})
+
+    # Fixed Monday 2026-12-21 10:00 +08:00 timestamp
+    week1_mon = 1797818400
+    now_ref = [week1_mon]
+    monkeypatch.setattr(app, "stamp", lambda: now_ref[0])
+
+    # 1. Cold start (<3 questions): returns defaults and makes zero LLM calls
+    cold = post(t, "chat-faqs", {})
+    assert cold["general"] == list(chat_ai.QUICK_QUESTIONS_GENERAL)
+    assert cold["student"] == list(chat_ai.QUICK_QUESTIONS_STUDENT)
+    faq_calls: list[tuple[str, list]] = []
+    res_cold = app.refresh_weekly_chat_faqs(call_model=lambda m, w: faq_calls.append((m, w)) or [])
+    assert res_cold == {"general": False, "student": False} and not faq_calls
+
+    # 2. Simulate real teacher questions in both modes (including PII + an off-topic refusal)
+    def fake_chat_reply(messages, *, has_images=False):
+        txt = str(messages[-1]["content"])
+        if "天气" in txt:
+            return "我只负责解答学习分型、学生评测记录、家长沟通和诊断聊天截图相关的问题，其他话题帮不上忙。"
+        return "孩子主要对明确指令依赖较强。\n\n跟家长沟通时把每天步骤写清楚就行。"
+
+    monkeypatch.setattr(chat_ai, "_call_chat_model", fake_chat_reply)
+
+    for q in (
+        "家长总说孩子只是粗心不是学习问题怎么沟通？",
+        "家长不相信孩子有注意力障碍怎么办？",
+        "注意力障碍和规则依赖怎么用大白话区分？",
+        "今天北京天气怎么样？",  # refused -> must NOT be stored!
+    ):
+        post(t, "chat", {"message": q})
+
+    for q in (
+        f"晨熙 {ans['dob']} 写作业总要催半天怎么跟家长说？",
+        f"家长问晨熙（{phone_num}）要不要吃药该怎么回？",
+        "这个孩子平时在家先抓哪一件事最见效？",
+    ):
+        post(t, "chat", {"message": q, "recordId": rec["id"]})
+
+    # Verify stored chat_questions have ZERO PII and ZERO refused off-topic rows
+    with app.db() as c:
+        stored_gen = [r["question"] for r in c.execute("SELECT question FROM chat_questions WHERE mode='general'")]
+        stored_stu = [r["question"] for r in c.execute("SELECT question FROM chat_questions WHERE mode='student'")]
+    assert len(stored_gen) == 3 and all("天气" not in q for q in stored_gen)
+    assert len(stored_stu) == 3
+    joined_stu = "\n".join(stored_stu)
+    assert "晨熙" not in joined_stu and phone_num not in joined_stu and ans["dob"] not in joined_stu
+
+    # 3. Week 1 refresh runs once per mode, strips forbidden/invalid items, and pads cleanly to 3
+    def fake_faq_llm(mode, weighted):
+        faq_calls.append((mode, weighted))
+        if mode == "general":
+            return [
+                "1. 家长觉得孩子只是粗心，怎么聊才不反感？",
+                "二访中控台内部禁词测试应当被过滤",
+                "注意力障碍和规则依赖怎么用大白话区分？",
+            ]
+        return [
+            "写作业总要催半天，怎么跟家长沟通最顺耳？",
+            "家长问孩子要不要吃药，老师该怎么回应？",
+            "结合原始记录，回家最先抓哪一件事见效最快？",
+        ]
+
+    r_w1 = app.refresh_weekly_chat_faqs(call_model=fake_faq_llm)
+    assert r_w1 == {"general": True, "student": True}
+    assert len(faq_calls) == 2
+
+    fetched_w1 = post(t, "chat-faqs", {})
+    assert fetched_w1["general"][0] == "家长觉得孩子只是粗心，怎么聊才不反感？"
+    assert fetched_w1["general"][1] == "注意力障碍和规则依赖怎么用大白话区分？"
+    assert len(fetched_w1["general"]) == 3 and all("二访" not in q for q in fetched_w1["general"])
+    assert fetched_w1["student"] == [
+        "写作业总要催半天，怎么跟家长沟通最顺耳？",
+        "家长问孩子要不要吃药，老师该怎么回应？",
+        "结合原始记录，回家最先抓哪一件事见效最快？",
+    ]
+
+    # 4. Same week (+2 days, Wednesday): MUST NOT refresh again!
+    now_ref[0] = week1_mon + 2 * 86400
+    r_same_week = app.refresh_weekly_chat_faqs(call_model=fake_faq_llm)
+    assert r_same_week == {"general": False, "student": False}
+    assert len(faq_calls) == 2
+
+    # 5. Next week (+7 days, next Monday): transient failure keeps old cache + respects cooldown, then success updates!
+    now_ref[0] = week1_mon + 7 * 86400
+    r_fail = app.refresh_weekly_chat_faqs(call_model=lambda m, w: (_ for _ in ()).throw(RuntimeError("503")))
+    assert r_fail == {"general": False, "student": False}
+    # Still serves previous week's cached FAQs
+    assert post(t, "chat-faqs", {})["student"][0] == "写作业总要催半天，怎么跟家长沟通最顺耳？"
+    # Within 1h cooldown -> skips retry
+    now_ref[0] += 600
+    assert app.refresh_weekly_chat_faqs(call_model=fake_faq_llm) == {"general": False, "student": False}
+    assert len(faq_calls) == 2
+
+    # After cooldown expires -> refreshes cleanly for new week!
+    now_ref[0] += chat_ai.FAQ_RETRY_COOLDOWN_SEC + 10
+    r_w2 = app.refresh_weekly_chat_faqs(
+        call_model=lambda m, w: (
+            ["第二周高频通用问题一怎么看？", "第二周高频通用问题二怎么回？", "第二周高频通用问题三怎么做？"]
+            if m == "general"
+            else ["第二周单生高频问题一怎么回？", "第二周单生高频问题二怎么抓？", "第二周单生高频问题三看哪项？"]
+        )
+    )
+    assert r_w2 == {"general": True, "student": True}
+    fetched_w2 = post(t, "chat-faqs", {})
+    assert fetched_w2["general"][0] == "第二周高频通用问题一怎么看？"
+    assert fetched_w2["student"][0] == "第二周单生高频问题一怎么回？"
+    assert fetched_w2["weekKey"] != fetched_w1["weekKey"]
+
+    # 6. 90-day retention cleanup removes expired rows
+    now_ref[0] = week1_mon + 95 * 86400
+    app.clean()
+    with app.db() as c:
+        assert c.execute("SELECT count(*) FROM chat_questions").fetchone()[0] == 0
+
+
+
 
 
 

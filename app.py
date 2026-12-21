@@ -1,5 +1,6 @@
 import asyncio
 import base64
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
@@ -30,13 +31,23 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 
 from advice import artwork, credential, recommend
 from chat_ai import (
+    FAQ_RETENTION_DAYS,
+    FAQ_RETRY_COOLDOWN_SEC,
+    FAQ_WINDOW_DAYS,
     MAX_MESSAGE_CHARS,
+    MIN_FAQ_QUESTIONS,
     NICKNAME_PROMPT_REPLY,
+    QUICK_QUESTIONS_GENERAL,
+    QUICK_QUESTIONS_STUDENT,
     ask_profile_assistant,
+    current_week_key,
     extract_china_phone,
+    is_refusal_reply,
     looks_like_nickname_student_query,
     mask_phone,
     normalize_chat_images,
+    sanitize_question_for_faq,
+    summarize_weekly_faqs,
 )
 from evidence import resolve_twice_pair
 from roles import (
@@ -78,6 +89,10 @@ async def maintenance():
             await asyncio.to_thread(clean)
         except Exception:
             logger.exception("评测站定期清理失败，下个周期继续")
+        try:
+            await asyncio.to_thread(refresh_weekly_chat_faqs)
+        except Exception:
+            logger.exception("分型助手每周常见问题聚合失败，下个周期继续")
 
 
 def teacher_client():
@@ -199,12 +214,16 @@ def initialize():
     CREATE INDEX IF NOT EXISTS speech_copies_para ON speech_copies(para_id);
     CREATE TABLE IF NOT EXISTS speech_edits(para_id TEXT PRIMARY KEY, text TEXT NOT NULL, updated_by TEXT NOT NULL, at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS engagement(owner TEXT PRIMARY KEY, active_seconds INTEGER NOT NULL DEFAULT 0, result_visits INTEGER NOT NULL DEFAULT 0, last_active_at INTEGER NOT NULL DEFAULT 0, last_visit_at INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS chat_questions(id INTEGER PRIMARY KEY AUTOINCREMENT, mode TEXT NOT NULL CHECK(mode IN ('general','student')), question TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS chat_questions_mode_at ON chat_questions(mode, at);
+    CREATE TABLE IF NOT EXISTS chat_faq_cache(mode TEXT PRIMARY KEY CHECK(mode IN ('general','student')), questions TEXT NOT NULL, updated_at INTEGER NOT NULL, week_key TEXT NOT NULL, source_count INTEGER NOT NULL DEFAULT 0);
         """)
         c.execute("BEGIN IMMEDIATE")
         migrate_contacts(c)
         # The one-time grace period starts only for former unlimited family sessions.
         c.execute("UPDATE sessions SET expires=? WHERE role='parent' AND expires IS NULL",
                   (stamp() + PARENT_TTL,))
+    _faq_last_fail.clear()
     clean()
 
 
@@ -255,6 +274,7 @@ def clean():
         )
         c.execute("DELETE FROM contacts WHERE NOT EXISTS (SELECT 1 FROM owners WHERE phone=contacts.lookup)")
         c.execute("DELETE FROM engagement WHERE owner NOT IN (SELECT id FROM owners)")
+        c.execute("DELETE FROM chat_questions WHERE at<?", (stamp() - FAQ_RETENTION_DAYS * 86400,))
 
 
 def client_address(req):
@@ -2093,6 +2113,128 @@ def _chat_student_meta(row_id, name, at_ts, payload, *, source="page", phone_mas
     }
 
 
+_faq_refresh_lock = threading.Lock()
+_faq_last_fail: dict[str, int] = {}
+
+
+def _record_chat_question(mode: str, message: str, *, scrub_names=(), dob=None) -> None:
+    if mode not in ("general", "student"):
+        return
+    clean_q = sanitize_question_for_faq(message, scrub_names=tuple(scrub_names), dob=dob)
+    if not clean_q:
+        return
+    try:
+        with db() as c:
+            c.execute(
+                "INSERT INTO chat_questions(mode, question, at) VALUES(?,?,?)",
+                (mode, clean_q, stamp()),
+            )
+    except Exception:
+        logger.warning("记录聊天提问用于每周聚合失败", exc_info=True)
+
+
+def _cached_faqs_snapshot() -> tuple[dict[str, list[str]], dict[str, str], dict[str, int], dict[str, int]]:
+    faqs = {"general": list(QUICK_QUESTIONS_GENERAL), "student": list(QUICK_QUESTIONS_STUDENT)}
+    weeks: dict[str, str] = {}
+    updated: dict[str, int] = {"general": 0, "student": 0}
+    counts: dict[str, int] = {"general": 0, "student": 0}
+    cutoff = stamp() - FAQ_WINDOW_DAYS * 86400
+    with db() as c:
+        for r in c.execute("SELECT mode, questions, updated_at, week_key FROM chat_faq_cache"):
+            m = r["mode"]
+            if m not in faqs:
+                continue
+            try:
+                parsed = json.loads(r["questions"])
+            except Exception:
+                continue
+            if isinstance(parsed, list) and len(parsed) == 3 and all(isinstance(x, str) and x.strip() for x in parsed):
+                faqs[m] = parsed
+                weeks[m] = r["week_key"]
+                updated[m] = int(r["updated_at"] or 0)
+        for m in ("general", "student"):
+            row = c.execute(
+                "SELECT count(*) AS n FROM chat_questions WHERE mode=? AND at>=?",
+                (m, cutoff),
+            ).fetchone()
+            counts[m] = int(row["n"] or 0) if row else 0
+    return faqs, weeks, updated, counts
+
+
+def refresh_weekly_chat_faqs(*, force: bool = False, call_model=None) -> dict[str, bool]:
+    """Cluster recent real teacher questions into Top 3 per mode at most once per Beijing ISO week."""
+    acquired = _faq_refresh_lock.acquire(blocking=force)
+    if not acquired:
+        return {"general": False, "student": False}
+    refreshed = {"general": False, "student": False}
+    try:
+        now = stamp()
+        wk = current_week_key(now)
+        cutoff = now - FAQ_WINDOW_DAYS * 86400
+        for mode in ("general", "student"):
+            if not force:
+                with db() as c:
+                    cur = c.execute("SELECT week_key FROM chat_faq_cache WHERE mode=?", (mode,)).fetchone()
+                if cur and cur["week_key"] == wk:
+                    continue
+                if now - _faq_last_fail.get(mode, 0) < FAQ_RETRY_COOLDOWN_SEC:
+                    continue
+            with db() as c:
+                rows = c.execute(
+                    "SELECT question FROM chat_questions WHERE mode=? AND at>=? ORDER BY at DESC LIMIT 300",
+                    (mode, cutoff),
+                ).fetchall()
+            if len(rows) < MIN_FAQ_QUESTIONS:
+                continue
+            freq = Counter(r["question"] for r in rows if r["question"])
+            weighted = freq.most_common(60)
+            qs, ok = summarize_weekly_faqs(mode, weighted, call_model=call_model)
+            if ok:
+                with db() as c:
+                    c.execute(
+                        "INSERT INTO chat_faq_cache(mode, questions, updated_at, week_key, source_count) "
+                        "VALUES(?,?,?,?,?) "
+                        "ON CONFLICT(mode) DO UPDATE SET questions=excluded.questions, "
+                        "updated_at=excluded.updated_at, week_key=excluded.week_key, source_count=excluded.source_count",
+                        (mode, json.dumps(qs, ensure_ascii=False), now, wk, len(rows)),
+                    )
+                _faq_last_fail.pop(mode, None)
+                refreshed[mode] = True
+            else:
+                _faq_last_fail[mode] = now
+    finally:
+        _faq_refresh_lock.release()
+    return refreshed
+
+
+def _maybe_trigger_weekly_faq_refresh(weeks: dict[str, str], counts: dict[str, int]) -> None:
+    now = stamp()
+    wk = current_week_key(now)
+    needs = any(
+        counts.get(m, 0) >= MIN_FAQ_QUESTIONS
+        and weeks.get(m) != wk
+        and (now - _faq_last_fail.get(m, 0) >= FAQ_RETRY_COOLDOWN_SEC)
+        for m in ("general", "student")
+    )
+    if not needs or _faq_refresh_lock.locked():
+        return
+    threading.Thread(target=refresh_weekly_chat_faqs, daemon=True, name="chat-faq-weekly").start()
+
+
+@app.post(API + "chat-faqs")
+def teacher_chat_faqs(req: Request, d: dict):
+    ident, _ = who(req, "teacher")
+    rate(req, "chat_faqs", 120, 600, subject=ident)
+    faqs, weeks, updated, counts = _cached_faqs_snapshot()
+    _maybe_trigger_weekly_faq_refresh(weeks, counts)
+    return {
+        "general": faqs["general"],
+        "student": faqs["student"],
+        "weekKey": current_week_key(stamp()),
+        "updatedAt": updated,
+    }
+
+
 @app.post(API + "chat")
 def teacher_chat(req: Request, d: dict):
     ident, _ = who(req, "teacher")
@@ -2240,6 +2382,19 @@ def teacher_chat(req: Request, d: dict):
     except Exception:
         logger.exception("AI 分型助手调用失败")
         raise HTTPException(503, "分型助手暂时无法响应，请稍后重试。")
+
+    if msg and not is_refusal_reply(reply):
+        rec_dob = (
+            ((student_record.get("answers") or {}).get("dob") or (student_record.get("archive") or {}).get("dob"))
+            if student_record is not None
+            else None
+        )
+        _record_chat_question(
+            "student" if student_record is not None else "general",
+            msg,
+            scrub_names=scrub_names,
+            dob=rec_dob,
+        )
 
     audit(ident, "chat", student_meta["recordId"] if student_meta else "general")
     return {

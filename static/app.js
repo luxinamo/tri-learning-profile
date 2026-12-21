@@ -89,8 +89,29 @@ const chatState={
   lastUserPrompt:'',
   abortCtrl:null,
   reqSeq:0,
+  faqs:{general:[...QUICK_GENERAL],student:[...QUICK_STUDENT],loaded:false},
 };
 const isDesktopPointer=()=>typeof window.matchMedia==='function'&&window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+function activeChatFaqs(){
+  return chatState.student?chatState.faqs.student:chatState.faqs.general;
+}
+let chatFaqInFlight=false;
+async function loadChatFaqs(){
+  if(!staff||!user||chatFaqInFlight)return;
+  chatFaqInFlight=true;
+  try{
+    const res=await api('chat-faqs',{});
+    if(!staff||!user)return;
+    if(Array.isArray(res?.general)&&res.general.length===3)chatState.faqs.general=res.general;
+    if(Array.isArray(res?.student)&&res.student.length===3)chatState.faqs.student=res.student;
+    chatState.faqs.loaded=true;
+    if(chatState.open&&!chatState.messages.length&&!chatState.sending&&$('.chatWelcome')){
+      paintChatStream();
+    }
+  }catch{}finally{
+    chatFaqInFlight=false;
+  }
+}
 function abortChatRequest(){
   chatState.reqSeq+=1;
   if(chatState.abortCtrl){try{chatState.abortCtrl.abort()}catch{}chatState.abortCtrl=null}
@@ -105,6 +126,7 @@ function resetChatState(){
   chatState.messages=[];
   chatState.pendingImages=[];
   chatState.lastUserPrompt='';
+  chatState.faqs={general:[...QUICK_GENERAL],student:[...QUICK_STUDENT],loaded:false};
 }
 const backIconBtn=(act,label,cls='heroBackIcon',value='')=>`<button type="button" class="${cls}" data-action="${act}"${value?` data-value="${esc(value)}"`:''} aria-label="${esc(label)}" title="${esc(label)}">${BACK_ICON}</button>`;
 function navStateUrl(st){
@@ -2243,7 +2265,7 @@ function paintChatStream({scrollMode='none'}={}){
   if(!stream)return;
   if(!chatState.messages.length&&!chatState.sending){
     const st=chatState.student;
-    const quicks=st?QUICK_STUDENT:QUICK_GENERAL;
+    const quicks=activeChatFaqs();
     const intro=st
       ?`已读取「${st.name}」的原始评测记录，可继续追问分型、家长沟通或直接发诊断/聊天截图。`
       :'只回答学习分型、家长沟通和诊断/聊天截图解读；查具体孩子请直接发家长 11 位手机号。';
@@ -2354,6 +2376,7 @@ function renderChatPage({replace=false}={}){
     }
   });
   if(isDesktopPointer())ta?.focus({preventScroll:true});
+  void loadChatFaqs();
 }
 function openChat(){
   if(!staff||!user)return;
@@ -2518,7 +2541,7 @@ document.addEventListener('click',e=>{
    chatState.pendingImages.splice(Number(v),1);paintChatPending();return;
  }
  if(k==='chatQuick'&&staff&&user){
-   const list=chatState.student?QUICK_STUDENT:QUICK_GENERAL;
+   const list=activeChatFaqs();
    const q=list[Number(v)];if(q)void submitChatTurn(q);return;
  }
  if(k==='chatCopyPara'&&staff&&user){
