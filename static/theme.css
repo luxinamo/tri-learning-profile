@@ -979,9 +979,12 @@ dd{font-weight:600;color:var(--ink)}
 .extField dt{font-size:11.5px;color:var(--muted);line-height:1.35}
 .extField dd{margin:0;font-size:13px;font-weight:560;color:var(--ink);line-height:1.45;overflow-wrap:anywhere}
 .externalNotice{padding:28px 24px;border:1px solid var(--line);border-radius:14px;background:var(--page)}
+body.isEmbed{min-height:0}
 body.isEmbed>header{display:none!important}
+body.isEmbed .heroBand.familyStage,body.isEmbed .landing,body.isEmbed .entry{min-height:auto}
 body.isEmbed .pageBody{padding-top:16px}
-body.isEmbed .guideSticky{top:0}
+body.isEmbed .stepBand,body.isEmbed .guideSticky{top:0}
+body.isEmbed #count{top:52px}
 .insightCard{padding:14px 16px}
 .insightCard h3{font-size:14px;font-weight:720;margin:0 0 10px;color:var(--ink)}
 .factList{list-style:none;padding:0;margin:0;display:grid;gap:5px}
@@ -1669,6 +1672,8 @@ button.miniTag{min-height:26px}
   .cmdInner{flex-direction:column;align-items:stretch;gap:10px}
   .search{max-width:none;min-width:0;width:100%}
   .stepBand{top:53px}
+  body.isEmbed .stepBand{top:0}
+  body.isEmbed .heroBand.familyStage{min-height:auto}
   .progress{padding:2px 0}
   .progress button{gap:4px;padding:0 2px}
   .progress b{display:none}
@@ -1676,6 +1681,7 @@ button.miniTag{min-height:26px}
   .progress button:not(:last-child)::after{margin:0 4px}
   .progress button:last-child{min-width:44px;justify-content:center}
   #count{top:112px}
+  body.isEmbed #count{top:58px}
   .grid{gap:10px}
   .identity{grid-template-columns:.8fr 1.3fr}
   .identity .birth{grid-column:1/-1}

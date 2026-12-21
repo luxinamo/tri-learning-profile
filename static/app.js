@@ -68,23 +68,27 @@ if(embedMode)document.body.classList.add('isEmbed');
 const baseHref=()=>location.pathname+location.search;
 let openAfterLogin=staff&&['#guide','#speeches','#catalog'].includes(location.hash)?location.hash:'';
 if(['#qna','#guide','#speeches','#catalog','#record','#family','#chat'].includes(location.hash)||/^#step-\d+$/.test(location.hash))history.replaceState({},'',baseHref());
-let contextToken='',isAdmin=false,externalOnly=false,staffPermissions=null,activeRecordScope=null;
+let contextToken='',isAdmin=false,externalOnly=false,staffPermissions=null,activeRecordScope=null,embedActiveView=embedConfig.view;
 const canUseChat=()=>Boolean(staff&&user&&(!staffPermissions||staffPermissions.includes('chat:use')));
+const embedParentOrigin=(()=>{
+  try{if(document.referrer)return new URL(document.referrer).origin}catch{}
+  return location.origin;
+})();
 function embedNotify(type,detail={}){
   if(!embedMode||!window.parent||window.parent===window)return;
-  try{window.parent.postMessage({source:'tri-learning-profile',type,...detail},'*')}catch{}
+  try{window.parent.postMessage({source:'tri-learning-profile',type,...detail},embedParentOrigin)}catch{}
 }
 let embedResizeRaf=0;
 function scheduleEmbedResize(){
   if(!embedMode||embedResizeRaf)return;
   embedResizeRaf=requestAnimationFrame(()=>{
     embedResizeRaf=0;
-    const h=Math.max(document.documentElement.scrollHeight,document.body.scrollHeight);
+    const h=Math.max(main.scrollHeight,Math.ceil(main.getBoundingClientRect().height));
     embedNotify('resize',{height:Math.ceil(h)});
   });
 }
 if(embedMode&&typeof ResizeObserver==='function'){
-  new ResizeObserver(()=>scheduleEmbedResize()).observe(document.body);
+  new ResizeObserver(()=>scheduleEmbedResize()).observe(main);
 }
 let navPop=false,navKey='',lastGuardPop=0;
 let form,opts,items,catalogData=null,user='',phone='',answers,files=[],verified=new Set(),step=0,requestId,historyRows=[],familyChildren=[],activeChildName='',surveyNickname='',surveyMode='current',busy=false,returnPage,started=false,scriptJob=null;
@@ -121,6 +125,7 @@ const chatState={
   lastUserPrompt:'',
   abortCtrl:null,
   reqSeq:0,
+  standaloneEmbed:false,
   faqs:{general:[...QUICK_GENERAL],student:[...QUICK_STUDENT],loaded:false},
 };
 const isDesktopPointer=()=>typeof window.matchMedia==='function'&&window.matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -176,6 +181,7 @@ function navStateKey(st){
   return JSON.stringify([st.role,st.view,st.id||'',st.tab||'',st.child||'',st.step??'',st.phone||'']);
 }
 function initNavGuard(initialState){
+  if(embedMode)return;
   const role=staff?'teacher':'parent';
   const guard={lpNav:true,guard:true,role};
   history.replaceState(guard,'',baseHref());
@@ -184,7 +190,7 @@ function initNavGuard(initialState){
   history.pushState(state,'',navStateUrl(state));
 }
 function navSync(nextState,{replace=false,forcePush=false}={}){
-  if(!user)return;
+  if(!user||embedMode)return;
   const state={lpNav:true,role:staff?'teacher':'parent',...nextState};
   const key=navStateKey(state);
   if(navPop){navKey=key;return}
@@ -392,14 +398,19 @@ async function api(url,data={},blob=false,signal){
     :await fetch('api/'+url,{signal,method:'POST',headers,body:fd?data:JSON.stringify(data)});
   if(!r.ok){
     const err=await r.json().catch(()=>({}));
+    if(r.headers.get('X-Profile-Auth-Mode')==='external'||err.externalOnly)externalOnly=true;
     const error=new Error(err.detail|| (r.status===413?'文件过大，请缩小后重试。':'请求未完成，请稍后重试。'));
     error.status=r.status;
+    if(err.externalOnly||r.headers.get('X-Profile-Auth-Mode')==='external')error.externalOnly=true;
     if(err.needPassword)error.needPassword=true;
     if(err.badPassword)error.badPassword=true;
-    if(!authenticating&&(r.status===401||(staff&&[403,409].includes(r.status)))){
+    const isScopedRbac403=staff&&r.status===403&&['chat','chat-faqs','speech-edit','script'].includes(url);
+    if(!authenticating&&!isScopedRbac403&&(r.status===401||(staff&&[403,409].includes(r.status)))){
       closeActiveDialog();stopScriptJob();stopActivity();resetChatState();
-      user='';isAdmin=false;staffPermissions=null;activeRecordScope=null;contextToken='';current=null;previewOrigin=null;started=false;answers=null;files=[];phone='';historyRows=[];familyChildren=[];activeChildName='';surveyNickname='';surveyMode='current';catalogData=null;voteState.clear();paraMeta.clear();speechFilter.tags.clear();returnPage=null;navKey='';login();
-      if(staff)showLoginError(error);
+      user='';isAdmin=false;staffPermissions=null;activeRecordScope=null;contextToken='';current=null;previewOrigin=null;started=false;answers=null;files=[];phone='';historyRows=[];familyChildren=[];activeChildName='';surveyNickname='';surveyMode='current';catalogData=null;voteState.clear();paraMeta.clear();speechFilter.tags.clear();returnPage=null;navKey='';
+      login(externalOnly||embedMode?error.message:'');
+      if(staff&&!(externalOnly||embedMode))showLoginError(error);
+      error._authHandled=true;
       embedNotify('auth_expired',{detail:error.message});
     }
     throw error;
@@ -530,9 +541,14 @@ function queryScope(value){
   return {query:value,grouped:true}
 }
 function renderFamilyHome({replace=false}={}){
-  if(!familyChildren.length){
+  const hasCurrent=familyChildren.some(c=>c.current);
+  const showWelcomeForNew=!familyChildren.length||(!hasCurrent&&activeChildName==='');
+  if(showWelcomeForNew){
     const start=button('开始评测','start','primary');
-    draw(`<div class="pageBody"><div class="wrap"><section class="welcome"><h1>为${esc(user)}填写评测</h1>
+    const siblingTabs=familyChildren.length
+      ?`<div class="childTabs" role="tablist" aria-label="切换孩子">${`<button type="button" class="childTab" role="tab" data-action="pickChild" data-value="-1" aria-selected="true"><span class="childTabDot" aria-hidden="true"></span><span>${esc(user)}（待评测）</span></button>`+familyChildren.map((c,i)=>`<button type="button" class="childTab" role="tab" data-action="pickChild" data-value="${i}" aria-selected="false"><span class="childTabDot" aria-hidden="true"></span><span>${esc(c.name)}</span></button>`).join('')}</div>`
+      :'';
+    draw(`<div class="pageBody"><div class="wrap">${siblingTabs}<section class="welcome"><h1>为${esc(user)}填写评测</h1>
     <p>请回想孩子近三个月的表现。成绩参考最近一学期。</p>
     <ol>${titles.map(t=>`<li>${t}</li>`).join('')}</ol>
     <p class="muted">可以准备一份评估报告或孩子最近的作品，在第 4 步上传。没有材料也可以填写。</p>
@@ -543,8 +559,8 @@ function renderFamilyHome({replace=false}={}){
   const active=familyChildren.find(c=>c.name===activeChildName)||familyChildren.find(c=>c.current)||familyChildren[0];
   activeChildName=active.name;
   const retestLabel=active.name.length<=5?`为${active.name}重测`:'重新评测';
-  const switcher=familyChildren.length>1
-    ?`<div class="childTabs" role="tablist" aria-label="切换已评测的孩子">${familyChildren.map((c,i)=>`<button type="button" class="childTab" role="tab" data-action="pickChild" data-value="${i}" aria-selected="${c.name===active.name}"><span class="childTabDot" aria-hidden="true"></span><span>${esc(c.name)}</span></button>`).join('')}</div>`
+  const switcher=(familyChildren.length>1||!hasCurrent)
+    ?`<div class="childTabs" role="tablist" aria-label="切换已评测的孩子">${!hasCurrent?`<button type="button" class="childTab" role="tab" data-action="pickChild" data-value="-1" aria-selected="false"><span class="childTabDot" aria-hidden="true"></span><span>${esc(user)}（待评测）</span></button>`:''}${familyChildren.map((c,i)=>`<button type="button" class="childTab" role="tab" data-action="pickChild" data-value="${i}" aria-selected="${c.name===active.name}"><span class="childTabDot" aria-hidden="true"></span><span>${esc(c.name)}</span></button>`).join('')}</div>`
     :'';
   draw(`<section class="family">
     <div class="heroBand familyStage"><div class="wrap">
@@ -606,7 +622,7 @@ async function home(restoreId,{replace=false}={}){
   const result=await api('history');
   user=result.name;historyRows=result.rows;
   familyChildren=Array.isArray(result.children)?result.children:(historyRows.length?[{name:user,current:true,roles:result.latest||[]}]:[]);
-  if(!familyChildren.some(c=>c.name===activeChildName))activeChildName=(familyChildren.find(c=>c.current)||familyChildren[0])?.name||'';
+  if(!familyChildren.some(c=>c.name===activeChildName))activeChildName=familyChildren.find(c=>c.current)?.name||'';
   renderFamilyHome({replace});
 }
 function birthText(dob,at){
@@ -798,6 +814,7 @@ function openSpeechEditModal(pid){
     }
   };
   dlg.showModal();
+  if(embedMode)dlg.scrollIntoView?.({block:'center'});
   ta.focus();
   ta.setSelectionRange(ta.value.length,ta.value.length);
 }
@@ -814,16 +831,6 @@ function syncVoteAcrossData(pid,stats){
   }
   if(current?.studentScript?.items){
     for(const item of current.studentScript.items)patch(item.paragraphs);
-  }
-  if(pid.startsWith('ROLE:')&&current?.roles?.length){
-    const rKind=pid.slice(5);
-    const rName=roleNames[rKind]||rKind;
-    const parts=String(text||'').split(/\n\s*\n+/).map(s=>s.trim()).filter(Boolean);
-    const story=parts.length>1?parts.slice(0,-1).join('\n\n'):(parts[0]||'');
-    const practice=parts.length>1?parts.at(-1):'';
-    for(const role of current.roles){
-      if(role.name===rName){role.story=story;role.practice=practice}
-    }
   }
 }
 function syncVoteDom(pid,stats){
@@ -1485,17 +1492,18 @@ const readPayload=(id,scopeOverride=null)=>{
 };
 const filePayload=c=>({...readPayload(c.id),...(c.familyPreview?{familyPreview:true}:{})});
 let previewOrigin;
-async function openFamilyView(id,scopeOverride=null){
+async function openFamilyView(id,scopeOverride=null,{standalone=false}={}){
   stopScriptJob();
-  if(scopeOverride)activeRecordScope=scopeOverride;
   const origin=previewOrigin||{id,top:window.scrollY};
   const c=await api('read',{...readPayload(id,scopeOverride),familyPreview:true});
   if(!c.familyPreview)throw Error('请刷新后重新打开家长视图。');
+  if(scopeOverride)activeRecordScope=scopeOverride;
   previewOrigin=origin;
   current=c;
+  const hideBack=embedMode&&standalone;
   draw(`<section class="family" data-family-preview="1">
     <div class="heroBand familyStage"><div class="wrap">
-      <div class="line heroHead"><div class="recordNameGroup">${embedMode?'':backIconBtn('closeFamily','返回列表','heroBackIcon')}<h1>${esc(c.name)}</h1></div><span class="heroTag">家长视图预览</span></div>
+      <div class="line heroHead"><div class="recordNameGroup">${hideBack?'':backIconBtn('closeFamily','返回列表','heroBackIcon')}<h1>${esc(c.name)}</h1></div><span class="heroTag">家长视图预览</span></div>
       ${portraits(c.roles,true,{parentTip:true})}
     </div></div></section>`);
   navSync({view:'familyView',id:c.id});
@@ -1515,9 +1523,10 @@ async function closeFamilyView(){
 }
 async function readRecord(id,section,documentType,scopeOverride=null){
   stopScriptJob(id);
+  const next=await api('read',readPayload(id,scopeOverride));
   if(scopeOverride)activeRecordScope=scopeOverride;
   else if(staff&&!activeRecordScope)activeRecordScope=null;
-  current=await api('read',readPayload(id,scopeOverride));
+  current=next;
   recordTab=staff?(section||'result'):'answers';
   answerFilter='all';
   await displayRecord(documentType)
@@ -1546,7 +1555,7 @@ function renderStudentScriptInner(script){
     :'<p class="muted">暂无专项解读话术。</p>';
   return `<div class="line scriptHeader">
     <div><h3>专项解读</h3><small>共 ${items.length} 组 / ${paraTotal} 段${script.partial?' · 少量标签暂未返回，可点右侧重新生成补全':''}</small></div>
-    ${button('重新生成','regenScript','outline')}
+    ${canUseChat()?button('重新生成','regenScript','outline'):''}
   </div>
   ${tags.length?`<details class="matchedTagsDrawer"><summary>本次参与评估的标签（${tags.length} 项）</summary><div class="tagRow">${tags.map(t=>`<span class="miniTag static ${t.highlighted?'hi':''}" title="${esc((t.signals||[]).join('；'))}">${esc(t.label)}</span>`).join('')}</div></details>`:''}
   <div class="scriptItems">${body}</div>`;
@@ -2179,45 +2188,55 @@ async function search(value,restoreId){
     panel.append(retry)
   }
 }
+function resolveEmbedTarget(cfg,resMeta={}){
+  if(cfg.externalChildId)return {id:cfg.recordId||'',scope:{externalChildId:cfg.externalChildId}};
+  if(cfg.recordId)return {id:cfg.recordId,scope:{ssoDirect:true}};
+  if(resMeta.externalChildId)return {id:'',scope:{externalChildId:resMeta.externalChildId}};
+  if(resMeta.latestRecordId)return {id:resMeta.latestRecordId,scope:{ssoDirect:true}};
+  return null;
+}
 async function navigateEmbedded(cfg,resMeta={}){
   const view=cfg.view||'';
-  const extCid=cfg.externalChildId||resMeta.externalChildId||'';
-  const recId=cfg.recordId||resMeta.latestRecordId||'';
+  embedActiveView=view;
   const tab=cfg.tab||'result';
   if(!staff){
     if(view==='survey'){
       const h=await api('history',{});
       familyChildren=Array.isArray(h.children)?h.children:[];
-      activeChildName=familyChildren.find(c=>c.current)?.name||familyChildren[0]?.name||user;
+      activeChildName=user;
       newForm('current');
       return true;
     }
+    started=false;
     return false;
   }
-  if(view==='record'&&(extCid||recId)){
-    const scope=extCid?{externalChildId:extCid}:{ssoDirect:true};
-    await readRecord(extCid?'':recId,tab,undefined,scope);
+  const target=resolveEmbedTarget(cfg,resMeta);
+  if(view==='record'&&target){
+    await readRecord(target.id,tab,undefined,target.scope);
     return true;
   }
-  if(view==='familyView'&&(extCid||recId)){
-    const scope=extCid?{externalChildId:extCid}:{ssoDirect:true};
-    await openFamilyView(extCid?'':recId,scope);
+  if(view==='familyView'&&target){
+    await openFamilyView(target.id,target.scope,{standalone:true});
     return true;
   }
   if(view==='guide'){returnPage=home;await openGuide();return true}
   if(view==='speeches'){returnPage=home;await openSpeeches();return true}
-  if(view==='chat'&&canUseChat()){
+  if(view==='chat'){
+    if(!canUseChat()){
+      embedNotify('denied',{view:'chat',detail:'当前账号暂未开通分型沟通助手权限。'});
+      return false;
+    }
     let studentObj=null;
-    if(extCid||recId){
+    if(target){
       try{
-        const scope=extCid?{externalChildId:extCid}:{ssoDirect:true};
-        const rec=await api('read',readPayload(extCid?'':recId,scope));
+        const rec=await api('read',readPayload(target.id,target.scope));
         studentObj={
           recordId:rec.id,name:rec.name,grade:rec.answers?.grade||'',
           types:rec.result?.types||[],twicePair:rec.result?.twicePair||null,source:'page',
         };
       }catch{}
     }
+    chatState.standaloneEmbed=true;
     chatState.origin={view:'home',phone:'',label:'评测记录',student:studentObj};
     chatState.contextKey=studentObj?`student:${studentObj.recordId}`:'general';
     chatState.student=studentObj;
@@ -2241,21 +2260,29 @@ async function enterSite(res){
     startActivity();
     initNavGuard({view:'home',child:''});
     const handled=embedConfig.view?await navigateEmbedded(embedConfig,res):false;
+    if(!user)return;
     if(!handled)await home(null,{replace:true});
-    embedNotify('ready',{role:'parent',view:embedConfig.view||'home'});
+    if(!user)return;
+    embedNotify('ready',{role:'parent',view:handled?(embedConfig.view||'home'):'home'});
     return;
   }
   initNavGuard({view:'home',phone:''});
+  let initErr='';
   if(embedConfig.view){
     try{
       const handled=await navigateEmbedded(embedConfig,res);
+      if(!user)return;
       if(handled){embedNotify('ready',{role:'teacher',view:embedConfig.view});return}
+      if(embedConfig.view==='chat'&&!canUseChat())initErr='当前账号暂未开通分型沟通助手权限。';
     }catch(e){
-      message(e.status?e.message:'未能打开指定页面，已回到记录列表。',true);
+      if(!user)return;
+      initErr=e.status?e.message:'未能打开指定页面，已回到记录列表。';
     }
   }
   if(!openAfterLogin){
     await home(null,{replace:true});
+    if(!user)return;
+    if(initErr)message(initErr,true);
     embedNotify('ready',{role:'teacher',view:'home'});
     return;
   }
@@ -2263,6 +2290,7 @@ async function enterSite(res){
   const target=openAfterLogin;
   openAfterLogin='';
   if(target==='#guide')await openGuide();else await openSpeeches();
+  if(!user)return;
   embedNotify('ready',{role:'teacher',view:target.slice(1)});
 }
 async function restoreLogin(){
@@ -2270,15 +2298,16 @@ async function restoreLogin(){
     const ticket=ssoTicket;
     ssoTicket='';
     try{
-      const res=await api('sso/exchange',{ticket});
+      const res=await api('sso/exchange',{ticket,expectedActor:staff?'staff':'parent'});
       await enterSite(res);
       return;
     }catch(error){
       user='';isAdmin=false;staffPermissions=null;contextToken='';
-      externalOnly=true;
+      if(error.externalOnly||embedMode)externalOnly=true;
       const msg=error.status?error.message:'外部登录票据验证失败，请从原系统重新进入。';
-      login(msg);
-      embedNotify('auth_expired',{detail:msg});
+      login(externalOnly||embedMode?msg:'');
+      if(!(externalOnly||embedMode))showLoginError(error);
+      if(!error._authHandled)embedNotify('auth_expired',{detail:msg});
       return;
     }
   }
@@ -2293,9 +2322,11 @@ async function restoreLogin(){
     await enterSite(res)
   }catch(error){
     if([401,403,409,404].includes(error.status)){
-      user='';isAdmin=false;staffPermissions=null;contextToken='';login();
-      if([403,409].includes(error.status))showLoginError(error);
-      if(embedMode)embedNotify('auth_expired',{detail:error.message});
+      user='';isAdmin=false;staffPermissions=null;contextToken='';
+      if(error.externalOnly||embedMode)externalOnly=true;
+      login(externalOnly||embedMode?error.message:'');
+      if(!(externalOnly||embedMode)&&[403,409].includes(error.status))showLoginError(error);
+      if(embedMode&&!error._authHandled)embedNotify('auth_expired',{detail:error.message});
       return
     }
     user='';
@@ -2537,6 +2568,7 @@ function openChat(){
   if(!canUseChat())return;
   const orig=captureChatOrigin();
   const nextKey=orig.student?`student:${orig.student.recordId}`:'general';
+  chatState.standaloneEmbed=false;
   chatState.origin=orig;
   if(chatState.contextKey!==nextKey){
     abortChatRequest();
@@ -2570,11 +2602,11 @@ async function restoreChatOrigin(){
 }
 async function closeChat(){
   if(!chatState.open)return;
-  if(embedMode&&embedConfig.view==='chat'){
+  if(embedMode&&chatState.standaloneEmbed){
     embedNotify('close',{view:'chat'});
     return;
   }
-  if(history.state?.lpNav&&history.state.view==='chat'){
+  if(!embedMode&&history.state?.lpNav&&history.state.view==='chat'){
     history.back();
     return;
   }
@@ -2734,15 +2766,23 @@ document.addEventListener('click',e=>{
    return;
  }
  if(k==='pickChild'&&!staff&&user){
-   const chosen=familyChildren[Number(v)];
+   const idx=Number(v);
+   if(idx===-1){
+     if(activeChildName!==''){
+       void flushActivity(false,activeChildName);
+       activeChildName='';renderFamilyHome()
+     }
+     return;
+   }
+   const chosen=familyChildren[idx];
    if(chosen&&chosen.name!==activeChildName){
      void flushActivity(false,activeChildName);
      activeChildName=chosen.name;renderFamilyHome()
    }
    return;
  }
- if(k==='retryScript'&&staff&&user&&current&&!current.familyPreview){void loadStudentScript(current,Boolean(current.studentScriptRetryRegen));return}
- if(k==='regenScript'&&staff&&user&&current&&!current.familyPreview){void loadStudentScript(current,true);return}
+ if(k==='retryScript'&&canUseChat()&&current&&!current.familyPreview){void loadStudentScript(current,Boolean(current.studentScriptRetryRegen));return}
+ if(k==='regenScript'&&canUseChat()&&current&&!current.familyPreview){void loadStudentScript(current,true);return}
  if(staff&&user&&$('.speechCatalog')&&['spType','spKind','spSort','spTag','spClear'].includes(k)){
    if(k==='spType'){
      speechFilter.type=v;
@@ -2925,6 +2965,7 @@ window.addEventListener('popstate',e=>{
 if(embedMode){
   window.addEventListener('message',e=>{
     if(e.source!==window.parent)return;
+    if(e.origin!==location.origin&&e.origin!==embedParentOrigin)return;
     const msg=e.data;
     if(!msg||typeof msg!=='object'||msg.source!=='tri-learning-profile-host')return;
     if(msg.type==='navigate'&&user){
@@ -2936,8 +2977,13 @@ if(embedMode){
           tab:String(msg.tab||'result').trim(),
         };
         const ok=await navigateEmbedded(nextCfg);
-        if(!ok)await home(null,{replace:true});
-        embedNotify('ready',{role:staff?'teacher':'parent',view:nextCfg.view||'home'});
+        if(!user)return;
+        if(!ok){
+          await home(null,{replace:true});
+          if(!user)return;
+          if(nextCfg.view==='chat'&&!canUseChat())message('当前账号暂未开通分型沟通助手权限。',true);
+        }
+        embedNotify('ready',{role:staff?'teacher':'parent',view:ok?(nextCfg.view||'home'):'home'});
       });
     }
   });

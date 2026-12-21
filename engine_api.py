@@ -20,10 +20,12 @@ from chat_ai import (
     MAX_MESSAGE_CHARS,
     ask_profile_assistant,
     normalize_chat_images,
+    redact_phones,
     summarize_weekly_faqs,
 )
 from chat_humanizer import HUMANIZER_PROMPT, MAX_REPLY_CHARS, sanitize_chat_reply
 from evidence import resolve_twice_pair
+from integration_api import _sanitize_kv_dict
 from roles import (
     CRITERIA,
     PARENT_PRIORITY,
@@ -39,6 +41,7 @@ from speech_gen import (
     SCRIPT_VERSION,
     TAGS,
     evaluate_student_script,
+    hydrate_script,
     type_script_view,
 )
 from speech_guard import permits_script
@@ -143,8 +146,14 @@ def _decode_b64_payload(raw_b64: Any, label: str = "文件") -> bytes:
         if comma < 0:
             raise ValueError(f"{label} Data URL 格式无效。")
         s = s[comma + 1 :]
+    max_b64_chars = int(MAX_S2S_FILE_BYTES * 1.4) + 1024
+    if len(s) > max_b64_chars * 2:
+        raise ValueError(f"{label}大小需在 1 B 至 24 MiB 之间。")
+    compact = "".join(s.split())
+    if not compact or len(compact) > max_b64_chars:
+        raise ValueError(f"{label}大小需在 1 B 至 24 MiB 之间。")
     try:
-        raw = base64.b64decode("".join(s.split()), validate=True)
+        raw = base64.b64decode(compact, validate=True)
     except Exception as exc:
         raise ValueError(f"{label} Base64 解码失败。") from exc
     if not raw or len(raw) > MAX_S2S_FILE_BYTES:
@@ -166,11 +175,18 @@ def build_engine_router(
     *,
     process_fn: Any = None,
     overrides_fn: Any = None,
+    script_pool: Any = None,
 ) -> APIRouter:
     router = APIRouter(prefix=prefix)
 
     def _live_overrides(explicit: Any = None, *, use_live: bool = True) -> dict[str, str] | None:
-        if isinstance(explicit, dict):
+        if explicit is not None:
+            need(
+                isinstance(explicit, dict)
+                and len(explicit) <= 1000
+                and all(isinstance(k, str) and isinstance(v, str) for k, v in explicit.items()),
+                "overrides 须为字符串键值对象。",
+            )
             return explicit
         if use_live and callable(overrides_fn):
             try:
@@ -232,18 +248,29 @@ def build_engine_router(
         need(isinstance(answers, dict), "answers 须为对象。")
         verified_reports = d.get("verifiedReports") or []
         works = d.get("works") or []
-        need(isinstance(verified_reports, list), "verifiedReports 须为数组。")
-        need(isinstance(works, list), "works 须为数组。")
+        need(
+            isinstance(verified_reports, list) and all(isinstance(x, dict) for x in verified_reports),
+            "verifiedReports 须为对象数组。",
+        )
+        need(
+            isinstance(works, list) and all(isinstance(x, dict) for x in works),
+            "works 须为对象数组。",
+        )
+        ov = _live_overrides(d.get("overrides"), use_live=d.get("useOverrides", True) is not False)
         if d.get("validate", True):
             validate(answers)
-        raw_result = classify(answers, verified_reports, works)
+        try:
+            raw_result = classify(answers, verified_reports, works)
+        except ValueError:
+            raise
+        except (KeyError, TypeError, AttributeError, ZeroDivisionError) as exc:
+            raise ValueError("答卷或报告字段结构不完整，请检查输入格式。") from exc
         record = {
             "answers": answers,
             "verifiedReports": verified_reports,
             "works": works,
             "result": raw_result,
         }
-        ov = _live_overrides(d.get("overrides"), use_live=d.get("useOverrides", True) is not False)
         view = plain_result_view(raw_result, record)
         ordered = view["types"]
         return {
@@ -286,23 +313,39 @@ def build_engine_router(
         require_engine_auth(req)
         record = d.get("record")
         need(isinstance(record, dict), "record 须为包含 answers 与 result 的对象。")
-        if "result" not in record and isinstance(record.get("answers"), dict):
-            record = dict(
-                record,
-                result=classify(
-                    record["answers"],
-                    record.get("verifiedReports") or [],
-                    record.get("works") or [],
-                ),
-            )
+        ov = _live_overrides(d.get("overrides"), use_live=d.get("useOverrides", True) is not False)
+        answers = record.get("answers")
+        if answers is not None:
+            need(isinstance(answers, dict), "record.answers 须为对象。")
+        if "result" not in record and isinstance(answers, dict):
+            vr = record.get("verifiedReports") or []
+            wk = record.get("works") or []
+            need(isinstance(vr, list) and all(isinstance(x, dict) for x in vr), "verifiedReports 须为对象数组。")
+            need(isinstance(wk, list) and all(isinstance(x, dict) for x in wk), "works 须为对象数组。")
+            try:
+                validate(answers)
+                computed = classify(answers, vr, wk)
+            except ValueError:
+                raise
+            except (KeyError, TypeError, AttributeError, ZeroDivisionError) as exc:
+                raise ValueError("record.answers 缺少必要字段。") from exc
+            record = dict(record, result=computed)
         if not permits_script(record):
             return {"supported": False, "version": SCRIPT_VERSION, "items": []}
+        acquired = False
+        if script_pool is not None:
+            acquired = script_pool.acquire(timeout=30)
+            if not acquired:
+                raise HTTPException(503, "当前同时生成的解读较多，请稍后重试。")
         try:
             generated = evaluate_student_script(record)
         except Exception as exc:
             logger.exception("无状态专项解读生成失败")
-            raise HTTPException(503, str(exc) or "本生话术生成失败。") from exc
-        return generated
+            raise HTTPException(503, "本生话术暂时无法生成，请稍后重试。") from exc
+        finally:
+            if acquired and script_pool is not None:
+                script_pool.release()
+        return hydrate_script(generated, {}, overrides=ov)
 
     @router.post("/chat")
     def engine_chat(req: Request, d: dict[str, Any]):
@@ -317,8 +360,28 @@ def build_engine_router(
         need(hist is None or (isinstance(hist, list) and len(hist) <= 40), "history 格式无效。")
         student_record = d.get("studentRecord")
         need(student_record is None or isinstance(student_record, dict), "studentRecord 须为对象。")
-        ext_ai_ctx = d.get("externalAiContext")
-        need(ext_ai_ctx is None or isinstance(ext_ai_ctx, dict), "externalAiContext 须为对象。")
+        scrub_names: list[str] = []
+        if student_record is not None:
+            if "answers" in student_record and student_record["answers"] is not None:
+                need(isinstance(student_record["answers"], dict), "studentRecord.answers 须为对象。")
+            if "result" in student_record and student_record["result"] is not None:
+                need(isinstance(student_record["result"], dict), "studentRecord.result 须为对象。")
+            rec_name = student_record.get("name")
+            if isinstance(rec_name, str) and rec_name.strip():
+                scrub_names.append(rec_name.strip())
+        extra_names = d.get("scrubNames")
+        if extra_names is not None:
+            need(
+                isinstance(extra_names, list)
+                and len(extra_names) <= 10
+                and all(isinstance(x, str) for x in extra_names),
+                "scrubNames 须为不超过 10 项的字符串列表。",
+            )
+            for nm in extra_names:
+                if nm.strip() and nm.strip() not in scrub_names:
+                    scrub_names.append(nm.strip())
+        raw_ext_ctx = d.get("externalAiContext")
+        ext_ai_ctx = _sanitize_kv_dict(raw_ext_ctx, "externalAiContext") if raw_ext_ctx is not None else None
         overrides = _live_overrides(d.get("overrides"), use_live=d.get("useOverrides", True) is not False)
         result_view = (
             plain_result_view(student_record.get("result") or {}, student_record)
@@ -332,8 +395,9 @@ def build_engine_router(
                 history=hist,
                 student_record=student_record,
                 result_view=result_view,
-                external_ai_context=ext_ai_ctx,
+                external_ai_context=ext_ai_ctx or None,
                 overrides=overrides,
+                scrub_names=tuple(scrub_names),
             )
         except RuntimeError as exc:
             raise HTTPException(503, str(exc)) from exc
@@ -364,10 +428,14 @@ def build_engine_router(
         weighted: list[tuple[str, int]] = []
         for item in raw_q:
             if isinstance(item, str) and item.strip():
-                weighted.append((item.strip()[:120], 1))
+                clean_q = redact_phones(item.strip())[:120]
+                if clean_q:
+                    weighted.append((clean_q, 1))
             elif isinstance(item, dict) and isinstance(item.get("question"), str):
-                cnt = item.get("count", 1)
-                weighted.append((item["question"].strip()[:120], int(cnt) if isinstance(cnt, int) and cnt > 0 else 1))
+                clean_q = redact_phones(item["question"].strip())[:120]
+                if clean_q:
+                    cnt = item.get("count", 1)
+                    weighted.append((clean_q, int(cnt) if isinstance(cnt, int) and not isinstance(cnt, bool) and cnt > 0 else 1))
         qs, ok = summarize_weekly_faqs(mode, weighted)
         return {"questions": qs, "clustered": ok}
 

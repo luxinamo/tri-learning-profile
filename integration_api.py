@@ -16,7 +16,9 @@ import json
 import logging
 import os
 import re
+import threading
 import time
+import unicodedata
 from typing import Any
 
 import httpx
@@ -28,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._:@-]{1,128}$")
 _WEBHOOK_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="lp-webhook")
+_WEBHOOK_SLOTS = threading.BoundedSemaphore(128)
 _ORIGINAL_HTTPX_POST = httpx.post
 
 MAX_CONTEXT_FIELDS = 32
@@ -103,12 +106,21 @@ def validate_external_context_payload(data: dict[str, Any]) -> dict[str, Any]:
         ext_fam = validate_external_id(data["externalFamilyId"], "externalFamilyId")
     name = ""
     if data.get("name") not in (None, ""):
-        if not isinstance(data["name"], str) or not (1 <= len(data["name"].strip()) <= 30):
-            raise ValueError("学生昵称长度需在 1 至 30 字之间。")
-        name = data["name"].strip()
+        if not isinstance(data["name"], str):
+            raise ValueError("学生昵称须为字符串。")
+        cleaned_name = unicodedata.normalize("NFKC", data["name"]).strip()
+        if not (1 <= len(cleaned_name) <= 28) or not cleaned_name.isprintable() or any(
+            unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co") for ch in cleaned_name
+        ):
+            raise ValueError("学生昵称长度需在 1 至 28 字之间。")
+        name = cleaned_name
     phone = ""
     if data.get("phone") not in (None, ""):
-        p = str(data["phone"]).strip()
+        if not isinstance(data["phone"], str):
+            raise ValueError("手机号格式无效。")
+        p = re.sub(r"[\s-]", "", unicodedata.normalize("NFKC", data["phone"]).strip())
+        if p.startswith("+86"):
+            p = p[3:]
         if not re.fullmatch(r"1[3-9][0-9]{9}", p):
             raise ValueError("手机号格式无效。")
         phone = p
@@ -204,14 +216,25 @@ def _deliver_webhook(event: str, payload: dict[str, Any], url: str, secret: str)
             time.sleep(1.5 * (attempt + 1))
 
 
+def _deliver_webhook_guarded(event: str, payload: dict[str, Any], url: str, secret: str) -> None:
+    try:
+        _deliver_webhook(event, payload, url, secret)
+    finally:
+        _WEBHOOK_SLOTS.release()
+
+
 def emit_webhook(event: str, payload: dict[str, Any]) -> bool:
     """Enqueue an asynchronous signed webhook event if `PROFILE_WEBHOOK_URL` is configured."""
     url, secret = webhook_config()
     if not url:
         return False
+    if not _WEBHOOK_SLOTS.acquire(blocking=False):
+        logger.warning("Webhook 投递队列已满，跳过事件 event=%s", event)
+        return False
     try:
-        _WEBHOOK_POOL.submit(_deliver_webhook, event, payload, url, secret)
+        _WEBHOOK_POOL.submit(_deliver_webhook_guarded, event, payload, url, secret)
         return True
     except Exception:
+        _WEBHOOK_SLOTS.release()
         logger.warning("Webhook 投递队列提交失败 event=%s", event, exc_info=True)
         return False

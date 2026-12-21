@@ -134,13 +134,14 @@ def test_fail_closed_defaults_when_third_party_env_unset(isolated_env):
         assert rs.status_code == 200
         assert rs.json() == {}
 
-        # SSO, Integration, and Engine endpoints all fail-closed with 404
+        # SSO, Integration, and Engine endpoints all fail-closed with 404 (even on malformed body/query!)
         assert client.post("/learning-profile/api/sso/exchange", headers=_hdrs(), json={"ticket": "a.b.c"}).status_code == 404
         assert client.get("/learning-profile/integration/v1/records").status_code == 404
-        assert client.put("/learning-profile/integration/v1/students/stu-1/context", json={}).status_code == 404
+        assert client.get("/learning-profile/integration/v1/records?limit=notanint").status_code == 404
+        assert client.put("/learning-profile/integration/v1/students/stu-1/context", content=b"not-json", headers={"Content-Type": "text/plain"}).status_code == 404
         assert client.post("/learning-profile/integration/v1/sessions/revoke", json={"subject": "x"}).status_code == 404
         assert client.get("/learning-profile/engine/v1/meta").status_code == 404
-        assert client.post("/learning-profile/engine/v1/classify", json={"answers": {}}).status_code == 404
+        assert client.post("/learning-profile/engine/v1/classify", content=b"not-json", headers={"Content-Type": "text/plain"}).status_code == 404
         assert client.post("/learning-profile/engine/v1/chat", json={"message": "hi"}).status_code == 404
 
 
@@ -458,13 +459,150 @@ def test_bidirectional_data_webhooks_and_embed_headers(isolated_env, monkeypatch
         assert "13812345678" not in ai_ctx["近两周作业"]  # phone scrubbed
         assert "小宇" not in ai_ctx["近两周作业"]  # child name scrubbed
 
-        # Delete context & delete record fires record.deleted webhook
+        # Delete context clears fields while preserving externalChildId -> owner link!
         r_del_ctx = client.delete(f"/learning-profile/integration/v1/students/{cid}/context", headers=int_hdrs)
-        assert r_del_ctx.status_code == 200 and r_del_ctx.json()["deleted"] is True
+        assert r_del_ctx.status_code == 200 and r_del_ctx.json()["deleted"] is True and r_del_ctx.json()["unlinked"] is False
+        assert client.get(f"/learning-profile/integration/v1/students/{cid}/latest", headers=int_hdrs).status_code == 200
+
+        # Explicit ?unlink=true removes the link row cleanly
+        r_unlink = client.delete(f"/learning-profile/integration/v1/students/{cid}/context?unlink=true", headers=int_hdrs)
+        assert r_unlink.status_code == 200 and r_unlink.json()["unlinked"] is True
 
         r_rem = client.post("/learning-profile/api/remove", headers=_hdrs(p_ctx), json={"id": rec_id})
         assert r_rem.status_code == 200
         assert any(h["headers"]["X-Profile-Event"] == "record.deleted" for h in captured_hooks)
+
+
+def test_audit_regressions_p0_and_p1(isolated_env, monkeypatch):
+    """Regression coverage for every P0 & P1 finding from the 4-subagent independent audit."""
+    sso_sec = "audit-sso-" + secrets.token_hex(12)
+    int_tok = "audit-int-" + secrets.token_hex(12)
+    eng_tok = "audit-eng-" + secrets.token_hex(12)
+    monkeypatch.setenv("PROFILE_AUTH_MODE", "external")
+    monkeypatch.setenv("PROFILE_SSO_SECRET", sso_sec)
+    monkeypatch.setenv("PROFILE_INTEGRATION_TOKEN", int_tok)
+    monkeypatch.setenv("PROFILE_ENGINE_TOKEN", eng_tok)
+    int_hdrs = {"Authorization": f"Bearer {int_tok}"}
+    eng_hdrs = {"Authorization": f"Bearer {eng_tok}"}
+    now = int(time.time())
+
+    with TestClient(lp_app.app, base_url="https://portal.example.com") as client:
+        # P0-1: Phone-less SSO parent later logs in WITH phone -> restart migrate_contacts() MUST NOT crash!
+        t_nophone = auth_bridge.sign_sso_ticket(
+            {"actor": "parent", "sub": "p-upgrade", "name": "乐乐", "externalFamilyId": "fam-up", "externalChildId": "c-up", "iat": now, "exp": now + 180, "jti": "j-up-1"},
+            sso_sec,
+        )
+        assert client.post("/learning-profile/api/sso/exchange", headers=_hdrs(), json={"ticket": t_nophone, "expectedActor": "parent"}).status_code == 200
+
+        t_withphone = auth_bridge.sign_sso_ticket(
+            {"actor": "parent", "sub": "p-upgrade", "name": "乐乐", "phone": "13900139001", "externalFamilyId": "fam-up", "externalChildId": "c-up", "iat": now, "exp": now + 180, "jti": "j-up-2"},
+            sso_sec,
+        )
+        r_p = client.post("/learning-profile/api/sso/exchange", headers=_hdrs(), json={"ticket": t_withphone, "expectedActor": "parent"})
+        assert r_p.status_code == 200
+        p_ctx = r_p.headers["X-Profile-Context"]
+        # Simulate server restart (`initialize()` calls `migrate_contacts()`)
+        lp_app.initialize()
+
+        # P0-3: Parent SSO session IS revocable via /integration/v1/sessions/revoke!
+        r_rev_p = client.post("/learning-profile/integration/v1/sessions/revoke", headers=int_hdrs, json={"subject": "p-upgrade"})
+        assert r_rev_p.status_code == 200 and r_rev_p.json()["revoked"] == 1
+        r_sess_stale = client.get("/learning-profile/api/session?role=parent", headers=_hdrs())
+        assert r_sess_stale.status_code == 401 and r_sess_stale.json().get("externalOnly") is True
+
+        # P1-3: Actor mismatch rejected with 403 BEFORE burning jti!
+        t_staff = auth_bridge.sign_sso_ticket(
+            {"actor": "staff", "sub": "st-mm", "name": "王老师", "permissions": ["records:read"], "iat": now, "exp": now + 180, "jti": "j-mm-1"},
+            sso_sec,
+        )
+        assert client.post("/learning-profile/api/sso/exchange", headers=_hdrs(), json={"ticket": t_staff, "expectedActor": "parent"}).status_code == 403
+        # Same ticket still works on the RIGHT portal!
+        r_ok = client.post("/learning-profile/api/sso/exchange", headers=_hdrs(), json={"ticket": t_staff, "expectedActor": "staff"})
+        assert r_ok.status_code == 200
+        ro_ctx = r_ok.headers["X-Profile-Context"]
+
+        # Re-login parent & submit a record, then verify P1-4 (read-only staff cannot regenerate script)
+        t_p2 = auth_bridge.sign_sso_ticket(
+            {"actor": "parent", "sub": "p-upgrade", "name": "乐乐", "phone": "13900139001", "externalFamilyId": "fam-up", "externalChildId": "c-up", "iat": now, "exp": now + 180, "jti": "j-up-3"},
+            sso_sec,
+        )
+        r_p2 = client.post("/learning-profile/api/sso/exchange", headers=_hdrs(), json={"ticket": t_p2, "expectedActor": "parent"})
+        p2_ctx = r_p2.headers["X-Profile-Context"]
+        r_sub = client.post("/learning-profile/api/submit", headers=_hdrs(p2_ctx), json={"answers": _valid_answers(), "files": [], "verified": [], "requestId": "req-audit-00112233"})
+        assert r_sub.status_code == 200
+        rec_id = r_sub.json()["id"]
+
+        # Read-only staff (no chat:use) gets 403 on fresh/regenerated /api/script
+        r_scr_ro = client.post("/learning-profile/api/script", headers=_hdrs(ro_ctx), json={"teacher": True, "externalChildId": "c-up", "id": rec_id, "regenerate": True})
+        assert r_scr_ro.status_code == 403
+
+        # P1-2: Pre-pushed context with phone+name auto-links on subsequent login
+        assert client.put(
+            "/learning-profile/integration/v1/students/c-pre-link/context",
+            headers=int_hdrs,
+            json={"name": "豆豆", "phone": "138 0013 8899", "externalFamilyId": "fam-pre", "displayFields": {"校区": "西城"}},
+        ).json()["linked"] is False
+        t_pre = auth_bridge.sign_sso_ticket(
+            {"actor": "parent", "sub": "p-pre", "name": "豆豆", "phone": "13800138899", "iat": now, "exp": now + 180, "jti": "j-pre-1"},
+            sso_sec,
+        )
+        assert client.post("/learning-profile/api/sso/exchange", headers=_hdrs(), json={"ticket": t_pre, "expectedActor": "parent"}).status_code == 200
+        assert client.get("/learning-profile/integration/v1/students/c-pre-link/context", headers=int_hdrs).json()["linked"] is True
+
+        # P1-7 & P1-8: /engine/v1/classify malformed legacy answers -> 422 (never 500!), /engine/v1/chat scrubs studentRecord.name, /faq-summarize scrubs phones
+        assert client.post("/learning-profile/engine/v1/classify", headers=eng_hdrs, json={"answers": {}, "validate": False}).status_code == 422
+        assert client.post("/learning-profile/engine/v1/student-script", headers=eng_hdrs, json={"record": {"answers": {}}}).status_code == 422
+        assert client.post("/learning-profile/engine/v1/classify", headers=eng_hdrs, json={"answers": _valid_answers(), "verifiedReports": ["bad"]}).status_code == 422
+        assert client.post("/learning-profile/engine/v1/classify", headers=eng_hdrs, json={"answers": _valid_answers(), "overrides": {"ROLE:ADHD": 123}}).status_code == 422
+
+        captured_prompts: list[str] = []
+        monkeypatch.setattr(
+            chat_ai,
+            "_call_chat_model",
+            lambda msgs, **kw: (captured_prompts.append(json.dumps(msgs, ensure_ascii=False)), "建议每次任务拆成十分钟。")[1],
+        )
+        r_echat = client.post(
+            "/learning-profile/engine/v1/chat",
+            headers=eng_hdrs,
+            json={
+                "message": "林小宇 13812345678 坐不住怎么办？",
+                "studentRecord": {"name": "林小宇", "answers": _valid_answers(), "result": {"types": ["ADHD"]}},
+                "externalAiContext": {"反馈": "林小宇妈妈 13812345678 说写作业走神"},
+            },
+        )
+        assert r_echat.status_code == 200
+        assert "林小宇" not in captured_prompts[0]
+        assert "13812345678" not in captured_prompts[0]
+
+        captured_faq: list = []
+        monkeypatch.setattr(
+            chat_ai,
+            "_call_faq_model",
+            lambda mode, weighted: (captured_faq.append(weighted), ["问1", "问2", "问3"])[1],
+        )
+        r_efaq = client.post(
+            "/learning-profile/engine/v1/faq-summarize",
+            headers=eng_hdrs,
+            json={"mode": "general", "questions": ["帮查 13812345678 情况", "注意力怎么练", "规则依赖怎么办"]},
+        )
+        assert r_efaq.status_code == 200
+        assert "13812345678" not in json.dumps(captured_faq, ensure_ascii=False)
+
+        # P2-4: English-prefixed field validation errors are NOT masked to generic detail
+        r_bad_scope = client.get("/learning-profile/integration/v1/records?scope=invalid", headers=int_hdrs)
+        assert r_bad_scope.status_code == 422 and "scope" in r_bad_scope.json()["detail"]
+
+        # P1-2 / P2-5: Simulation record skipped in /latest AND never produces empty page in /records!
+        with lp_app.db() as c:
+            own = c.execute("SELECT owner FROM external_links WHERE external_child_id='c-up'").fetchone()["owner"]
+            sim_payload = {"answers": _valid_answers(), "files": [], "result": {"types": ["ADHD"]}, "simulation": True}
+            c.execute("INSERT INTO records VALUES(?,?,?,?)", ("sim-rec-999", own, now + 50, lp_app.seal(sim_payload)))
+        r_lat = client.get("/learning-profile/integration/v1/students/c-up/latest", headers=int_hdrs)
+        assert r_lat.status_code == 200 and r_lat.json()["record"]["recordId"] == rec_id
+        assert all(h["id"] != "sim-rec-999" for h in r_lat.json()["history"])
+        r_pg = client.get("/learning-profile/integration/v1/records?limit=1&order=desc", headers=int_hdrs)
+        assert r_pg.status_code == 200 and r_pg.json()["count"] == 1 and r_pg.json()["items"][0]["recordId"] == rec_id
+        assert r_pg.json()["hasMore"] is False
 
 
 # ---------------------------------------------------------------------------

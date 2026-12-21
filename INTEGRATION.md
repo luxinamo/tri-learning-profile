@@ -34,10 +34,11 @@
 
 ## 一、环境变量清单（纯配置切换，零改代码）
 
-全部敏感密钥支持三种注入方式（优先级由高到低）：
-1. `*_FILE` 环境变量指向权限 `0600` 的纯文本文件（推荐）；
-2. `systemd` `LoadCredential=` 注入 `$CREDENTIALS_DIRECTORY/<凭据名>`；
-3. 同名内联环境变量（便于容器/K8s Secret 注入）。
+- **基础密钥（`PROFILE_KEY_FILE`、`DEEPSEEK_API_KEY_FILE`）**：仅支持从权限 `0600` 的纯文本文件或 `systemd` `LoadCredential=`（`$CREDENTIALS_DIRECTORY/<凭据名>`）读取，不接受明文内联环境变量，以降低进程环境泄漏风险。
+- **第三方集成密钥（`PROFILE_SSO_SECRET*`、`PROFILE_INTEGRATION_TOKEN*`、`PROFILE_ENGINE_TOKEN*`、`PROFILE_WEBHOOK_SECRET*`）**：支持三种注入方式（优先级由高到低）：
+  1. `*_FILE` 环境变量指向权限 `0600` 的纯文本文件（推荐）；
+  2. `systemd` `LoadCredential=` 注入 `$CREDENTIALS_DIRECTORY/<凭据名>`；
+  3. 同名内联环境变量（便于容器/K8s Secret 注入）。
 
 | 环境变量 | 凭据回退文件名 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -116,11 +117,11 @@ location /learning-profile/ {
 }
 ```
 - 权限原子：
-  - `records:read`：查看评测记录、分型说明、话术清单与家长视图（后台员工必含）。
-  - `chat:use`：使用 AI 分型沟通助手（不含时前端自动隐藏右下角悬浮入口，接口返回 403）。
+  - `records:read`：查看评测记录、已缓存的专项解读、分型说明、话术清单与家长视图（后台员工必含）。
+  - `chat:use`：使用 AI 分型沟通助手，以及触发/重新生成本生专项解读（不含时前端自动隐藏右下角悬浮入口与「重新生成」按钮，接口返回 `403`）。
   - `speeches:edit`：管理员权限，可在线修改与回退任意话术及分型说明。
 - 也可传简写 `"role": "staff"`（等价 `records:read` + `chat:use`）或 `"role": "admin"`（全部三项权限）。
-- **安全约束**：`jti` 一次消费即作废（服务端原子防重放）；单张票据 `exp - iat <= 600` 秒；外部 SSO 员工严格按 `permissions` 鉴权，不与内置管理员姓名表混用。
+- **安全约束**：`jti` 一次消费即作废（服务端原子防重放）；单张票据 `exp - iat <= 600` 秒；外部 SSO 员工严格按 `permissions` 鉴权，不与内置管理员姓名表混用；`POST /learning-profile/api/sso/exchange` 需携带浏览器同源校验头 `Origin: <PROFILE_ORIGIN>` 与 `X-Profile: 1`，请求体为 `{"ticket": "<JWT>", "expectedActor": "parent"|"staff"}`（身份与入口不匹配时返回 `403` 且不签发 Cookie），成功时返回响应头 `X-Profile-Context` 并写入 `HttpOnly` 会话 Cookie。
 
 ### 3.2 签发票据代码示例（零第三方库依赖）
 
@@ -148,9 +149,9 @@ function signProfileTicket(payload, secret) {
 }
 ```
 
-### 3.3 员工离职 / 权限变更即时生效
+### 3.3 员工离职 / 家长停用 / 权限变更即时生效
 
-当你们后台取消某位员工权限或将其停用时，调用：
+当你们后台取消某位员工权限或停用某位家长/员工账号时，调用：
 ```http
 POST /learning-profile/integration/v1/sessions/revoke
 Authorization: Bearer <PROFILE_INTEGRATION_TOKEN>
@@ -158,7 +159,7 @@ Content-Type: application/json
 
 {"subject": "staff_204"}
 ```
-支持批量 `{"subjects": ["staff_204", "staff_205"]}`。调用后对应会话立刻失效，下次请求立即返回 `401`。
+支持批量 `{"subjects": ["staff_204", "user_90012"]}`（同时支持注销员工与家长 SSO 会话）。调用后对应会话立刻失效，下次请求立即返回 `401`。
 
 ---
 
@@ -191,7 +192,7 @@ Content-Type: application/json
 - **严格隐私分区**：
   - `displayFields` + `tags`：仅展示在后台教师端的「外部档案补充」卡片中，**绝不发送给 DeepSeek**。
   - `aiFields`：仅在后台老师使用 AI 分型助手针对该生提问时，经内置 PII 脱敏（去除手机号/昵称/出生日期）后作为补充背景注入模型。
-- 同步提供 `GET`（查询绑定状态与内容）与 `DELETE`（清除外部补充档案）。
+- 同步提供 `GET`（查询绑定状态与内容）与 `DELETE`（默认仅清空外部补充字段而保留 `externalChildId` 与学生的绑定关系，不影响 `/latest` 与 `/records` 查询；如需彻底解绑可附带 `?unlink=true`）。
 
 ### 4.2 向其他系统拉取本程序数据（出站）
 
@@ -218,9 +219,24 @@ Content-Type: application/json
 - `script.generated`：教师端首次生成并缓存本生专属话术。
 - `record.deleted`：评测记录被删除。
 
+**外层 JSON 信封结构：**
+```json
+{
+  "event": "assessment.submitted",
+  "timestamp": 1766300000,
+  "data": {
+    "recordId": "...",
+    "externalChildId": "child_501",
+    "externalFamilyId": "fam_90012",
+    "types": ["ADHD"],
+    "primaryType": "ADHD"
+  }
+}
+```
+
 **请求头与验签规则：**
 - `X-Profile-Event`：事件名
-- `X-Profile-Timestamp`：Unix 秒级时间戳
+- `X-Profile-Timestamp`：Unix 秒级时间戳（建议接收端校验与当前时间差不超过 300 秒以防重放）
 - `X-Profile-Signature`：`sha256=` + `HMAC_SHA256(secret, f"{timestamp}." + raw_body)`
 
 ---
@@ -247,7 +263,8 @@ Content-Type: application/json
 ```js
 const iframe = document.getElementById('profile-frame');
 
-// 1. 监听子页面发出的事件（高度自适应 / 提交完成 / 会话过期 / 关闭）
+// 建议：教师后台/AI 聊天/话术编辑弹窗推荐使用固定视口高度（如 height: 85vh 或 100%）让 iframe 内部滚动；
+// 家长结果页或只读详情页可按需启用下方 resize 自适应高度。
 window.addEventListener('message', (e) => {
   if (e.origin !== location.origin) return;
   const msg = e.data;
@@ -285,8 +302,8 @@ iframe.contentWindow.postMessage({
 | `/learning-profile/engine/v1/classify` | `POST` | 传入 `{answers, verifiedReports?, works?}`，执行六步本地确定性分型，返回 `result`、`parentCards`、`teacherRoles`、`typeScripts`、`twicePair` |
 | `/learning-profile/engine/v1/extract/report` | `POST` | 传入 `{filename, dataBase64, scale?}`，在隔离沙箱子进程离线 OCR + 提取韦氏主指数与医院诊断结论 |
 | `/learning-profile/engine/v1/extract/artwork` | `POST` | 传入 `{filename, dataBase64, consent?}`，沙箱提取作品页并调用视觉模型输出结构复杂度、细节丰富度与特征 |
-| `/learning-profile/engine/v1/student-script` | `POST` | 传入 `{record}`，按内置四档标签映射与聚合打包规则调用 DeepSeek 产出高确信度逐生专属话术 |
-| `/learning-profile/engine/v1/chat` | `POST` | 传入 `{message, images?, history?, studentRecord?, externalAiContext?}`，调用内置话术库 + `chat_humanizer`（≤300 字纯自然段、零列表、去 AI 味、支持诊断/聊天截图）返回 `{reply, paragraphs}` |
+| `/learning-profile/engine/v1/student-script` | `POST` | 传入 `{record, overrides?, useOverrides?}`（需 `four-v2` 且 `accept: true`，否则返回 `supported: false`），按内置四档标签映射与并发信号量调用 DeepSeek 产出高确信度逐生专属话术，自动叠加实例管理员修订 |
+| `/learning-profile/engine/v1/chat` | `POST` | 传入 `{message, images?, history?, studentRecord?, scrubNames?, externalAiContext?}`，自动对手机号、姓名/昵称与出生日期脱敏，调用内置话术库 + `chat_humanizer`（≤300 字纯自然段、零列表、去 AI 味、支持诊断/聊天截图）返回 `{reply, paragraphs}` |
 | `/learning-profile/engine/v1/humanize` | `POST` | 传入 `{text, maxChars?}`，独立复用去 AI 味与分段清洗规则 |
 | `/learning-profile/engine/v1/faq-summarize` | `POST` | 传入 `{mode: "general"|"student", questions: [...]}`，按内置规则聚类出 Top 3 常见问题 |
 
