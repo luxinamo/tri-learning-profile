@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 from advice import MODEL, _http_client, credential, unique_fields
 from profile_review import project_archive
-from roles import ROLES
+from roles import ROLES, order_types_for_display
 from speech_guard import EVAL_SYSTEM_PROMPT, permits_script, validate_batch
 from rules import (
     A,
@@ -470,7 +470,7 @@ def match_tags(record: dict[str, Any]) -> dict[str, Any] | None:
     scores = answers.get("scores", {})
     detail = answers.get("detail", {})
     result = record.get("result", {})
-    types = [t for t in result.get("types", ()) if t in TYPE_SCRIPTS]
+    types = [t for t in order_types_for_display(result, record) if t in TYPE_SCRIPTS]
 
     # tag_id -> {"highlighted": bool, "signals": list[str]}
     matched: dict[str, dict[str, Any]] = {}
@@ -887,9 +887,10 @@ def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> di
     if student_stage != "stage:preschool" and "math" in answers and quiz_level(answers):
         levels.append("课堂小测" + answers["quiz"])
     levels.extend("期望" + goal for goal in answers.get("goals", ()))
+    ordered_types = order_types_for_display(result, record)
     levels.extend(
         f"第{i}方向为{ROLES[v][0] if v in ROLES else v}"
-        for i, v in enumerate(result.get("types", ()), 1)
+        for i, v in enumerate(ordered_types, 1)
         if v in TYPE_SCRIPTS
     )
     for key in sorted(CURRENT):
@@ -912,7 +913,7 @@ def build_student_profile(record: dict[str, Any], answers: dict[str, Any]) -> di
         },
         "分型结果": {
             "匹配分型（主到次）": [
-                ROLES[v][0] if v in ROLES else v for v in result.get("types", ())
+                ROLES[v][0] if v in ROLES else v for v in ordered_types
             ],
             "项目反差": dict(result.get("patterns") or {}),
         },

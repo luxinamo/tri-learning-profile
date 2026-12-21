@@ -2,6 +2,7 @@
 
 import re
 from rules import A, E, B, S, R, G, FLAGS, ADHD_DX, DELAY_DX, BORDERLINE_DX
+from strategy import complete as wisc_complete
 
 ROLES = {
     A: (
@@ -86,12 +87,14 @@ def type_confidence(kind, result, record=None):
             or _has_support_other(steps, A, ("attentionDiagnosis", "attentionProblem"))
         ):
             return 3
+        if record is None or not scores:
+            return 2
         focus_hi = max(
             (v for k in ("focus", "focusLife") if isinstance((v := scores.get(k)), (int, float))),
             default=0,
         )
         is_four = answers.get("scale") in ("four-v1", "four-v2")
-        if (is_four and focus_hi >= 4) or (not is_four and focus_hi >= 8):
+        if (is_four and focus_hi >= 3) or (not is_four and focus_hi >= 6):
             return 2
         return 1
 
@@ -111,23 +114,32 @@ def type_confidence(kind, result, record=None):
         return 2
 
     if kind == E:
-        if _has_support_other(steps, E, ("report", "extracted")) or any(
-            len(rep.get("indices") or {}) >= 2
-            and max((rep.get("indices") or {}).values()) - min((rep.get("indices") or {}).values()) >= 20
-            for rep in verified
+        if (
+            steps.get("ability") == "verified"
+            or _has_support_other(steps, E, ("verified", "report", "extracted"))
+            or any(
+                len(rep.get("indices") or {}) >= 2
+                and max((rep.get("indices") or {}).values()) - min((rep.get("indices") or {}).values()) >= 20
+                for rep in verified
+            )
         ):
             return 3
         return 2
 
     if kind == B:
-        if _has_support_other(steps, B, ("report", "extracted")) or any(
-            len(rep.get("indices") or {}) >= 4
-            and max((rep.get("indices") or {}).values()) < 100
-            and sum((rep.get("indices") or {}).values()) / len(rep["indices"]) < 90
-            for rep in verified
+        if (
+            steps.get("ability") == "verified"
+            or _has_support_other(steps, B, ("verified", "report", "extracted"))
+            or any(
+                wisc_complete(rep.get("indices") or {})
+                and max((rep.get("indices") or {}).values()) < 100
+                and sum((rep.get("indices") or {}).values()) / len(rep["indices"]) < 90
+                for rep in verified
+            )
+            or BORDERLINE_DX in report_flags
+            or DELAY_DX in report_flags
+            or "发育迟缓" in diagnoses
         ):
-            return 3
-        if BORDERLINE_DX in report_flags or DELAY_DX in report_flags:
             return 3
         return 2
 

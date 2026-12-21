@@ -16,7 +16,7 @@
 | **逐生专属话术 AI 解读** | `speech_gen.py`、`speech_guard.py` | 是（支持自定义模型回调） | 按四档量表自动映射标签、静态前缀聚合打包、无损校验并 100% 挂载原文段落 |
 | **离线材料提取与作品读图** | `extract.py`、`advice.py` | 报告提取离线；作品读图需视觉模型 | PDF/Word/图片/ZIP 隔离提取韦氏主指数与医院诊断结论；作品结构/细节视觉解析 |
 | **完整 Web 前后端** | `app.py`、`static/`（含 `motion.js` 7 组 Three.js 动效） | 可选（无 Key 时离线部分全可用） | 独立部署，或经同域反代 / BFF 把部分接口或动效接入其他前端 |
-| **策略规范与工程 Skill** | `问卷选项与分型.md`、`分型方法与特征.md`、`.agents/skills/learning-profile-replay/` | 否 | 迁移给其他团队或 AI Coding Agent，用于规则迭代、提示词审定与无回归复核 |
+| **策略规范与工程 Skill** | `问卷选项与分型.md`、`分型方法与特征.md`、`chat_humanizer.py`、`.agents/skills/learning-profile-replay/`、`.agents/skills/chat-humanizer/` | 否（`chat_humanizer.py` 随线上运行） | 迁移给其他团队或 AI Coding Agent，用于规则迭代、去 AI 味沟通写作、提示词审定与无回归复核 |
 
 ---
 
@@ -345,6 +345,7 @@ hydrated = hydrate_script(script)
 仓库自带标准化 Agent Skill：
 - 主指令：[`.agents/skills/learning-profile-replay/SKILL.md`](.agents/skills/learning-profile-replay/SKILL.md)
 - 历史对照参考：[`.agents/skills/learning-profile-replay/references/历史盲测.md`](.agents/skills/learning-profile-replay/references/历史盲测.md)
+- 沟通去 AI 味 Skill：[`.agents/skills/chat-humanizer/SKILL.md`](.agents/skills/chat-humanizer/SKILL.md)（运行时同步由 [chat_humanizer.py](chat_humanizer.py) 注入）
 
 **该 Skill 的核心作用**：
 - 在调整分型规则（`rules.py` / `profile_review.py` / `evidence.py`）、升级大模型版本（如切换新 DeepSeek 或其他模型）或迭代话术提示词（`speech_guard.py` / `advice.py`）时，提供标准化回归审定流程。

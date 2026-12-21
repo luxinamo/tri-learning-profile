@@ -87,7 +87,25 @@ const chatState={
   pendingImages:[],
   sending:false,
   lastUserPrompt:'',
+  abortCtrl:null,
+  reqSeq:0,
 };
+const isDesktopPointer=()=>typeof window.matchMedia==='function'&&window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+function abortChatRequest(){
+  chatState.reqSeq+=1;
+  if(chatState.abortCtrl){try{chatState.abortCtrl.abort()}catch{}chatState.abortCtrl=null}
+  chatState.sending=false;
+}
+function resetChatState(){
+  abortChatRequest();
+  chatState.open=false;
+  chatState.origin=null;
+  chatState.contextKey='';
+  chatState.student=null;
+  chatState.messages=[];
+  chatState.pendingImages=[];
+  chatState.lastUserPrompt='';
+}
 const backIconBtn=(act,label,cls='heroBackIcon',value='')=>`<button type="button" class="${cls}" data-action="${act}"${value?` data-value="${esc(value)}"`:''} aria-label="${esc(label)}" title="${esc(label)}">${BACK_ICON}</button>`;
 function navStateUrl(st){
   const b=baseHref();
@@ -254,6 +272,8 @@ function stopActivity(){
 function syncChatFab(){
   if(!staff)return;
   let fab=$('#aiChatFab');
+  const show=Boolean(staff&&user&&!chatState.open);
+  if(!user){if(fab)fab.remove();return}
   if(!fab){
     fab=document.createElement('button');
     fab.type='button';
@@ -263,10 +283,9 @@ function syncChatFab(){
     fab.hidden=true;
     document.body.append(fab);
   }
-  const show=Boolean(staff&&user&&!chatState.open);
   fab.hidden=!show;
   if(!show)return;
-  const onStudent=Boolean(current&&($('.teacherRecord')||current.familyPreview));
+  const onStudent=Boolean(current&&($('.teacherRecord')||$('[data-family-preview="1"]')));
   fab.classList.toggle('hasStudent',onStudent);
   const label=onStudent?`问分型助手（针对${current.name}）`:'打开分型沟通助手';
   fab.setAttribute('aria-label',label);
@@ -277,16 +296,17 @@ function draw(html){
   onLeave?.();onLeave=null;
   stopMotion?.();stopMotion=null;
   const isChat=html.includes('class="chatPage"');
+  const isFamilyPreview=html.includes('data-family-preview="1"');
   chatState.open=isChat;
-  $('header').hidden=!user;
+  $('header').hidden=!user||isChat;
   main.classList.toggle('landing',!user);
   main.classList.toggle('teacherShell',Boolean(staff&&user&&!isChat));
-  if(staff&&user&&current?.familyPreview&&!isChat){
+  if(staff&&user&&isFamilyPreview&&!isChat){
     nav.innerHTML=button('← 返回列表','closeFamily');
     acct.innerHTML=button('退出','exit','signout');
-  }else if(user){
+  }else if(user&&!isChat){
     nav.innerHTML=staff?button('查记录','home')+button('分型说明','guide')+button('话术清单','speeches')+`<a href="${familyURL}" data-action="share">分享家长页面</a>`:'';
-    const acctLabel=!staff&&started?(surveyNickname.trim()||'新孩子评测'):user;
+    const acctLabel=!staff?(started?(surveyNickname.trim()||'新孩子评测'):(activeChildName||user)):user;
     acct.innerHTML=`<span class="name">${esc(acctLabel)}</span>`+button('退出','exit','signout');
   }else{
     nav.innerHTML='';acct.innerHTML='';
@@ -322,8 +342,8 @@ async function api(url,data={},blob=false,signal){
     if(err.needPassword)error.needPassword=true;
     if(err.badPassword)error.badPassword=true;
     if(!authenticating&&(r.status===401||(staff&&[403,409].includes(r.status)))){
-      closeActiveDialog();stopScriptJob();stopActivity();
-      user='';isAdmin=false;contextToken='';current=null;started=false;answers=null;files=[];phone='';historyRows=[];familyChildren=[];activeChildName='';surveyNickname='';surveyMode='current';catalogData=null;voteState.clear();paraMeta.clear();speechFilter.tags.clear();returnPage=null;navKey='';login();
+      closeActiveDialog();stopScriptJob();stopActivity();resetChatState();
+      user='';isAdmin=false;contextToken='';current=null;previewOrigin=null;started=false;answers=null;files=[];phone='';historyRows=[];familyChildren=[];activeChildName='';surveyNickname='';surveyMode='current';catalogData=null;voteState.clear();paraMeta.clear();speechFilter.tags.clear();returnPage=null;navKey='';login();
       if(staff)showLoginError(error)
     }
     throw error;
@@ -584,6 +604,16 @@ function syncSpeechTextAcrossData(pid,text,edited){
   if(current?.studentScript?.items){
     for(const item of current.studentScript.items)patch(item.paragraphs);
   }
+  if(pid.startsWith('ROLE:')&&current?.roles?.length){
+    const rKind=pid.slice(5);
+    const rName=roleNames[rKind]||rKind;
+    const parts=String(text||'').split(/\n\s*\n+/).map(s=>s.trim()).filter(Boolean);
+    const story=parts.length>1?parts.slice(0,-1).join('\n\n'):(parts[0]||'');
+    const practice=parts.length>1?parts.at(-1):'';
+    for(const role of current.roles){
+      if(role.name===rName){role.story=story;role.practice=practice}
+    }
+  }
 }
 function syncSpeechTextDom(pid,text,edited){
   syncSpeechTextAcrossData(pid,text,edited);
@@ -718,6 +748,16 @@ function syncVoteAcrossData(pid,stats){
   if(current?.studentScript?.items){
     for(const item of current.studentScript.items)patch(item.paragraphs);
   }
+  if(pid.startsWith('ROLE:')&&current?.roles?.length){
+    const rKind=pid.slice(5);
+    const rName=roleNames[rKind]||rKind;
+    const parts=String(text||'').split(/\n\s*\n+/).map(s=>s.trim()).filter(Boolean);
+    const story=parts.length>1?parts.slice(0,-1).join('\n\n'):(parts[0]||'');
+    const practice=parts.length>1?parts.at(-1):'';
+    for(const role of current.roles){
+      if(role.name===rName){role.story=story;role.practice=practice}
+    }
+  }
 }
 function syncVoteDom(pid,stats){
   syncVoteAcrossData(pid,stats);
@@ -809,6 +849,7 @@ function renderTypeScriptBlock(ts,{showTitle=false}={}){
   </div>`;
 }
 async function openGuide(){
+  current=null;previewOrigin=null;
   const list=await api('guide');
   if(!staff||!user)return;
   for(const r of list){
@@ -994,6 +1035,7 @@ function renderSpeechList(){
 }
 async function openSpeeches(){
   if(!staff||!user)return;
+  current=null;previewOrigin=null;
   catalogData=await api('speeches');
   if(!staff||!user)return;
   for(const e of catalogData.entries)for(const p of e.paragraphs)rememberVote(p);
@@ -1379,13 +1421,13 @@ async function openFamilyView(id){
   if(!c.familyPreview)throw Error('请刷新后重新打开家长视图。');
   previewOrigin=origin;
   current=c;
-  draw(`<section class="family">
+  draw(`<section class="family" data-family-preview="1">
     <div class="heroBand familyStage"><div class="wrap">
       <div class="line heroHead"><div class="recordNameGroup">${backIconBtn('closeFamily','返回列表','heroBackIcon')}<h1>${esc(c.name)}</h1></div><span class="heroTag">家长视图预览</span></div>
       ${portraits(c.roles,true,{parentTip:true})}
     </div></div></section>`);
   navSync({view:'familyView',id});
-  $('#nav [data-action=closeFamily]').focus({preventScroll:true})
+  $('#nav [data-action=closeFamily]')?.focus({preventScroll:true})
 }
 async function closeFamilyView(){
   const origin=previewOrigin;
@@ -2028,6 +2070,7 @@ async function search(value,restoreId){
   if(clr)clr.hidden=!value;
   const turn=++searchRun, panel=$('#rows'), badge=$('#rosterCount');
   phone=value;historyRows=[];panel.textContent=value?'正在查找…':'正在读取最近评测…';
+  if(!navPop&&panel.isConnected)navSync({view:'home',phone:value},{replace:true});
   if(badge){badge.classList.remove('daily');badge.textContent=value?'正在查找…':'正在读取…'}
   try{
     const res=await api('history',{teacher:true,...queryScope(value)});
@@ -2094,12 +2137,13 @@ function captureChatOrigin(){
       },
     };
   }
-  if(current?.familyPreview&&$('.family')){
+  if(current?.familyPreview&&$('[data-family-preview="1"]')){
+    const hit=historyRows.find(r=>r.id===current.id);
     return {
       view:'familyView',id:current.id,label:`${current.name}（家长视图）`,
       student:{
-        recordId:current.id,name:current.name,grade:current.answers?.grade||'',
-        types:[],twicePair:null,source:'page',
+        recordId:current.id,name:current.name,grade:current.answers?.grade||hit?.grade||'',
+        types:hit?.types||[],twicePair:hit?.twicePair||null,source:'page',
       },
     };
   }
@@ -2107,32 +2151,28 @@ function captureChatOrigin(){
   if($('.speechCatalog'))return {view:'speeches',label:'话术清单',student:null};
   return {view:'home',phone,label:'评测记录',student:null};
 }
-function formatChatReply(text){
-  const lines=String(text||'').replace(/\r\n/g,'\n').split('\n');
-  const inline=s=>esc(s).replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>');
-  const out=[];
-  let para=[],list=[],listTag='';
-  const flushPara=()=>{if(para.length){out.push(`<p>${para.map(inline).join('<br>')}</p>`);para=[]}};
-  const flushList=()=>{if(list.length){out.push(`<${listTag}>${list.map(it=>`<li>${inline(it)}</li>`).join('')}</${listTag}>`);list=[];listTag=''}};
-  for(const raw of lines){
-    const line=raw.trim();
-    if(!line){flushPara();flushList();continue}
-    const h=line.match(/^#{1,4}\s+(.+)$/);
-    if(h){flushPara();flushList();out.push(`<h4>${inline(h[1])}</h4>`);continue}
-    const ul=line.match(/^[-*·•]\s+(.+)$/);
-    if(ul){flushPara();if(listTag&&listTag!=='ul')flushList();listTag='ul';list.push(ul[1]);continue}
-    const ol=line.match(/^\d+[.、]\s+(.+)$/);
-    if(ol){flushPara();if(listTag&&listTag!=='ol')flushList();listTag='ol';list.push(ol[1]);continue}
-    flushList();para.push(line);
+function splitChatParagraphs(text){
+  const norm=String(text||'').replace(/\r\n/g,'\n').trim();
+  if(!norm)return [];
+  const blocks=norm.split(/\n\s*\n+/).map(b=>b.replace(/\n+/g,'').trim()).filter(Boolean);
+  return blocks.length?blocks:[norm];
+}
+function renderChatReplyHtml(m,msgIdx){
+  const paras=splitChatParagraphs(m.text);
+  if(m.error||m.candidates?.length||!paras.length){
+    return `<div class="chatReplyBody">${paras.map(p=>`<p>${esc(p)}</p>`).join('')||`<p>${esc(m.text||'')}</p>`}</div>`;
   }
-  flushPara();flushList();
-  return out.join('')||`<p>${esc(text||'')}</p>`;
+  return `<div class="chatParaList">${paras.map((p,pi)=>`<div class="chatReplyPara">
+    <p>${esc(p)}</p>
+    <div class="chatParaBar"><button type="button" class="voteBtn chatParaCopy" data-action="chatCopyPara" data-msg="${msgIdx}" data-para="${pi}" aria-label="复制第 ${pi+1} 段">${COPY_ICON}<span>复制</span></button></div>
+  </div>`).join('')}</div>`;
 }
 async function prepareChatImage(file){
   if(!file||file.size>8*1024*1024)throw Error('单张图片不能超过 8 MB。');
   if(!file.size)throw Error('图片为空，请重新选择。');
+  let bmp=null;
   try{
-    const bmp=await createImageBitmap(file);
+    bmp=await createImageBitmap(file);
     const maxSide=1600;
     const scale=Math.min(1,maxSide/Math.max(bmp.width,bmp.height));
     const w=Math.max(1,Math.round(bmp.width*scale)),h=Math.max(1,Math.round(bmp.height*scale));
@@ -2142,7 +2182,6 @@ async function prepareChatImage(file){
     ctx.fillStyle='#ffffff';
     ctx.fillRect(0,0,w,h);
     ctx.drawImage(bmp,0,0,w,h);
-    bmp.close?.();
     return {dataUrl:canvas.toDataURL('image/jpeg',0.86),name:file.name||'粘贴截图.jpg'};
   }catch{
     const dataUrl=await new Promise((resolve,reject)=>{
@@ -2152,6 +2191,8 @@ async function prepareChatImage(file){
       reader.readAsDataURL(file);
     });
     return {dataUrl,name:file.name||'粘贴图片'};
+  }finally{
+    bmp?.close?.();
   }
 }
 async function addChatFiles(fileList){
@@ -2161,6 +2202,7 @@ async function addChatFiles(fileList){
     if(chatState.pendingImages.length>=4){message('单次最多附带 4 张图片。',true);break}
     try{
       const item=await prepareChatImage(f);
+      if(chatState.pendingImages.length>=4){message('单次最多附带 4 张图片。',true);break}
       chatState.pendingImages.push(item);
     }catch(e){
       message(e.message||'图片处理失败。',true);
@@ -2175,7 +2217,7 @@ function paintChatPending(){
   host.innerHTML=chatState.pendingImages.map((im,i)=>`<div class="chatThumb">
     ${im.dataUrl.startsWith('data:image/heic')||im.dataUrl.startsWith('data:image/tiff')
       ?`<span class="chatThumbAlt">${esc(im.name.slice(0,12))}</span>`
-      :`<img src="${im.dataUrl}" alt="${esc(im.name)}">`}
+      :`<img src="${esc(im.dataUrl)}" alt="${esc(im.name)}">`}
     <button type="button" class="chatThumbDel" data-action="chatRemoveImg" data-value="${i}" aria-label="移除图片">×</button>
   </div>`).join('');
   updateChatSendState();
@@ -2188,14 +2230,14 @@ function updateChatSendState(){
 function chatContextBadgeHtml(){
   const st=chatState.student;
   if(!st){
-    return `<span class="chatCtxPill">通用模式 · 发 11 位手机号可查单生</span>`;
+    return `<span class="chatCtxPill"><span>通用模式 · 发 11 位手机号可查单生</span></span>`;
   }
   const typeTxt=st.types?.length?st.types.map(t=>typeLabel(t,st.twicePair)).join(' / '):'';
   const meta=[st.grade,st.phoneMasked,typeTxt].filter(Boolean).join(' · ');
-  return `<span class="chatCtxPill isStudent"><i aria-hidden="true"></i><b>当前学生：${esc(st.name)}</b>${meta?`<span>${esc(meta)}</span>`:''}</span>
-    <button type="button" class="heroBtnGhost chatSmallBtn" data-action="chatClearStudent">切回通用</button>`;
+  return `<span class="chatCtxPill isStudent"><i aria-hidden="true"></i><b>${esc(st.name)}</b>${meta?`<span class="chatCtxMeta">${esc(meta)}</span>`:''}</span>
+    <button type="button" class="chatMiniBtn" data-action="chatClearStudent">切回通用</button>`;
 }
-function paintChatStream(){
+function paintChatStream({scrollMode='none'}={}){
   const stream=$('#chatStream'),ctxHost=$('#chatCtxHost');
   if(ctxHost)ctxHost.innerHTML=chatContextBadgeHtml();
   if(!stream)return;
@@ -2203,10 +2245,9 @@ function paintChatStream(){
     const st=chatState.student;
     const quicks=st?QUICK_STUDENT:QUICK_GENERAL;
     const intro=st
-      ?`已读取「${st.name}」的原始评测记录。只回答学习分型、家长沟通话术和文字/诊断/聊天截图解读，我会用最直白的大白话为您解答。`
-      :'只回答学习分型、家长沟通话术，支持直接粘贴医院评估/韦氏报告或家长聊天截图帮您解读。如需问具体孩子，直接发家长 11 位手机号即可（不要只发昵称）。';
+      ?`已读取「${st.name}」的原始评测记录，可继续追问分型、家长沟通或直接发诊断/聊天截图。`
+      :'只回答学习分型、家长沟通和诊断/聊天截图解读；查具体孩子请直接发家长 11 位手机号。';
     stream.innerHTML=`<div class="chatWelcome">
-      <div class="chatWelcomeIcon" aria-hidden="true">${CHAT_ICON}</div>
       <h2>${st?`关于「${esc(st.name)}」想聊什么？`:'有什么分型或沟通问题？'}</h2>
       <p>${esc(intro)}</p>
       <div class="chatQuickWrap">
@@ -2214,12 +2255,15 @@ function paintChatStream(){
         <div class="chatQuickGrid">${quicks.map((q,i)=>`<button type="button" class="chatQuickBtn" data-action="chatQuick" data-value="${i}"><span>${esc(q)}</span><b aria-hidden="true">→</b></button>`).join('')}</div>
       </div>
     </div>`;
+    stream.scrollTop=0;
     return;
   }
   const bubbles=chatState.messages.map((m,idx)=>{
     if(m.role==='user'){
       const imgHtml=m.images?.length
-        ?`<div class="chatMsgImgs">${m.images.map(src=>`<img src="${src}" alt="上传截图">`).join('')}</div>`
+        ?`<div class="chatMsgImgs">${m.images.map(src=>src.startsWith('data:image/heic')||src.startsWith('data:image/tiff')
+          ?`<span class="chatMsgImgAlt">已附原图</span>`
+          :`<img src="${esc(src)}" alt="上传截图">`).join('')}</div>`
         :'';
       return `<article class="chatMsg isUser"><div class="chatBubble">${imgHtml}${m.text?`<p class="chatUserText">${esc(m.text)}</p>`:''}</div></article>`;
     }
@@ -2232,37 +2276,44 @@ function paintChatStream(){
     return `<article class="chatMsg isAi${m.error?' isErr':''}">
       <div class="chatAvatar" aria-hidden="true">${CHAT_ICON}</div>
       <div class="chatBubble">
-        <div class="chatReplyBody">${formatChatReply(m.text)}</div>
+        ${renderChatReplyHtml(m,idx)}
         ${candHtml}
-        ${!m.error&&!m.candidates?.length?`<div class="chatMsgFoot"><button type="button" class="voteBtn chatCopyBtn" data-action="chatCopyReply" data-value="${idx}">${COPY_ICON}<span>复制回复</span></button></div>`:''}
       </div>
     </article>`;
   }).join('');
   const thinking=chatState.sending
     ?`<article class="chatMsg isAi isThinking" role="status" aria-live="polite">
       <div class="chatAvatar" aria-hidden="true"><div class="specOrb chatOrb"><span class="specRing specRingA"></span><span class="specRing specRingB"></span><span class="specCore"></span></div></div>
-      <div class="chatBubble"><p class="muted">正在查阅话术库与记录，为您整理大白话回复…</p></div>
+      <div class="chatBubble"><p class="muted">正在查阅记录与话术，整理回复中…</p></div>
     </article>`
     :'';
   stream.innerHTML=`<div class="chatThread">${bubbles}${thinking}</div>`;
-  stream.scrollTop=stream.scrollHeight;
+  if(scrollMode==='bottom'){
+    stream.scrollTop=stream.scrollHeight;
+  }else if(scrollMode==='reply'){
+    const aiNodes=stream.querySelectorAll('.chatMsg.isAi:not(.isThinking)');
+    const lastAi=aiNodes[aiNodes.length-1];
+    if(lastAi){
+      const sRect=stream.getBoundingClientRect(),lRect=lastAi.getBoundingClientRect();
+      stream.scrollTop=Math.max(0,stream.scrollTop+(lRect.top-sRect.top)-10);
+    }
+  }
 }
 function renderChatPage({replace=false}={}){
   const origLabel=chatState.origin?.label||'评测记录';
   draw(`<section class="chatPage">
     <div class="heroBand chatHeroBand"><div class="wrap chatHeroInner">
-      <div class="chatHeroLeft">
-        ${backIconBtn('closeChat',`返回${origLabel}`,'heroBackIcon')}
-        <div class="chatHeroTitle">
-          <h1>分型沟通助手</h1>
-          <span class="chatReturnHint">返回：${esc(origLabel)}</span>
+      <div class="chatTopRow">
+        <div class="chatHeroLeft">
+          ${backIconBtn('closeChat',`返回${origLabel}`,'heroBackIcon compactBack')}
+          <div class="chatHeroTitle">
+            <h1>分型沟通助手</h1>
+            <span class="chatReturnHint">返回：${esc(origLabel)}</span>
+          </div>
         </div>
+        <button type="button" class="chatMiniBtn" data-action="chatReset">清空对话</button>
       </div>
-      <div class="chatHeroRight">
-        <div id="chatCtxHost" class="chatCtxHost">${chatContextBadgeHtml()}</div>
-        <button type="button" class="heroBtnGhost chatSmallBtn" data-action="chatReset">清空对话</button>
-        <button type="button" class="heroBtn chatSmallBtn" data-action="closeChat">关闭返回</button>
-      </div>
+      <div id="chatCtxHost" class="chatCtxRow">${chatContextBadgeHtml()}</div>
     </div></div>
     <div class="chatBody"><div class="wrap chatWrap">
       <div id="chatStream" class="chatStream" aria-live="polite"></div>
@@ -2270,18 +2321,17 @@ function renderChatPage({replace=false}={}){
         <div id="chatThumbRow" class="chatThumbRow" hidden></div>
         <div class="chatInputRow">
           <label class="chatImgPick" title="添加诊断报告、聊天记录或文字截图">
-            <input id="chatImgInput" type="file" accept="image/*" multiple>
+            <input id="chatImgInput" type="file" accept="image/*,.heic,.heif,.tif,.tiff" multiple>
             ${IMG_ICON}<span>图片</span>
           </label>
-          <textarea id="chatInput" rows="1" maxlength="2500" placeholder="输入分型相关问题，或直接 Ctrl+V / Cmd+V 粘贴诊断报告、聊天记录截图…" aria-label="输入问题"></textarea>
+          <textarea id="chatInput" rows="1" maxlength="2500" placeholder="问分型、话术或发图…" aria-label="输入问题"></textarea>
           <button type="submit" id="chatSendBtn" class="primary chatSendBtn" disabled>${SEND_ICON}<span>发送</span></button>
         </div>
-        <p class="chatRuleHint">仅回答学习分型、评测记录与话术沟通问题；支持粘贴任意图片（仅解读文字、诊断报告和聊天截图），不联网搜索。</p>
       </form>
     </div></div>
   </section>`);
   navSync({view:'chat'},{replace});
-  paintChatStream();
+  paintChatStream({scrollMode:chatState.messages.length?'reply':'none'});
   paintChatPending();
   const ta=$('#chatInput');
   const onPaste=e=>{
@@ -2303,7 +2353,7 @@ function renderChatPage({replace=false}={}){
       if(!$('#chatSendBtn')?.disabled)void submitChatTurn();
     }
   });
-  ta?.focus({preventScroll:true});
+  if(isDesktopPointer())ta?.focus({preventScroll:true});
 }
 function openChat(){
   if(!staff||!user)return;
@@ -2311,6 +2361,7 @@ function openChat(){
   const nextKey=orig.student?`student:${orig.student.recordId}`:'general';
   chatState.origin=orig;
   if(chatState.contextKey!==nextKey){
+    abortChatRequest();
     chatState.contextKey=nextKey;
     chatState.student=orig.student?{...orig.student}:null;
     chatState.messages=[];
@@ -2347,6 +2398,21 @@ async function closeChat(){
   }
   await restoreChatOrigin();
 }
+function buildChatHistoryPairs(){
+  const pairs=[];
+  const msgs=chatState.messages;
+  for(let i=0;i<msgs.length-1;i++){
+    const u=msgs[i],a=msgs[i+1];
+    if(u.role==='user'&&a.role==='assistant'&&!a.error&&!a.candidates?.length&&a.text){
+      const uText=(u.text||'').trim()||(u.images?.length?'[已发送图片]':'');
+      if(uText){
+        pairs.push({role:'user',content:uText},{role:'assistant',content:a.text});
+      }
+      i+=1;
+    }
+  }
+  return pairs.slice(-10);
+}
 async function submitChatTurn(overrideText=null){
   if(!staff||!user||chatState.sending)return;
   const ta=$('#chatInput');
@@ -2354,26 +2420,34 @@ async function submitChatTurn(overrideText=null){
   const imgs=overrideText!==null?[]:chatState.pendingImages.map(im=>im.dataUrl);
   if(!text&&!imgs.length)return;
   if(text)chatState.lastUserPrompt=text;
-  const hist=chatState.messages
-    .filter(m=>!m.error&&!m.candidates?.length&&m.text)
-    .slice(-10)
-    .map(m=>({role:m.role,content:m.text}));
+  const hist=buildChatHistoryPairs();
   chatState.messages.push({role:'user',text,images:imgs});
-  if(ta&&overrideText===null)ta.value='';
+  if(ta&&overrideText===null){
+    ta.value='';
+    if(!isDesktopPointer())ta.blur();
+  }
   if(overrideText===null)chatState.pendingImages=[];
+  abortChatRequest();
+  const seq=chatState.reqSeq;
+  const ctrl=new AbortController();
+  chatState.abortCtrl=ctrl;
   chatState.sending=true;
   paintChatPending();
-  paintChatStream();
+  paintChatStream({scrollMode:'bottom'});
   try{
+    const prevStudent=chatState.student;
     const payload={
       message:text,
       images:imgs,
       history:hist,
-      ...(chatState.student?.recordId?{recordId:chatState.student.recordId,studentSource:chatState.student.source||'page'}:{}),
+      ...(prevStudent?.recordId?{recordId:prevStudent.recordId,studentSource:prevStudent.source||'page'}:{}),
     };
-    const res=await api('chat',payload);
+    const res=await api('chat',payload,false,ctrl.signal);
+    if(seq!==chatState.reqSeq)return;
     if(res.student){
-      chatState.student=res.student;
+      const keepMask=prevStudent&&prevStudent.recordId===res.student.recordId&&prevStudent.phoneMasked&&!res.student.phoneMasked
+        ?{phoneMasked:prevStudent.phoneMasked}:{};
+      chatState.student={...res.student,...keepMask};
       chatState.contextKey=`student:${res.student.recordId}`;
     }
     chatState.messages.push({
@@ -2382,16 +2456,20 @@ async function submitChatTurn(overrideText=null){
       candidates:Array.isArray(res.candidates)?res.candidates:[],
     });
   }catch(e){
+    if(seq!==chatState.reqSeq||e?.name==='AbortError')return;
     chatState.messages.push({
       role:'assistant',
       text:e.status?e.message:'分型助手暂时无法响应，请稍后重试。',
       error:true,
     });
   }finally{
-    chatState.sending=false;
-    paintChatStream();
-    updateChatSendState();
-    $('#chatInput')?.focus({preventScroll:true});
+    if(seq===chatState.reqSeq){
+      chatState.abortCtrl=null;
+      chatState.sending=false;
+      paintChatStream({scrollMode:'reply'});
+      updateChatSendState();
+      if(isDesktopPointer())$('#chatInput')?.focus({preventScroll:true});
+    }
   }
 }
 document.addEventListener('submit',e=>{
@@ -2426,10 +2504,12 @@ document.addEventListener('click',e=>{
  if(k==='openChat'&&staff&&user){openChat();return}
  if(k==='closeChat'&&staff&&user){void closeChat();return}
  if(k==='chatReset'&&staff&&user){
+   abortChatRequest();
    chatState.messages=[];chatState.pendingImages=[];chatState.lastUserPrompt='';
    paintChatPending();paintChatStream();return;
  }
  if(k==='chatClearStudent'&&staff&&user){
+   abortChatRequest();
    chatState.student=null;chatState.contextKey='general';
    chatState.messages=[];chatState.pendingImages=[];chatState.lastUserPrompt='';
    paintChatPending();paintChatStream();return;
@@ -2441,15 +2521,17 @@ document.addEventListener('click',e=>{
    const list=chatState.student?QUICK_STUDENT:QUICK_GENERAL;
    const q=list[Number(v)];if(q)void submitChatTurn(q);return;
  }
- if(k==='chatCopyReply'&&staff&&user){
-   const m=chatState.messages[Number(v)];
-   if(m?.text)void copyParagraphText(m.text).then(ok=>{if(ok)message('已复制回复内容')});
+ if(k==='chatCopyPara'&&staff&&user){
+   const m=chatState.messages[Number(btn.dataset.msg)];
+   const p=m?splitChatParagraphs(m.text)[Number(btn.dataset.para)]:'';
+   if(p)void copyParagraphText(p).then(ok=>{if(ok)message('已复制该段内容')});
    return;
  }
  if(k==='chatPickStudent'&&staff&&user){
    const msgIdx=Number(btn.dataset.msg),candIdx=Number(v);
    const cand=chatState.messages[msgIdx]?.candidates?.[candIdx];
    if(cand){
+     abortChatRequest();
      chatState.student=cand;
      chatState.contextKey=`student:${cand.recordId}`;
      paintChatStream();
@@ -2458,8 +2540,8 @@ document.addEventListener('click',e=>{
        .replace(/\s+/g,' ')
        .trim();
      const follow=strippedPrompt&&strippedPrompt.length>=4&&!/^(?:帮我|请)?(?:查|看|搜|找)(?:一下|看)?\s*(?:这(?:位|个)?(?:孩子|同学|学生)?的?)?(?:情况|记录|评测|结果)?[？?。.]*$/.test(strippedPrompt)
-       ?`请结合「${cand.name}」的原始评测记录回答我刚才的问题：${strippedPrompt}`
-       :`请结合「${cand.name}」的原始评测记录，用大白话讲讲他的核心学习卡点和家长沟通建议`;
+       ?`请结合这位孩子的原始评测记录回答刚才的问题：${strippedPrompt}`
+       :'请结合这位孩子的原始评测记录，用大白话讲讲核心卡点和怎么跟家长沟通';
      void submitChatTurn(follow);
    }
    return;
@@ -2567,16 +2649,19 @@ document.addEventListener('change',e=>{
  if(f.matches('[data-action="switchRecord"]')&&staff&&user&&f.value){run(()=>readRecord(f.value,recordTab))}
 });
 for(const k of ['dragover','dragleave','drop'])document.addEventListener(k,e=>{
- e.preventDefault();
+ const hasFiles=Array.from(e.dataTransfer?.types||[]).includes('Files');
+ if(hasFiles||k==='drop')e.preventDefault();
  const chatDrop=e.target.closest('.chatComposer');
  if(chatDrop&&staff&&user){
-   chatDrop.classList.toggle('drag',k==='dragover');
-   if(k==='drop')void addChatFiles(e.dataTransfer?.files);
+   if(k==='dragover'&&hasFiles)chatDrop.classList.add('drag');
+   else if(k==='dragleave'&&!chatDrop.contains(e.relatedTarget))chatDrop.classList.remove('drag');
+   else if(k==='drop'){chatDrop.classList.remove('drag');if(e.dataTransfer?.files?.length)void addChatFiles(e.dataTransfer.files)}
    return;
  }
  const node=e.target.closest('.drop');if(!node)return;
- node.classList.toggle('drag',k==='dragover');
- if(k==='drop'){const list=Array.from(e.dataTransfer.files);run(()=>upload(node.dataset.kind,list))}
+ if(k==='dragover'&&hasFiles)node.classList.add('drag');
+ else if(k==='dragleave'&&!node.contains(e.relatedTarget))node.classList.remove('drag');
+ else if(k==='drop'){node.classList.remove('drag');const list=Array.from(e.dataTransfer.files);if(list.length)run(()=>upload(node.dataset.kind,list))}
 });
 window.addEventListener('popstate',e=>{
   if(!user)return;

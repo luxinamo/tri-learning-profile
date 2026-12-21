@@ -3120,5 +3120,152 @@ def test_teacher_ai_chat_student_phone_nickname_and_multimodal_images(monkeypatc
     post(teacher, "chat", {"message": "太多图", "images": [imgs[0]] * 5}, 422)
 
 
+def test_chat_humanizer_pii_scrub_alternating_history_and_confidence_fixes(monkeypatch):
+    import base64
+    import io
+    import types
+    from PIL import Image
+    import chat_ai
+    import chat_humanizer
+    import roles
+
+    # 1. Humanizer strips bullets, numbering, headings, AI boilerplate, dashes, and enforces <=300 chars
+    ai_slop = (
+        "### 总结\n\n"
+        "先说结论：这个孩子**不是**不认真——而是脑子临时记事慢。\n"
+        "1. 核心特点：上课坐不住，注意力窗口只有几分钟。\n"
+        "2. 沟通建议：建议回家把作业拆成十分钟一小段。\n"
+        "- 可以直接发给家长的话：孩子并不是偷懒，咱们换个短节拍试试看。\n\n"
+        + "这是一段故意超长的测试补充内容用来验证字数硬上限裁切不会在句子中间生硬截断。" * 10
+    )
+    cleaned = chat_humanizer.sanitize_chat_reply(ai_slop)
+    assert len(cleaned.replace("\n\n", "")) <= 300
+    assert "###" not in cleaned and "**" not in cleaned and "——" not in cleaned
+    assert "先说结论" not in cleaned and "核心特点：" not in cleaned and "沟通建议：" not in cleaned
+    assert not any(
+        line.lstrip().startswith(("1.", "2.", "-", "*", "•"))
+        for line in cleaned.splitlines()
+        if line.strip()
+    )
+    assert "\n\n" in cleaned
+
+    # 2. Roles confidence fixes: verified WISC token, incomplete WISC-V guard, focus=3 ADHD vs questionnaire 2E
+    res_verified_2e = {
+        "types": ["谱系", "2E"],
+        "steps": {"spectrum": "contrast", "ability": "verified", "support": {"2E": [{"other": ["verified"]}]}},
+    }
+    assert roles.type_confidence("2E", res_verified_2e, None) == 3
+    assert roles.order_types_for_display(res_verified_2e, None) == ["2E", "谱系"]
+
+    # Incomplete WISC-V (only 4 of 5 indices) must NOT falsely promote B to Tier 3
+    rec_inc_wisc5 = {"answers": {}, "verifiedReports": [{"indices": {"VCI": 82, "VSI": 84, "FRI": 86, "WMI": 85}}]}
+    assert roles.type_confidence("边缘智力", {"types": ["边缘智力"], "steps": {}}, rec_inc_wisc5) == 2
+
+    # Questionnaire focus=3 ADHD ties Tier 2 with questionnaire 2E -> 注意力障碍 wins by A > E
+    res_f3_tie = {"types": ["2E", "ADHD"], "steps": {"attention": "scale"}}
+    rec_f3_tie = {"answers": {"scale": "four-v2", "scores": {"focus": 3}}}
+    assert roles.type_confidence("ADHD", res_f3_tie, rec_f3_tie) == 2
+    assert roles.order_types_for_display(res_f3_tie, rec_f3_tie) == ["ADHD", "2E"]
+
+    # 3. Nickname lookup guard: ZERO false positives on ordinary general questions, true lookups still caught
+    for general_q in (
+        "帮我分析一下孩子专注力的问题",
+        "聊聊孩子情绪的问题",
+        "说说三年级的情况",
+        "分析一下执行功能的问题",
+        "为什么不能用昵称查记录",
+        "韦氏报告怎么样",
+        "P002 话术怎么用",
+    ):
+        assert not chat_ai.looks_like_nickname_student_query(general_q), general_q
+    for lookup_q in ("帮我查一下乐宇的情况", "小宇的评测结果怎么样", "P018 是什么分型"):
+        assert chat_ai.looks_like_nickname_student_query(lookup_q), lookup_q
+
+    # 4. iOS invisible Cf chars & 0086 phone extraction + redaction
+    ios_phone = "\u202d139-0011-7755\u202c"
+    assert chat_ai.extract_china_phone(f"查一下 {ios_phone}") == "13900117755"
+    assert chat_ai.extract_china_phone("联系 0086 139·0011·7755") == "13900117755"
+    assert "13900117755" not in chat_ai.redact_phones(f"电话 {ios_phone} 和 008613900117755")
+
+    # 5. End-to-end PII scrubbing (no raw med, no child nickname, no DOB), alternating history, legacy flag translation, & tricky image formats
+    monkeypatch.setattr(advice, "chat", lambda *_: {})
+    p = client()
+    p.headers["X-Profile-IP"] = "192.0.2.253"
+    phone_num = "13900117755"
+    post(p, "enter", {"phone": phone_num, "nickname": "明朗"})
+    ans = current_form()
+    ans.pop("sources", None)
+    ans["diagnoses"] = ["谱系/ASD"]
+    ans["scores"]["focus"] = 4
+    ans["detail"]["focus"] = ["学习任务"]
+    ans["med"] = "服用专注达18mg，北京儿童医院王主任开具，联系电话13900117755"
+    rec = post(p, "submit", {"requestId": uuid.uuid4().hex, "answers": ans, "files": []})
+
+    def fake_staff_post(url, headers=None, json=None, **kw):
+        return httpx.Response(200, json={
+            "schema_version": 1,
+            "teacher": {"stuhub_teacher_id": 705, "is_employed": True, "name": "质量审计师", "active": True, "blocked": False, "epoch": 1},
+            "principal": {"source": "stuhub", "subject": "stuhub:705", "name": "质量审计师", "eligible": True, "browser_verified": True, "epoch": 1},
+        })
+
+    monkeypatch.setattr(app.app.state, "teacher_client", types.SimpleNamespace(post=fake_staff_post), raising=False)
+    t = client()
+    t.headers["X-Profile-IP"] = "192.0.2.254"
+    t.cookies.set(app.BROWSER_COOKIE, "f" * 43)
+    post(t, "teacher", {"login": "质量审计师"})
+
+    captured: list[list[dict]] = []
+
+    def fake_model(messages, *, has_images=False):
+        captured.append(messages)
+        return "这孩子最需要明确指令。\n\n跟家长聊时可以先说清楚这一点。"
+
+    monkeypatch.setattr(chat_ai, "_call_chat_model", fake_model)
+
+    # Malformed non-alternating history + raw phone/name/dob in history & message
+    messy_hist = [
+        {"role": "assistant", "content": "开头的孤立助手消息"},
+        {"role": "user", "content": f"明朗 {ans['dob']} 电话 {phone_num}"},
+        {"role": "user", "content": "连续第二条用户消息"},
+        {"role": "assistant", "content": "第一轮回复"},
+        {"role": "user", "content": "末尾未闭合的用户消息"},
+    ]
+    # Tricky images: 16-bit PNG + animated GIF + base64 with newlines
+    im16 = Image.new("I;16", (24, 24), 32000)
+    b16 = io.BytesIO()
+    im16.save(b16, format="PNG")
+    b16_str = base64.b64encode(b16.getvalue()).decode("ascii")
+    b16_wrapped = "data:image/png;base64," + b16_str[:20] + "\n" + b16_str[20:]
+
+    gf1 = Image.new("P", (20, 20), 1)
+    gf2 = Image.new("P", (20, 20), 2)
+    bgif = io.BytesIO()
+    gf1.save(bgif, format="GIF", save_all=True, append_images=[gf2], duration=100, loop=0)
+    gif_url = "data:image/gif;base64," + base64.b64encode(bgif.getvalue()).decode("ascii")
+
+    res = post(
+        t,
+        "chat",
+        {
+            "message": f"帮我看看明朗（{phone_num}）怎么沟通",
+            "history": messy_hist,
+            "images": [b16_wrapped, gif_url],
+        },
+    )
+    assert res["student"]["recordId"] == rec["id"]
+    msgs = captured[-1]
+    # Strict alternating roles after system: user -> assistant -> user
+    assert [m["role"] for m in msgs] == ["system", "user", "assistant", "user"]
+    serialized = str(msgs)
+    # Zero PII leaks: no raw med, no raw phone, no raw child nickname, no exact DOB, no legacy flag wording!
+    assert "北京儿童医院" not in serialized and "专注达" not in serialized
+    assert phone_num not in serialized
+    assert "明朗" not in serialized
+    assert ans["dob"] not in serialized
+    assert "注意维持困难仍需支持" not in serialized
+    assert "不是明确的注意力障碍" in serialized
+
+
+
 
 

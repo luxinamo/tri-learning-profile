@@ -308,7 +308,7 @@ async def guard(req, next_handler):
         req.method == "POST"
         and req.headers.get("content-length", "").isdigit()
         and int(req.headers["content-length"])
-        > (34 * MB if path == API + "file" else 12 * MB if path == API + "chat" else 64000)
+        > (34 * MB if path == API + "file" else 24 * MB if path == API + "chat" else 64000)
     ):
         return Response(status_code=413)
     if path == API + "file":
@@ -2104,19 +2104,22 @@ def teacher_chat(req: Request, d: dict):
     imgs = normalize_chat_images(d.get("images"))
     need(bool(msg) or bool(imgs), "请输入问题或粘贴图片。")
     hist = d.get("history")
-    need(hist is None or isinstance(hist, list), "对话历史格式无效。")
+    need(hist is None or (isinstance(hist, list) and len(hist) <= 40), "对话历史格式无效。")
 
     req_record_id = d.get("recordId")
     if req_record_id is not None:
         need(isinstance(req_record_id, str), "记录编号无效。")
         req_record_id = req_record_id.strip() or None
-    student_source = d.get("studentSource") if isinstance(d.get("studentSource"), str) else "page"
+    raw_source = d.get("studentSource")
+    student_source = raw_source if raw_source in ("page", "phone") else "page"
 
     student_record = None
     student_at = None
     student_history = None
     student_script = None
     student_meta = None
+    scrub_names: list[str] = []
+    switched_student = False
     mentioned_phone = extract_china_phone(msg)
 
     if mentioned_phone:
@@ -2137,7 +2140,9 @@ def teacher_chat(req: Request, d: dict):
                 if payload.get("simulation") or r["owner"].startswith("survey-v5:"):
                     continue
                 seen_owners.add(r["owner"])
-                matched_children.append((r["id"], r["owner"], r["at"], unseal(r["name"]), payload))
+                cname = unseal(r["name"])
+                scrub_names.append(cname)
+                matched_children.append((r["id"], r["owner"], r["at"], cname, payload))
             if not matched_children:
                 audit(ident, "chat_phone_miss", tel_hash)
                 return {
@@ -2165,31 +2170,41 @@ def teacher_chat(req: Request, d: dict):
                 ]
                 audit(ident, "chat_phone_multi", tel_hash)
                 return {
-                    "reply": f"手机号 {masked} 名下查到 {len(cands)} 位孩子的评测记录，请先点选您想了解的孩子，我立刻结合他的原始记录为您解答：",
+                    "reply": f"手机号 {masked} 名下查到 {len(cands)} 位孩子的评测记录，请先点选想了解的孩子，我马上结合他的原始记录为您解答。",
                     "student": None,
                     "candidates": cands,
                 }
             rid, own_id, student_at, cname, student_record = chosen
+            switched_student = bool(req_record_id and req_record_id != rid)
             student_history = owner_record_history(c, own_id)
             student_meta = _chat_student_meta(rid, cname, student_at, student_record, source="phone", phone_masked=masked)
         student_script = cached_script(student_meta["recordId"])
     elif req_record_id:
         with db() as c:
             row = c.execute(
-                "SELECT r.id, r.at, r.owner, o.name, r.payload FROM records r "
+                "SELECT r.id, r.at, r.owner, o.name, o.phone, r.payload FROM records r "
                 "JOIN owners o ON r.owner=o.id WHERE r.id=?",
                 (req_record_id,),
             ).fetchone()
             check(row is not None, 404, "未找到该学生的评测记录。")
             student_record = unseal(row["payload"])
             student_at = row["at"]
+            cname = unseal(row["name"])
+            scrub_names.append(cname)
+            phone_masked = ""
+            if student_source == "phone" and row["phone"]:
+                crow = c.execute("SELECT number FROM contacts WHERE lookup=?", (row["phone"],)).fetchone()
+                if crow:
+                    raw_num = unseal(crow["number"]) if isinstance(crow["number"], (bytes, memoryview)) else str(crow["number"])
+                    phone_masked = mask_phone(raw_num)
             student_history = owner_record_history(c, row["owner"])
             student_meta = _chat_student_meta(
                 row["id"],
-                unseal(row["name"]),
+                cname,
                 row["at"],
                 student_record,
                 source=student_source,
+                phone_masked=phone_masked,
             )
         student_script = cached_script(student_meta["recordId"])
     elif not imgs and looks_like_nickname_student_query(msg):
@@ -2201,18 +2216,26 @@ def teacher_chat(req: Request, d: dict):
         }
 
     overrides = speech_overrides()
+    result_view = (
+        teacher_result_view(student_record.get("result") or {}, student_record)
+        if student_record is not None
+        else None
+    )
     try:
         reply = ask_profile_assistant(
             msg,
             images_b64=imgs,
-            history=hist,
+            history=[] if switched_student else hist,
             student_record=student_record,
             student_at=student_at,
+            result_view=result_view,
             record_history=student_history,
             cached_script=student_script,
             overrides=overrides,
+            scrub_names=tuple(scrub_names),
         )
     except RuntimeError as exc:
+        logger.warning("AI 分型助手返回业务失败: %s", exc)
         raise HTTPException(503, str(exc)) from exc
     except Exception:
         logger.exception("AI 分型助手调用失败")
