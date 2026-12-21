@@ -2793,4 +2793,332 @@ def test_copy_counts_plain_flags_teacher_roles_and_admin_speech_edits(monkeypatc
     post(admin, "speeches", {}, 403)
 
 
+def test_parent_single_result_priority_confidence_and_teacher_primary_first(monkeypatch):
+    import types
+    import roles
+
+    # 1. Pure unit checks on confidence tiers & tie-break priority (A > B > G > E > S > R)
+    # Tier 3 ASD diagnosis beats Tier 2 manual 2E
+    res_asd_2e = {
+        "types": ["2E", "谱系"],
+        "steps": {"spectrum": "parent", "support": {"谱系": [{"other": ["diagnoses"]}]}},
+    }
+    rec_asd_2e = {"answers": {"diagnoses": ["谱系/ASD"], "scores": {"focus": 2}}}
+    assert roles.type_confidence("谱系", res_asd_2e, rec_asd_2e) == 3
+    assert roles.type_confidence("2E", res_asd_2e, rec_asd_2e) == 2
+    assert roles.order_types_for_display(res_asd_2e, rec_asd_2e) == ["谱系", "2E"]
+    assert roles.parent_names(res_asd_2e, rec_asd_2e) == ["规则依赖"]
+
+    # Tier 3 verified WISC 2E beats Tier 1 indirect-contrast ASD
+    res_wisc_2e_asd = {
+        "types": ["谱系", "2E"],
+        "steps": {"spectrum": "contrast", "support": {"2E": [{"other": ["report"]}]}},
+    }
+    rec_wisc_2e_asd = {"answers": {}, "verifiedReports": [{"indices": {"VCI": 122, "WMI": 88}}]}
+    assert roles.type_confidence("2E", res_wisc_2e_asd, rec_wisc_2e_asd) == 3
+    assert roles.type_confidence("谱系", res_wisc_2e_asd, rec_wisc_2e_asd) == 1
+    assert roles.order_types_for_display(res_wisc_2e_asd, rec_wisc_2e_asd) == ["2E", "谱系"]
+    assert roles.parent_names(res_wisc_2e_asd, rec_wisc_2e_asd) == ["2E"]
+
+    # Tied Tier 2: ADHD (focus=4) + 2E -> 注意力障碍 wins by fixed priority A > B > G > E > S > R
+    res_tie_a_e = {"types": ["2E", "ADHD"], "steps": {"attention": "scale"}}
+    rec_tie_a_e = {"answers": {"scale": "four-v2", "scores": {"focus": 4}}}
+    assert roles.type_confidence("ADHD", res_tie_a_e, rec_tie_a_e) == 2
+    assert roles.type_confidence("2E", res_tie_a_e, rec_tie_a_e) == 2
+    assert roles.order_types_for_display(res_tie_a_e, rec_tie_a_e) == ["ADHD", "2E"]
+    assert roles.parent_names(res_tie_a_e, rec_tie_a_e) == ["注意力障碍"]
+
+    # Tied Tier 2: 谱系 (art) + 2E -> 2E wins by fixed priority E > S
+    res_tie_s_e = {"types": ["谱系", "2E"], "steps": {"spectrum": "art"}, "art": True}
+    assert roles.order_types_for_display(res_tie_s_e, {"answers": {}}) == ["2E", "谱系"]
+    assert roles.parent_names(res_tie_s_e, {"answers": {}}) == ["2E"]
+
+    # Tied Tier 2: 边缘智力 + 2E -> 迁移性障碍 wins by fixed priority B > E
+    res_tie_b_e = {"types": ["2E", "边缘智力"], "steps": {}}
+    assert roles.order_types_for_display(res_tie_b_e, {"answers": {}}) == ["边缘智力", "2E"]
+    assert roles.parent_names(res_tie_b_e, {"answers": {}}) == ["迁移性障碍"]
+
+    # 2. End-to-end API verification with a 2-type child: ASD diagnosis (Tier 3) + 2E WISC gap (Tier 2 manual)
+    monkeypatch.setattr(advice, "chat", lambda *_: {})
+    parent = client()
+    parent.headers["X-Profile-IP"] = "192.0.2.245"
+    phone = "13900117701"
+    post(parent, "enter", {"phone": phone, "nickname": "双型娃"})
+    ans = current_form()
+    ans.pop("sources", None)
+    ans["diagnoses"] = ["谱系/ASD"]
+    ans["highName"] = "言语理解"
+    ans["high"] = 124
+    ans["lowName"] = "工作记忆"
+    ans["low"] = 92
+    rec = post(parent, "submit", {"requestId": uuid.uuid4().hex, "answers": ans, "files": []})
+
+    # Parent side ALWAYS receives strictly ONE card with spaced paragraphs
+    p_hist = post(parent, "history", {})
+    assert len(p_hist["latest"]) == 1
+    assert p_hist["latest"][0]["name"] == "规则依赖"
+    assert "\n\n" in p_hist["latest"][0]["story"]
+    assert len(p_hist["rows"][0]["roles"]) == 1
+    assert p_hist["rows"][0]["roles"] == ["规则依赖"]
+    assert [r["name"] for r in p_hist["children"][0]["roles"]] == ["规则依赖"]
+
+    p_read = post(parent, "read", {"id": rec["id"]})
+    assert len(p_read["roles"]) == 1
+    assert p_read["roles"][0]["name"] == "规则依赖"
+    assert "\n\n" in p_read["roles"][0]["story"]
+
+    # Teacher side keeps BOTH types, with parent-shown type FIRST across roster, detail, and familyPreview
+    def fake_staff_post(url, headers=None, json=None, **kw):
+        return httpx.Response(200, json={
+            "schema_version": 1,
+            "teacher": {"stuhub_teacher_id": 702, "is_employed": True, "name": "双型测试老师", "active": True, "blocked": False, "epoch": 1},
+            "principal": {"source": "stuhub", "subject": "stuhub:702", "name": "双型测试老师", "eligible": True, "browser_verified": True, "epoch": 1},
+        })
+
+    monkeypatch.setattr(app.app.state, "teacher_client", types.SimpleNamespace(post=fake_staff_post), raising=False)
+    teacher = client()
+    teacher.headers["X-Profile-IP"] = "192.0.2.246"
+    teacher.cookies.set(app.BROWSER_COOKIE, "c" * 43)
+    post(teacher, "teacher", {"login": "双型测试老师"})
+
+    t_roster = post(teacher, "history", {"teacher": True, "query": phone, "grouped": True})
+    t_row = next(r for r in t_roster["rows"] if r["id"] == rec["id"])
+    assert t_row["types"] == ["谱系", "2E"]
+
+    t_detail = post(teacher, "read", {"teacher": True, "query": phone, "grouped": True, "id": rec["id"]})
+    assert t_detail["result"]["types"] == ["谱系", "2E"]
+    assert [r["name"] for r in t_detail["roles"]] == ["规则依赖", "2E"]
+    assert [ts["type"] for ts in t_detail["typeScripts"]] == ["谱系", "2E"]
+
+    # Family preview mirrors parent side: strictly ONE card
+    preview = post(
+        teacher,
+        "read",
+        {"teacher": True, "query": phone, "grouped": True, "familyPreview": True, "id": rec["id"]},
+    )
+    assert len(preview["roles"]) == 1
+    assert preview["roles"][0]["name"] == "规则依赖"
+
+
+def test_role_description_admin_edit_syncs_guide_parent_and_chat(monkeypatch):
+    import hashlib
+    import types
+    import chat_ai
+    import roles
+
+    salt = "11223344556677889900aabbccddeeff"
+    test_pwd = "role-edit-secret-42"
+    dk = hashlib.pbkdf2_hmac("sha256", test_pwd.encode("utf-8"), bytes.fromhex(salt), 10000, dklen=32)
+    monkeypatch.setenv("PROFILE_ADMIN_PASSWORD_HASH", f"pbkdf2_sha256:10000:{salt}:{dk.hex()}")
+    monkeypatch.setattr(advice, "chat", lambda *_: {})
+
+    # Parent submits an ADHD record
+    parent = client()
+    parent.headers["X-Profile-IP"] = "192.0.2.247"
+    phone = "13900117702"
+    post(parent, "enter", {"phone": phone, "nickname": "改稿娃"})
+    ans = current_form()
+    ans.pop("sources", None)
+    ans["diagnoses"] = []
+    ans["attention"] = "明确诊断"
+    ans["scores"]["write"] = None
+    rec = post(parent, "submit", {"requestId": uuid.uuid4().hex, "answers": ans, "files": []})
+
+    def fake_staff_post(url, headers=None, json=None, **kw):
+        return httpx.Response(200, json={
+            "schema_version": 1,
+            "teacher": {"stuhub_teacher_id": 703, "is_employed": True, "name": "普通审稿师", "active": True, "blocked": False, "epoch": 1},
+            "principal": {"source": "stuhub", "subject": "stuhub:703", "name": "普通审稿师", "eligible": True, "browser_verified": True, "epoch": 1},
+        })
+
+    monkeypatch.setattr(app.app.state, "teacher_client", types.SimpleNamespace(post=fake_staff_post), raising=False)
+    regular = client()
+    regular.headers["X-Profile-IP"] = "192.0.2.248"
+    regular.cookies.set(app.BROWSER_COOKIE, "d" * 43)
+    post(regular, "teacher", {"login": "普通审稿师"})
+    post(regular, "speech-edit", {"paraId": "ROLE:ADHD", "action": "save", "text": "越权修改"}, 403)
+
+    admin = client()
+    admin.headers["X-Profile-IP"] = "192.0.2.249"
+    post(admin, "teacher", {"login": "admindandan", "password": test_pwd})
+
+    new_role_copy = "第一段：注意力窗口偏短，需要短节拍任务。\n\n第二段：用清晰的分段节奏保护信心。\n\n底句：核心是短时高频，不靠硬撑。"
+    saved = post(admin, "speech-edit", {"paraId": "ROLE:ADHD", "action": "save", "text": new_role_copy})
+    assert saved == {"paraId": "ROLE:ADHD", "text": new_role_copy, "edited": True}
+
+    # 1. Guide first block reflects edit
+    g = post(admin, "guide", {})
+    adhd_g = next(item for item in g if item["type"] == "ADHD")
+    assert adhd_g["roleEditId"] == "ROLE:ADHD" and adhd_g["roleEdited"] is True
+    assert adhd_g["story"] == "第一段：注意力窗口偏短，需要短节拍任务。\n\n第二段：用清晰的分段节奏保护信心。"
+    assert adhd_g["practice"] == "底句：核心是短时高频，不靠硬撑。"
+
+    # 2. Parent page & familyPreview & teacher detail immediately reflect edit
+    p_hist = post(parent, "history", {})
+    assert p_hist["latest"][0]["story"] == adhd_g["story"]
+    assert p_hist["latest"][0]["practice"] == adhd_g["practice"]
+    p_read = post(parent, "read", {"id": rec["id"]})
+    assert p_read["roles"][0]["story"] == adhd_g["story"]
+    t_detail = post(regular, "read", {"teacher": True, "query": phone, "grouped": True, "id": rec["id"]})
+    assert t_detail["roles"][0]["story"] == adhd_g["story"]
+    t_preview = post(regular, "read", {"teacher": True, "query": phone, "grouped": True, "familyPreview": True, "id": rec["id"]})
+    assert t_preview["roles"][0]["story"] == adhd_g["story"]
+
+    # 3. AI chat core knowledge automatically picks up the edited copy
+    kb = chat_ai._core_knowledge_block(app.speech_overrides())
+    assert "第一段：注意力窗口偏短，需要短节拍任务。" in kb
+
+    # 4. Revert restores exact permanent v1
+    reverted = post(admin, "speech-edit", {"paraId": "ROLE:ADHD", "action": "revert"})
+    assert reverted == {"paraId": "ROLE:ADHD", "text": roles.ROLE_EDIT_ORIGINALS["ROLE:ADHD"], "edited": False}
+    g2 = post(admin, "guide", {})
+    adhd_g2 = next(item for item in g2 if item["type"] == "ADHD")
+    assert adhd_g2["roleEdited"] is False and adhd_g2["story"] == roles.ROLES["ADHD"][3]
+
+
+def test_teacher_ai_chat_student_phone_nickname_and_multimodal_images(monkeypatch):
+    import base64
+    import io
+    import types
+    from PIL import Image
+    import chat_ai
+
+    monkeypatch.setattr(advice, "chat", lambda *_: {})
+
+    # Prepare 1-child phone and 2-child phone records
+    p_single = client()
+    p_single.headers["X-Profile-IP"] = "192.0.2.250"
+    phone_one = "13900118866"
+    post(p_single, "enter", {"phone": phone_one, "nickname": "单宝"})
+    ans_one = current_form()
+    ans_one.pop("sources", None)
+    ans_one["diagnoses"] = []
+    ans_one["attention"] = "明确诊断"
+    ans_one["scores"]["focus"] = 4
+    ans_one["detail"]["focus"] = ["学习任务"]
+    ans_one["math"] = "70～89 分"
+    rec_one = post(p_single, "submit", {"requestId": uuid.uuid4().hex, "answers": ans_one, "files": []})
+
+    p_multi = client()
+    p_multi.headers["X-Profile-IP"] = "192.0.2.251"
+    phone_two = "13900118877"
+    post(p_multi, "enter", {"phone": phone_two, "nickname": "乐宇"})
+    ans_a = current_form()
+    ans_a.pop("sources", None)
+    ans_a["diagnoses"] = ["谱系/ASD"]
+    rec_a = post(p_multi, "submit", {"requestId": uuid.uuid4().hex, "answers": ans_a, "files": []})
+    ans_b = current_form()
+    ans_b.pop("sources", None)
+    ans_b["diagnoses"] = []
+    ans_b["grade"] = "二年级"
+    rec_b = post(
+        p_multi,
+        "submit",
+        {"requestId": uuid.uuid4().hex, "answers": ans_b, "nickname": "乐欣", "files": []},
+    )
+
+    # Unauthenticated & parent blocked from /api/chat
+    post(client(), "chat", {"message": "注意力障碍是什么"}, 401)
+    post(p_single, "chat", {"message": "注意力障碍是什么"}, 401)
+
+    # Teacher login
+    def fake_staff_post(url, headers=None, json=None, **kw):
+        return httpx.Response(200, json={
+            "schema_version": 1,
+            "teacher": {"stuhub_teacher_id": 704, "is_employed": True, "name": "聊天测试师", "active": True, "blocked": False, "epoch": 1},
+            "principal": {"source": "stuhub", "subject": "stuhub:704", "name": "聊天测试师", "eligible": True, "browser_verified": True, "epoch": 1},
+        })
+
+    monkeypatch.setattr(app.app.state, "teacher_client", types.SimpleNamespace(post=fake_staff_post), raising=False)
+    teacher = client()
+    teacher.headers["X-Profile-IP"] = "192.0.2.252"
+    teacher.cookies.set(app.BROWSER_COOKIE, "e" * 43)
+    post(teacher, "teacher", {"login": "聊天测试师"})
+
+    captured: list[list[dict]] = []
+
+    def fake_chat_model(messages, *, has_images=False):
+        captured.append(messages)
+        return f"大白话回复（带图={has_images}，轮数={len(messages)}）"
+
+    monkeypatch.setattr(chat_ai, "_call_chat_model", fake_chat_model)
+
+    # 1. General mode question -> grounded in 6 types & speeches, no student context
+    r_gen = post(teacher, "chat", {"message": "注意力障碍和规则依赖怎么区分？"})
+    assert r_gen["student"] is None and r_gen["candidates"] == []
+    assert "大白话回复" in r_gen["reply"]
+    assert len(captured) == 1
+    assert "注意力障碍" in captured[-1][0]["content"]
+    assert "通用咨询模式" in captured[-1][-1]["content"]
+
+    # 2. Nickname / P-code lookup in general mode -> prompts for phone WITHOUT calling model
+    for nick_q in ("帮我查一下乐宇的情况", "单宝的评测结果怎么样", "P018 是什么分型"):
+        r_nick = post(teacher, "chat", {"message": nick_q})
+        assert r_nick["reply"] == chat_ai.NICKNAME_PROMPT_REPLY
+        assert r_nick["student"] is None and r_nick["candidates"] == []
+    assert len(captured) == 1
+
+    # 3. Unknown 11-digit phone -> friendly miss message without calling model
+    r_miss = post(teacher, "chat", {"message": "查一下 13900119999 的记录"})
+    assert "139****9999" in r_miss["reply"] and "未查到" in r_miss["reply"]
+    assert r_miss["student"] is None and len(captured) == 1
+
+    # 4. Single-child phone -> auto-binds student, sends full original record, NEVER leaks raw phone to model
+    r_one = post(teacher, "chat", {"message": f"帮我看看 {phone_one} 这位孩子的情况"})
+    assert r_one["student"]["recordId"] == rec_one["id"]
+    assert r_one["student"]["name"] == "单宝"
+    assert r_one["student"]["phoneMasked"] == "139****8866"
+    assert len(captured) == 2
+    sent_payload = captured[-1][-1]["content"]
+    assert "当前学生原始记录" in sent_payload and "70～89 分" in sent_payload
+    assert phone_one not in sent_payload
+    assert "139****8866" in sent_payload
+
+    # 5. Multi-child phone -> returns candidates without calling model, then selecting recordId binds child
+    r_multi = post(teacher, "chat", {"message": f"查一下 {phone_two} 的孩子"})
+    assert r_multi["student"] is None and len(r_multi["candidates"]) == 2
+    assert {c["name"] for c in r_multi["candidates"]} == {"乐宇", "乐欣"}
+    assert len(captured) == 2
+
+    r_pick = post(
+        teacher,
+        "chat",
+        {
+            "message": "请结合原始记录讲讲怎么跟家长沟通",
+            "recordId": rec_a["id"],
+            "studentSource": "phone",
+        },
+    )
+    assert r_pick["student"]["recordId"] == rec_a["id"]
+    assert r_pick["student"]["name"] == "乐宇"
+    assert len(captured) == 3
+    assert "谱系/ASD" in captured[-1][-1]["content"]
+    assert phone_two not in captured[-1][-1]["content"]
+    assert rec_b["id"] != rec_a["id"]
+
+    # 6. Single-student page context (recordId directly)
+    r_page = post(teacher, "chat", {"message": "他最核心的卡点是什么？", "recordId": rec_one["id"]})
+    assert r_page["student"]["recordId"] == rec_one["id"] and r_page["student"]["source"] == "page"
+    assert len(captured) == 4
+    assert "问卷突出表现" in captured[-1][-1]["content"]
+
+    # 7. Arbitrary image formats (RGBA PNG, WebP, GIF) normalized to JPEG image_url; corrupt/excess rejected
+    def make_b64(fmt: str, mode: str = "RGB") -> str:
+        im = Image.new(mode, (32, 24), (40, 120, 220, 180) if "A" in mode else (40, 120, 220))
+        buf = io.BytesIO()
+        im.save(buf, format=fmt)
+        return f"data:image/{fmt.lower()};base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+    imgs = [make_b64("PNG", "RGBA"), make_b64("WEBP"), make_b64("GIF", "P")]
+    r_img = post(teacher, "chat", {"message": "帮我解读这几张诊断截图", "images": imgs})
+    assert "带图=True" in r_img["reply"]
+    last_content = captured[-1][-1]["content"]
+    assert isinstance(last_content, list) and len(last_content) == 4
+    assert all(p["image_url"]["url"].startswith("data:image/jpeg;base64,") for p in last_content[1:])
+
+    post(teacher, "chat", {"message": "坏图", "images": ["data:image/png;base64,bm90YW5pbWFnZQ=="]}, 422)
+    post(teacher, "chat", {"message": "太多图", "images": [imgs[0]] * 5}, 422)
+
+
+
 

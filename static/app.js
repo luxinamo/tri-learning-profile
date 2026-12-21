@@ -26,17 +26,33 @@ const typeLabel=(t,tp)=>{
   const base=dual(t),sub=t==='2E'?twiceText(tp):'';
   return sub?`${base} · ${sub}`:base;
 };
-function portraits(roles,empty=false){
+const PARENT_TIP_TEXT='更多针对孩子特点的高收益学习方法，可找班主任获取。';
+function storyParagraphsHtml(story,practice=''){
+  const blocks=String(story||'').split(/\n\s*\n+/).map(s=>s.trim()).filter(Boolean);
+  const body=blocks.map(p=>`<p>${esc(p)}</p>`).join('');
+  const tail=practice&&String(practice).trim()?`<p class="portraitTakeaway">${esc(String(practice).trim())}</p>`:'';
+  return body+tail;
+}
+function portraits(roles,empty=false,{parentTip=false,teacherMarks=false}={}){
   if(!roles?.length)return empty?'<p class="muted">已保存答卷，本次暂未匹配到学习分型。</p>':'';
-  return `<div class="portraits" aria-label="学习特征分型">${roles.map(r=>`<article class="portrait" data-role="${esc(r.scene)}">
+  const multi=roles.length>1;
+  return `<div class="portraits" aria-label="学习特征分型">${roles.map((r,idx)=>{
+    const markHtml=teacherMarks
+      ?(idx===0
+        ?`<div class="portraitBadgeRow"><span class="parentVisBadge isShown">家长端展示</span></div>`
+        :`<div class="portraitBadgeRow"><span class="parentVisBadge isStaffOnly">仅教师可见</span></div>`)
+      :'';
+    const tipHtml=parentTip?`<p class="portraitCta">${esc(PARENT_TIP_TEXT)}</p>`:'';
+    return `<article class="portrait${teacherMarks&&multi&&idx===0?' isParentPrimary':''}" data-role="${esc(r.scene)}">
     <div class="stage"><div class="art" aria-hidden="true" data-scene="${esc(r.scene)}"></div></div>
-    <div class="portraitText"><h2>${esc(r.name)}</h2><strong>${esc(r.theme)}</strong><p>${esc(r.story)}</p><p>${esc(r.practice)}</p></div>
-    </article>`).join('')}</div>`
+    <div class="portraitText">${markHtml}<h2>${esc(r.name)}</h2><strong>${esc(r.theme)}</strong><div class="portraitCopy">${storyParagraphsHtml(r.story,r.practice)}</div>${tipHtml}</div>
+    </article>`;
+  }).join('')}</div>`
 }
 let stopMotion,onLeave;
 const baseHref=()=>location.pathname+location.search;
 let openAfterLogin=staff&&['#guide','#speeches','#catalog'].includes(location.hash)?location.hash:'';
-if(['#qna','#guide','#speeches','#catalog','#record','#family'].includes(location.hash)||/^#step-\d+$/.test(location.hash))history.replaceState({},'',baseHref());
+if(['#qna','#guide','#speeches','#catalog','#record','#family','#chat'].includes(location.hash)||/^#step-\d+$/.test(location.hash))history.replaceState({},'',baseHref());
 let contextToken='',isAdmin=false;
 let navPop=false,navKey='',lastGuardPop=0;
 let form,opts,items,catalogData=null,user='',phone='',answers,files=[],verified=new Set(),step=0,requestId,historyRows=[],familyChildren=[],activeChildName='',surveyNickname='',surveyMode='current',busy=false,returnPage,started=false,scriptJob=null;
@@ -49,6 +65,29 @@ const COPY_ICON='<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="9" w
 const EDIT_ICON='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
 const THUMB_DOWN='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 13V4h3v9Zm-3-9H6.7a2 2 0 0 0-1.9 1.5L3.5 10.7A2 2 0 0 0 5.4 13H10l-.8 3.8a1.6 1.6 0 0 0 1.6 2h.3L14 13Z"/></svg>';
 const SEARCH_ICON='<svg class="searchIcon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>';
+const CHAT_ICON='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a8.5 8.5 0 0 1-8.5 8.5c-1.4 0-2.8-.3-4-.9L3 21l1.4-5.1A8.5 8.5 0 1 1 21 12Z"/><path d="M9 11h6m-6 3h4"/></svg>';
+const IMG_ICON='<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-4 4-2-2-7 7"/></svg>';
+const SEND_ICON='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4Z"/></svg>';
+const QUICK_GENERAL=[
+  '这 6 种学习分型怎么区分？用大白话分别举个例子',
+  '家长说孩子不是笨、就是粗心坐不住，该怎么回？',
+  '我想发一张医院评估/韦氏报告或家长聊天截图，你能怎么帮我解读？',
+];
+const QUICK_STUDENT=[
+  '用大白话讲讲这个孩子的核心卡点是什么，为什么学校里学着吃力？',
+  '跟这位家长沟通时，推荐怎么说？有哪些容易踩的坑？',
+  '结合他的原始答卷和评估记录，接下来最应该先抓哪一两件事？',
+];
+const chatState={
+  open:false,
+  origin:null,
+  contextKey:'',
+  student:null,
+  messages:[],
+  pendingImages:[],
+  sending:false,
+  lastUserPrompt:'',
+};
 const backIconBtn=(act,label,cls='heroBackIcon',value='')=>`<button type="button" class="${cls}" data-action="${act}"${value?` data-value="${esc(value)}"`:''} aria-label="${esc(label)}" title="${esc(label)}">${BACK_ICON}</button>`;
 function navStateUrl(st){
   const b=baseHref();
@@ -57,6 +96,7 @@ function navStateUrl(st){
   if(st.view==='speeches')return b+'#speeches';
   if(st.view==='record')return b+'#record';
   if(st.view==='familyView')return b+'#family';
+  if(st.view==='chat')return b+'#chat';
   if(st.view==='survey')return b+'#step-'+(Number(st.step||0)+1);
   return b;
 }
@@ -113,10 +153,14 @@ const CAT_LABELS={trait:'孩子特征',goal:'教学目标',advice:'沟通与教�
 const POSITIVE_ITEMS=new Set(['absorb','repeat','logic','talk']);
 const button=(title,act,cls='plain',value='')=>`<button type="button" class="${cls}" data-action="${act}" data-value="${esc(value)}">${esc(title)}</button>`;
 const box=(name,title,checked=false)=>`<label class="check"><input type="checkbox" name="${name}" ${checked?'checked':''}><span>${title}</span></label>`;
-const chips=(types,tp)=>types.map(t=>{
+const chips=(types,tp)=>types.map((t,idx)=>{
   const sub=t==='2E'?twiceText(tp):'';
-  const title=t==='2E'&&tp?.detail?` title="${esc(tp.detail)}"`:'';
-  return `<span class="chip${sub?' hasTwice':''}" data-type="${esc(t)}"${title}><span>${esc(dual(t))}</span>${sub?`<em class="chipSub">${esc(sub)}</em>`:''}</span>`;
+  const showParent=types.length>1&&idx===0;
+  const titleParts=[];
+  if(showParent)titleParts.push('家长端展示此分型');
+  if(t==='2E'&&tp?.detail)titleParts.push(tp.detail);
+  const title=titleParts.length?` title="${esc(titleParts.join(' · '))}"`:'';
+  return `<span class="chip${sub?' hasTwice':''}${showParent?' isParentShown':''}" data-type="${esc(t)}"${title}><span>${esc(dual(t))}</span>${showParent?'<em class="chipParent">家长端</em>':''}${sub?`<em class="chipSub">${esc(sub)}</em>`:''}</span>`;
 }).join(' ')||'待补充观察';
 const titles=['基本信息与学习情况','学习与日常表现','家庭期望','评估与材料','核对并提交'];
 const familyURL=new URL('/learning-profile/',location.origin).href;
@@ -207,12 +251,37 @@ function stopActivity(){
   if(actTimer){clearInterval(actTimer);actTimer=null}
   actAccum=0;actDraftSec=0;actLastTick=0;actVisitSentAt.clear();
 }
+function syncChatFab(){
+  if(!staff)return;
+  let fab=$('#aiChatFab');
+  if(!fab){
+    fab=document.createElement('button');
+    fab.type='button';
+    fab.id='aiChatFab';
+    fab.className='aiChatFab';
+    fab.dataset.action='openChat';
+    fab.hidden=true;
+    document.body.append(fab);
+  }
+  const show=Boolean(staff&&user&&!chatState.open);
+  fab.hidden=!show;
+  if(!show)return;
+  const onStudent=Boolean(current&&($('.teacherRecord')||current.familyPreview));
+  fab.classList.toggle('hasStudent',onStudent);
+  const label=onStudent?`问分型助手（针对${current.name}）`:'打开分型沟通助手';
+  fab.setAttribute('aria-label',label);
+  fab.title=label;
+  fab.innerHTML=`${CHAT_ICON}<span class="fabLabel">分型助手</span>${onStudent?'<i class="fabDot" aria-hidden="true"></i>':''}`;
+}
 function draw(html){
   onLeave?.();onLeave=null;
   stopMotion?.();stopMotion=null;
+  const isChat=html.includes('class="chatPage"');
+  chatState.open=isChat;
   $('header').hidden=!user;
   main.classList.toggle('landing',!user);
-  if(staff&&user&&current?.familyPreview){
+  main.classList.toggle('teacherShell',Boolean(staff&&user&&!isChat));
+  if(staff&&user&&current?.familyPreview&&!isChat){
     nav.innerHTML=button('← 返回列表','closeFamily');
     acct.innerHTML=button('退出','exit','signout');
   }else if(user){
@@ -229,6 +298,7 @@ function draw(html){
     el.innerHTML=`<img alt="" src="assets/${esc(name)}.webp">`;
   });
   if(scenes.length)stopMotion=()=>scenes.forEach(stop=>stop?.());
+  syncChatFab();
   window.scrollTo(0,0);message('');
 }
 function message(s,error=false){
@@ -400,7 +470,7 @@ function renderFamilyHome({replace=false}={}){
         </div>
       </div>
       ${switcher}
-      ${portraits(active.roles,true)}
+      ${portraits(active.roles,true,{parentTip:true})}
     </div></div></section>`);
   navSync({view:'home',child:active.name},{replace});
   recordResultVisit(active.name);
@@ -517,6 +587,27 @@ function syncSpeechTextAcrossData(pid,text,edited){
 }
 function syncSpeechTextDom(pid,text,edited){
   syncSpeechTextAcrossData(pid,text,edited);
+  if(pid.startsWith('ROLE:')){
+    const parts=String(text||'').split(/\n\s*\n+/).map(s=>s.trim()).filter(Boolean);
+    const story=parts.length>1?parts.slice(0,-1).join('\n\n'):(parts[0]||'');
+    const practice=parts.length>1?parts.at(-1):'';
+    for(const box of $$('.storyText')){
+      if(box.dataset.roleEdit!==pid)continue;
+      const body=box.querySelector('.storyTextBody');
+      if(body)body.innerHTML=storyParagraphsHtml(story,practice);
+      const head=box.querySelector('.storyTextTitle');
+      let badge=box.querySelector('.editedTag');
+      if(edited&&!badge&&head){
+        badge=document.createElement('span');
+        badge.className='editedTag';
+        badge.textContent='已修改';
+        head.append(badge);
+      }else if(!edited&&badge){
+        badge.remove();
+      }
+    }
+    return;
+  }
   for(const box of $$('.speechPara')){
     if(box.dataset.paraId!==pid)continue;
     box.classList.toggle('isEdited',Boolean(edited));
@@ -537,23 +628,25 @@ function syncSpeechTextDom(pid,text,edited){
 function openSpeechEditModal(pid){
   if(!staff||!user||!isAdmin||!pid)return;
   closeActiveDialog();
-  const boxEl=$$('.speechPara').find(el=>el.dataset.paraId===pid);
+  const isRole=pid.startsWith('ROLE:');
+  const boxEl=isRole?null:$$('.speechPara').find(el=>el.dataset.paraId===pid);
   const meta=paraMeta.get(pid)||{text:boxEl?.querySelector('.paraBody')?.textContent||'',edited:Boolean(boxEl?.classList.contains('isEdited')),title:''};
-  const currentText=boxEl?.querySelector('.paraBody')?.textContent||meta.text||'';
+  const currentText=(isRole?meta.text:boxEl?.querySelector('.paraBody')?.textContent)||meta.text||'';
+  const editHint=isRole?'空行分段，最后一段为底部总结；保存后家长端与分型说明同步更新，第一版永久保留':'原始第一版永久保留，随时可一键回退';
   const dlg=document.createElement('dialog');
   dlg.className='modalDialog speechEditDialog';
   dlg.innerHTML=`<div class="modalBox">
     <div class="modalHead">
       <div class="modalTitleGroup">
-        <h3>修改话术</h3>
+        <h3>${isRole?'修改分型说明':'修改话术'}</h3>
         <div class="modalMetaRow"><span class="entryCode">${esc(pid)}</span>${meta.edited?'<span class="editedTag">当前已修改</span>':'<span class="v1Tag">第一版</span>'}</div>
       </div>
       <button type="button" class="modalClose" aria-label="关闭">×</button>
     </div>
     <div class="modalBody">
       ${meta.title?`<p class="modalSub">${esc(meta.title)}</p>`:''}
-      <textarea class="speechEditArea" rows="7" maxlength="4000" aria-label="话术正文">${esc(currentText)}</textarea>
-      <div class="editCountRow"><span class="editCharCount">共 ${currentText.length} 字</span><span class="muted">原始第一版永久保留，随时可一键回退</span></div>
+      <textarea class="speechEditArea" rows="${isRole?11:7}" maxlength="4000" aria-label="话术正文">${esc(currentText)}</textarea>
+      <div class="editCountRow"><span class="editCharCount">共 ${currentText.length} 字</span><span class="muted">${editHint}</span></div>
       <p class="modalError" role="alert"></p>
     </div>
     <div class="modalFoot speechEditFoot">
@@ -718,6 +811,12 @@ function renderTypeScriptBlock(ts,{showTitle=false}={}){
 async function openGuide(){
   const list=await api('guide');
   if(!staff||!user)return;
+  for(const r of list){
+    if(r.roleEditId){
+      const full=r.practice?`${r.story}\n\n${r.practice}`:(r.story||'');
+      paraMeta.set(r.roleEditId,{text:full,edited:Boolean(r.roleEdited),title:`${dual(r.type)} · 家长端分型说明`});
+    }
+  }
   draw(`<section class="guide">
     <div class="heroBand guideSticky"><div class="wrap guideBar">
       <div class="guideBarHead">${backIconBtn('back','返回','heroBackIcon compactBack')}<h1>分型说明</h1></div>
@@ -727,13 +826,20 @@ async function openGuide(){
       ${list.map((r,i)=>`<article class="guideRole" id="guide-${i}" data-role="${esc(r.scene)}" data-type="${esc(r.type)}" tabindex="-1">
         <div class="portrait" data-role="${esc(r.scene)}"><div class="stage"><div class="art" aria-hidden="true" data-scene="${esc(r.scene)}"></div></div>
         <div class="portraitText"><h2>${esc(dual(r.type))}</h2><strong>${esc(r.theme)}</strong></div></div>
-        <div class="storyText"><h3>学习特征与应试错位</h3><p>${esc(r.story)}</p><p>${esc(r.practice)}</p></div>
+        <div class="storyText" data-role-edit="${esc(r.roleEditId||'')}">
+          <div class="storyTextHead">
+            <div class="storyTextTitle"><h3>家长端分型说明</h3>${r.roleEdited?'<span class="editedTag">已修改</span>':''}</div>
+            ${isAdmin&&r.roleEditId?`<button type="button" class="voteBtn voteEdit" data-action="editSpeech" data-para="${esc(r.roleEditId)}">${EDIT_ICON}<span>修改</span></button>`:''}
+          </div>
+          <div class="storyTextBody">${storyParagraphsHtml(r.story,r.practice)}</div>
+        </div>
         <div class="criteria"><h3>分型依据</h3><ul>${r.criteria.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>
         ${r.script?`<div class="guideScript"><h3>分型沟通话术</h3>${renderTypeScriptBlock(r.script)}</div>`:''}
       </article>`).join('')}
       <section class="criteria"><h2>多个方向同时符合时</h2>
       <p>2E 和迁移性障碍互斥，同时符合时保留迁移性障碍。规则依赖与能力方向（迁移性障碍、2E）均优先于语言性学习障碍，其中一项与语言性学习障碍同时符合时，先列规则依赖或能力方向，再列语言性学习障碍。</p>
-      <p>其余组合中，规则依赖排在 2E、迁移性障碍或语言性学习障碍之前；只有 2E 和注意力障碍时，2E 在前。早慧不再要求智商或高分，仅在其余五类方向均未命中时单列，不覆盖任何已命中的方向。</p></section>
+      <p>其余组合中，规则依赖排在 2E、迁移性障碍或语言性学习障碍之前；只有 2E 和注意力障碍时，2E 在前。早慧不再要求智商或高分，仅在其余五类方向均未命中时单列，不覆盖任何已命中的方向。</p>
+      <p><strong>家长端单结果展示：</strong>当孩子同时命中两个分型时，家长端只展示其中一个——若两者置信度有明显高低（例如明确诊断/已核韦氏原件高于一般问卷推断），展示置信度更高的那个；若置信度相当，按「注意力障碍 → 迁移性障碍 → 早慧 → 2E → 规则依赖 → 语言性学习障碍」顺序展示第一个。教师端仍完整保留两个分型，并把家长端展示的那项排在首位标注。</p></section>
     </div></div></section>`);
   $('#nav [data-action="guide"]').setAttribute('aria-current','page');
   navSync({view:'guide'});
@@ -1276,7 +1382,7 @@ async function openFamilyView(id){
   draw(`<section class="family">
     <div class="heroBand familyStage"><div class="wrap">
       <div class="line heroHead"><div class="recordNameGroup">${backIconBtn('closeFamily','返回列表','heroBackIcon')}<h1>${esc(c.name)}</h1></div><span class="heroTag">家长视图预览</span></div>
-      ${portraits(c.roles,true)}
+      ${portraits(c.roles,true,{parentTip:true})}
     </div></div></section>`);
   navSync({view:'familyView',id});
   $('#nav [data-action=closeFamily]').focus({preventScroll:true})
@@ -1423,7 +1529,7 @@ async function loadStudentScript(c,regenerate=false){
 function resultBody(c){
   if(!staff)return '';
   const r=c.result;
-  const roleCards=`<section class="resultPortraits" aria-label="分型结果">${portraits(c.roles,true)}</section>`;
+  const roleCards=`<section class="resultPortraits" aria-label="分型结果">${portraits(c.roles,true,{teacherMarks:true})}</section>`;
   const part1=c.typeScripts?.length
     ?`<section class="resultSpeeches"><h2>分型沟通话术</h2>${c.typeScripts.map(ts=>renderTypeScriptBlock(ts,{showTitle:true})).join('')}</section>`
     :'';
@@ -1850,10 +1956,14 @@ async function displayRecord(documentType){
  const r=c.result;
  const extraEvidence=teacherMode&&r?r.evidence.filter(t=>!r.steps?.checks?.some(x=>x.reason===t)):[];
  const roleBadges=teacherMode
-   ?(r.types.map(x=>{
+   ?(r.types.map((x,idx)=>{
      const sub=x==='2E'?twiceText(r.twicePair):'';
-     const title=x==='2E'&&r.twicePair?.detail?` title="${esc(r.twicePair.detail)}"`:'';
-     return `<span class="resultRole${sub?' hasTwice':''}" data-type="${esc(x)}"${title}><span>${esc(dual(x))}</span>${sub?`<em class="roleSub">${esc(sub)}</em>`:''}</span>`;
+     const showParent=r.types.length>1&&idx===0;
+     const titleParts=[];
+     if(showParent)titleParts.push('家长端展示此分型');
+     if(x==='2E'&&r.twicePair?.detail)titleParts.push(r.twicePair.detail);
+     const title=titleParts.length?` title="${esc(titleParts.join(' · '))}"`:'';
+     return `<span class="resultRole${sub?' hasTwice':''}${showParent?' isParentShown':''}" data-type="${esc(x)}"${title}><span>${esc(dual(x))}</span>${showParent?'<em class="parentTag">家长端展示</em>':''}${sub?`<em class="roleSub">${esc(sub)}</em>`:''}</span>`;
    }).join('')||'<span class="resultRole">再观察几个具体情境</span>')
    :(c.roles?.map(x=>`<span class="resultRole" data-role="${esc(x.scene)}">${esc(x.name)}</span>`).join('')||'');
  const hist=teacherMode&&Array.isArray(c.recordHistory)?c.recordHistory:[];
@@ -1974,8 +2084,319 @@ async function restoreLogin(){
       ${button('重试','retrySession','primary')} ${button('退出','exit')}</section></div></div>`)
   }
 }
+function captureChatOrigin(){
+  if(current&&$('.teacherRecord')&&!current.familyPreview){
+    return {
+      view:'record',id:current.id,tab:recordTab,label:current.name,
+      student:{
+        recordId:current.id,name:current.name,grade:current.answers?.grade||'',
+        types:current.result?.types||[],twicePair:current.result?.twicePair||null,source:'page',
+      },
+    };
+  }
+  if(current?.familyPreview&&$('.family')){
+    return {
+      view:'familyView',id:current.id,label:`${current.name}（家长视图）`,
+      student:{
+        recordId:current.id,name:current.name,grade:current.answers?.grade||'',
+        types:[],twicePair:null,source:'page',
+      },
+    };
+  }
+  if($('.guide'))return {view:'guide',label:'分型说明',student:null};
+  if($('.speechCatalog'))return {view:'speeches',label:'话术清单',student:null};
+  return {view:'home',phone,label:'评测记录',student:null};
+}
+function formatChatReply(text){
+  const lines=String(text||'').replace(/\r\n/g,'\n').split('\n');
+  const inline=s=>esc(s).replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>');
+  const out=[];
+  let para=[],list=[],listTag='';
+  const flushPara=()=>{if(para.length){out.push(`<p>${para.map(inline).join('<br>')}</p>`);para=[]}};
+  const flushList=()=>{if(list.length){out.push(`<${listTag}>${list.map(it=>`<li>${inline(it)}</li>`).join('')}</${listTag}>`);list=[];listTag=''}};
+  for(const raw of lines){
+    const line=raw.trim();
+    if(!line){flushPara();flushList();continue}
+    const h=line.match(/^#{1,4}\s+(.+)$/);
+    if(h){flushPara();flushList();out.push(`<h4>${inline(h[1])}</h4>`);continue}
+    const ul=line.match(/^[-*·•]\s+(.+)$/);
+    if(ul){flushPara();if(listTag&&listTag!=='ul')flushList();listTag='ul';list.push(ul[1]);continue}
+    const ol=line.match(/^\d+[.、]\s+(.+)$/);
+    if(ol){flushPara();if(listTag&&listTag!=='ol')flushList();listTag='ol';list.push(ol[1]);continue}
+    flushList();para.push(line);
+  }
+  flushPara();flushList();
+  return out.join('')||`<p>${esc(text||'')}</p>`;
+}
+async function prepareChatImage(file){
+  if(!file||file.size>8*1024*1024)throw Error('单张图片不能超过 8 MB。');
+  if(!file.size)throw Error('图片为空，请重新选择。');
+  try{
+    const bmp=await createImageBitmap(file);
+    const maxSide=1600;
+    const scale=Math.min(1,maxSide/Math.max(bmp.width,bmp.height));
+    const w=Math.max(1,Math.round(bmp.width*scale)),h=Math.max(1,Math.round(bmp.height*scale));
+    const canvas=document.createElement('canvas');
+    canvas.width=w;canvas.height=h;
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#ffffff';
+    ctx.fillRect(0,0,w,h);
+    ctx.drawImage(bmp,0,0,w,h);
+    bmp.close?.();
+    return {dataUrl:canvas.toDataURL('image/jpeg',0.86),name:file.name||'粘贴截图.jpg'};
+  }catch{
+    const dataUrl=await new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(String(reader.result||''));
+      reader.onerror=()=>reject(new Error('无法读取该图片。'));
+      reader.readAsDataURL(file);
+    });
+    return {dataUrl,name:file.name||'粘贴图片'};
+  }
+}
+async function addChatFiles(fileList){
+  const list=Array.from(fileList||[]).filter(f=>f&&(f.type.startsWith('image/')||/\.(png|jpe?g|webp|gif|bmp|tiff?|heic|heif)$/i.test(f.name||'')));
+  if(!list.length){message('只支持粘贴或选择图片文件。',true);return}
+  for(const f of list){
+    if(chatState.pendingImages.length>=4){message('单次最多附带 4 张图片。',true);break}
+    try{
+      const item=await prepareChatImage(f);
+      chatState.pendingImages.push(item);
+    }catch(e){
+      message(e.message||'图片处理失败。',true);
+    }
+  }
+  paintChatPending();
+}
+function paintChatPending(){
+  const host=$('#chatThumbRow');
+  if(!host)return;
+  host.hidden=!chatState.pendingImages.length;
+  host.innerHTML=chatState.pendingImages.map((im,i)=>`<div class="chatThumb">
+    ${im.dataUrl.startsWith('data:image/heic')||im.dataUrl.startsWith('data:image/tiff')
+      ?`<span class="chatThumbAlt">${esc(im.name.slice(0,12))}</span>`
+      :`<img src="${im.dataUrl}" alt="${esc(im.name)}">`}
+    <button type="button" class="chatThumbDel" data-action="chatRemoveImg" data-value="${i}" aria-label="移除图片">×</button>
+  </div>`).join('');
+  updateChatSendState();
+}
+function updateChatSendState(){
+  const ta=$('#chatInput'),btn=$('#chatSendBtn');
+  if(!ta||!btn)return;
+  btn.disabled=chatState.sending||(!ta.value.trim()&&!chatState.pendingImages.length);
+}
+function chatContextBadgeHtml(){
+  const st=chatState.student;
+  if(!st){
+    return `<span class="chatCtxPill">通用模式 · 发 11 位手机号可查单生</span>`;
+  }
+  const typeTxt=st.types?.length?st.types.map(t=>typeLabel(t,st.twicePair)).join(' / '):'';
+  const meta=[st.grade,st.phoneMasked,typeTxt].filter(Boolean).join(' · ');
+  return `<span class="chatCtxPill isStudent"><i aria-hidden="true"></i><b>当前学生：${esc(st.name)}</b>${meta?`<span>${esc(meta)}</span>`:''}</span>
+    <button type="button" class="heroBtnGhost chatSmallBtn" data-action="chatClearStudent">切回通用</button>`;
+}
+function paintChatStream(){
+  const stream=$('#chatStream'),ctxHost=$('#chatCtxHost');
+  if(ctxHost)ctxHost.innerHTML=chatContextBadgeHtml();
+  if(!stream)return;
+  if(!chatState.messages.length&&!chatState.sending){
+    const st=chatState.student;
+    const quicks=st?QUICK_STUDENT:QUICK_GENERAL;
+    const intro=st
+      ?`已读取「${st.name}」的原始评测记录。只回答学习分型、家长沟通话术和文字/诊断/聊天截图解读，我会用最直白的大白话为您解答。`
+      :'只回答学习分型、家长沟通话术，支持直接粘贴医院评估/韦氏报告或家长聊天截图帮您解读。如需问具体孩子，直接发家长 11 位手机号即可（不要只发昵称）。';
+    stream.innerHTML=`<div class="chatWelcome">
+      <div class="chatWelcomeIcon" aria-hidden="true">${CHAT_ICON}</div>
+      <h2>${st?`关于「${esc(st.name)}」想聊什么？`:'有什么分型或沟通问题？'}</h2>
+      <p>${esc(intro)}</p>
+      <div class="chatQuickWrap">
+        <span class="chatQuickLabel">最常问的三个问题</span>
+        <div class="chatQuickGrid">${quicks.map((q,i)=>`<button type="button" class="chatQuickBtn" data-action="chatQuick" data-value="${i}"><span>${esc(q)}</span><b aria-hidden="true">→</b></button>`).join('')}</div>
+      </div>
+    </div>`;
+    return;
+  }
+  const bubbles=chatState.messages.map((m,idx)=>{
+    if(m.role==='user'){
+      const imgHtml=m.images?.length
+        ?`<div class="chatMsgImgs">${m.images.map(src=>`<img src="${src}" alt="上传截图">`).join('')}</div>`
+        :'';
+      return `<article class="chatMsg isUser"><div class="chatBubble">${imgHtml}${m.text?`<p class="chatUserText">${esc(m.text)}</p>`:''}</div></article>`;
+    }
+    const candHtml=m.candidates?.length
+      ?`<div class="chatCandRow">${m.candidates.map((c,ci)=>{
+        const sub=[c.grade,c.types?.length?c.types.map(dual).join(' / '):''].filter(Boolean).join(' · ');
+        return `<button type="button" class="outline chatCandBtn" data-action="chatPickStudent" data-msg="${idx}" data-value="${ci}"><b>${esc(c.name)}</b>${sub?`<span>${esc(sub)}</span>`:''}</button>`;
+      }).join('')}</div>`
+      :'';
+    return `<article class="chatMsg isAi${m.error?' isErr':''}">
+      <div class="chatAvatar" aria-hidden="true">${CHAT_ICON}</div>
+      <div class="chatBubble">
+        <div class="chatReplyBody">${formatChatReply(m.text)}</div>
+        ${candHtml}
+        ${!m.error&&!m.candidates?.length?`<div class="chatMsgFoot"><button type="button" class="voteBtn chatCopyBtn" data-action="chatCopyReply" data-value="${idx}">${COPY_ICON}<span>复制回复</span></button></div>`:''}
+      </div>
+    </article>`;
+  }).join('');
+  const thinking=chatState.sending
+    ?`<article class="chatMsg isAi isThinking" role="status" aria-live="polite">
+      <div class="chatAvatar" aria-hidden="true"><div class="specOrb chatOrb"><span class="specRing specRingA"></span><span class="specRing specRingB"></span><span class="specCore"></span></div></div>
+      <div class="chatBubble"><p class="muted">正在查阅话术库与记录，为您整理大白话回复…</p></div>
+    </article>`
+    :'';
+  stream.innerHTML=`<div class="chatThread">${bubbles}${thinking}</div>`;
+  stream.scrollTop=stream.scrollHeight;
+}
+function renderChatPage({replace=false}={}){
+  const origLabel=chatState.origin?.label||'评测记录';
+  draw(`<section class="chatPage">
+    <div class="heroBand chatHeroBand"><div class="wrap chatHeroInner">
+      <div class="chatHeroLeft">
+        ${backIconBtn('closeChat',`返回${origLabel}`,'heroBackIcon')}
+        <div class="chatHeroTitle">
+          <h1>分型沟通助手</h1>
+          <span class="chatReturnHint">返回：${esc(origLabel)}</span>
+        </div>
+      </div>
+      <div class="chatHeroRight">
+        <div id="chatCtxHost" class="chatCtxHost">${chatContextBadgeHtml()}</div>
+        <button type="button" class="heroBtnGhost chatSmallBtn" data-action="chatReset">清空对话</button>
+        <button type="button" class="heroBtn chatSmallBtn" data-action="closeChat">关闭返回</button>
+      </div>
+    </div></div>
+    <div class="chatBody"><div class="wrap chatWrap">
+      <div id="chatStream" class="chatStream" aria-live="polite"></div>
+      <form id="chatForm" class="chatComposer" novalidate>
+        <div id="chatThumbRow" class="chatThumbRow" hidden></div>
+        <div class="chatInputRow">
+          <label class="chatImgPick" title="添加诊断报告、聊天记录或文字截图">
+            <input id="chatImgInput" type="file" accept="image/*" multiple>
+            ${IMG_ICON}<span>图片</span>
+          </label>
+          <textarea id="chatInput" rows="1" maxlength="2500" placeholder="输入分型相关问题，或直接 Ctrl+V / Cmd+V 粘贴诊断报告、聊天记录截图…" aria-label="输入问题"></textarea>
+          <button type="submit" id="chatSendBtn" class="primary chatSendBtn" disabled>${SEND_ICON}<span>发送</span></button>
+        </div>
+        <p class="chatRuleHint">仅回答学习分型、评测记录与话术沟通问题；支持粘贴任意图片（仅解读文字、诊断报告和聊天截图），不联网搜索。</p>
+      </form>
+    </div></div>
+  </section>`);
+  navSync({view:'chat'},{replace});
+  paintChatStream();
+  paintChatPending();
+  const ta=$('#chatInput');
+  const onPaste=e=>{
+    if(!$('#chatForm'))return;
+    const items=Array.from(e.clipboardData?.items||[]);
+    const imgFiles=items.filter(it=>it.kind==='file'&&(it.type.startsWith('image/')||!it.type)).map(it=>it.getAsFile()).filter(Boolean);
+    const directFiles=imgFiles.length?imgFiles:Array.from(e.clipboardData?.files||[]).filter(f=>f.type.startsWith('image/'));
+    if(directFiles.length){
+      e.preventDefault();
+      void addChatFiles(directFiles);
+    }
+  };
+  document.addEventListener('paste',onPaste);
+  onLeave=()=>document.removeEventListener('paste',onPaste);
+  ta?.addEventListener('input',updateChatSendState);
+  ta?.addEventListener('keydown',e=>{
+    if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
+      e.preventDefault();
+      if(!$('#chatSendBtn')?.disabled)void submitChatTurn();
+    }
+  });
+  ta?.focus({preventScroll:true});
+}
+function openChat(){
+  if(!staff||!user)return;
+  const orig=captureChatOrigin();
+  const nextKey=orig.student?`student:${orig.student.recordId}`:'general';
+  chatState.origin=orig;
+  if(chatState.contextKey!==nextKey){
+    chatState.contextKey=nextKey;
+    chatState.student=orig.student?{...orig.student}:null;
+    chatState.messages=[];
+    chatState.pendingImages=[];
+    chatState.lastUserPrompt='';
+  }
+  renderChatPage();
+}
+async function restoreChatOrigin(){
+  const orig=chatState.origin||{view:'home',phone:''};
+  if(orig.view==='record'&&orig.id){
+    if(current&&current.id===orig.id&&!current.familyPreview){
+      recordTab=orig.tab||'result';
+      await displayRecord();
+    }else{
+      await readRecord(orig.id,orig.tab||'result');
+    }
+  }else if(orig.view==='familyView'&&orig.id){
+    await openFamilyView(orig.id);
+  }else if(orig.view==='guide'){
+    await openGuide();
+  }else if(orig.view==='speeches'){
+    await openSpeeches();
+  }else{
+    phone=orig.phone||'';
+    await home();
+  }
+}
+async function closeChat(){
+  if(!chatState.open)return;
+  if(history.state?.lpNav&&history.state.view==='chat'){
+    history.back();
+    return;
+  }
+  await restoreChatOrigin();
+}
+async function submitChatTurn(overrideText=null){
+  if(!staff||!user||chatState.sending)return;
+  const ta=$('#chatInput');
+  const text=(overrideText!==null?overrideText:(ta?.value||'')).trim();
+  const imgs=overrideText!==null?[]:chatState.pendingImages.map(im=>im.dataUrl);
+  if(!text&&!imgs.length)return;
+  if(text)chatState.lastUserPrompt=text;
+  const hist=chatState.messages
+    .filter(m=>!m.error&&!m.candidates?.length&&m.text)
+    .slice(-10)
+    .map(m=>({role:m.role,content:m.text}));
+  chatState.messages.push({role:'user',text,images:imgs});
+  if(ta&&overrideText===null)ta.value='';
+  if(overrideText===null)chatState.pendingImages=[];
+  chatState.sending=true;
+  paintChatPending();
+  paintChatStream();
+  try{
+    const payload={
+      message:text,
+      images:imgs,
+      history:hist,
+      ...(chatState.student?.recordId?{recordId:chatState.student.recordId,studentSource:chatState.student.source||'page'}:{}),
+    };
+    const res=await api('chat',payload);
+    if(res.student){
+      chatState.student=res.student;
+      chatState.contextKey=`student:${res.student.recordId}`;
+    }
+    chatState.messages.push({
+      role:'assistant',
+      text:res.reply||'暂时没有回复内容，请重试。',
+      candidates:Array.isArray(res.candidates)?res.candidates:[],
+    });
+  }catch(e){
+    chatState.messages.push({
+      role:'assistant',
+      text:e.status?e.message:'分型助手暂时无法响应，请稍后重试。',
+      error:true,
+    });
+  }finally{
+    chatState.sending=false;
+    paintChatStream();
+    updateChatSendState();
+    $('#chatInput')?.focus({preventScroll:true});
+  }
+}
 document.addEventListener('submit',e=>{
  e.preventDefault();const f=e.target;const d=Object.fromEntries(new FormData(f));
+ if(staff&&f.id==='chatForm'){void submitChatTurn();return}
  if(staff&&f.id==='search'){
    const raw=String(d.phone??'').trim();
    search(raw);return
@@ -2002,6 +2423,47 @@ document.addEventListener('click',e=>{
  if(k==='share'&&staff&&user){e.preventDefault();void copyFamilyURL();return}
  if(k==='vote'&&staff&&user){void handleVote(btn);return}
  if(k==='editSpeech'&&staff&&user&&isAdmin){openSpeechEditModal(btn.dataset.para);return}
+ if(k==='openChat'&&staff&&user){openChat();return}
+ if(k==='closeChat'&&staff&&user){void closeChat();return}
+ if(k==='chatReset'&&staff&&user){
+   chatState.messages=[];chatState.pendingImages=[];chatState.lastUserPrompt='';
+   paintChatPending();paintChatStream();return;
+ }
+ if(k==='chatClearStudent'&&staff&&user){
+   chatState.student=null;chatState.contextKey='general';
+   chatState.messages=[];chatState.pendingImages=[];chatState.lastUserPrompt='';
+   paintChatPending();paintChatStream();return;
+ }
+ if(k==='chatRemoveImg'&&staff&&user){
+   chatState.pendingImages.splice(Number(v),1);paintChatPending();return;
+ }
+ if(k==='chatQuick'&&staff&&user){
+   const list=chatState.student?QUICK_STUDENT:QUICK_GENERAL;
+   const q=list[Number(v)];if(q)void submitChatTurn(q);return;
+ }
+ if(k==='chatCopyReply'&&staff&&user){
+   const m=chatState.messages[Number(v)];
+   if(m?.text)void copyParagraphText(m.text).then(ok=>{if(ok)message('已复制回复内容')});
+   return;
+ }
+ if(k==='chatPickStudent'&&staff&&user){
+   const msgIdx=Number(btn.dataset.msg),candIdx=Number(v);
+   const cand=chatState.messages[msgIdx]?.candidates?.[candIdx];
+   if(cand){
+     chatState.student=cand;
+     chatState.contextKey=`student:${cand.recordId}`;
+     paintChatStream();
+     const strippedPrompt=(chatState.lastUserPrompt||'')
+       .replace(/(?:\+?86[\s-]*)?1[3-9]\d[\s-]?\d{4}[\s-]?\d{4}/g,'')
+       .replace(/\s+/g,' ')
+       .trim();
+     const follow=strippedPrompt&&strippedPrompt.length>=4&&!/^(?:帮我|请)?(?:查|看|搜|找)(?:一下|看)?\s*(?:这(?:位|个)?(?:孩子|同学|学生)?的?)?(?:情况|记录|评测|结果)?[？?。.]*$/.test(strippedPrompt)
+       ?`请结合「${cand.name}」的原始评测记录回答我刚才的问题：${strippedPrompt}`
+       :`请结合「${cand.name}」的原始评测记录，用大白话讲讲他的核心学习卡点和家长沟通建议`;
+     void submitChatTurn(follow);
+   }
+   return;
+ }
  if(k==='ansFilter'&&current){
    answerFilter=v==='high'?'high':'all';
    const pane=$('#pane');if(pane)pane.innerHTML=fullForm(current);
@@ -2100,11 +2562,19 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
  const f=e.target;
+ if(f.id==='chatImgInput'&&staff&&user){const list=Array.from(f.files);f.value='';void addChatFiles(list);return}
  if(f.type==='file'){const list=Array.from(f.files);f.value='';run(()=>upload(f.dataset.kind,list));return}
  if(f.matches('[data-action="switchRecord"]')&&staff&&user&&f.value){run(()=>readRecord(f.value,recordTab))}
 });
 for(const k of ['dragover','dragleave','drop'])document.addEventListener(k,e=>{
- e.preventDefault();const node=e.target.closest('.drop');if(!node)return;
+ e.preventDefault();
+ const chatDrop=e.target.closest('.chatComposer');
+ if(chatDrop&&staff&&user){
+   chatDrop.classList.toggle('drag',k==='dragover');
+   if(k==='drop')void addChatFiles(e.dataTransfer?.files);
+   return;
+ }
+ const node=e.target.closest('.drop');if(!node)return;
  node.classList.toggle('drag',k==='dragover');
  if(k==='drop'){const list=Array.from(e.dataTransfer.files);run(()=>upload(node.dataset.kind,list))}
 });
@@ -2150,6 +2620,8 @@ window.addEventListener('popstate',e=>{
           await openGuide();
         }else if(st.view==='speeches'){
           await openSpeeches();
+        }else if(st.view==='chat'){
+          renderChatPage({replace:true});
         }else{
           await home();
         }

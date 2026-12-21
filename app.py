@@ -29,8 +29,26 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from advice import artwork, credential, recommend
+from chat_ai import (
+    MAX_MESSAGE_CHARS,
+    NICKNAME_PROMPT_REPLY,
+    ask_profile_assistant,
+    extract_china_phone,
+    looks_like_nickname_student_query,
+    mask_phone,
+    normalize_chat_images,
+)
 from evidence import resolve_twice_pair
-from roles import ROLES, cards, guide, names
+from roles import (
+    ROLES,
+    ROLE_EDIT_ORIGINALS,
+    cards,
+    guide,
+    names,
+    order_types_for_display,
+    parent_cards,
+    parent_names,
+)
 from rules import FORM, ROOT, classify, need, validate, valid_minutes
 from speech_guard import permits_script
 from speech_gen import (
@@ -290,7 +308,7 @@ async def guard(req, next_handler):
         req.method == "POST"
         and req.headers.get("content-length", "").isdigit()
         and int(req.headers["content-length"])
-        > (34 * MB if path == API + "file" else 64000)
+        > (34 * MB if path == API + "file" else 12 * MB if path == API + "chat" else 64000)
     ):
         return Response(status_code=413)
     if path == API + "file":
@@ -912,9 +930,12 @@ def speech_edit(req: Request, d: dict):
     rate(req, "speech-edit", 180, subject=ident)
     pid = d.get("paraId")
     action = d.get("action", "save")
-    need(type(pid) is str and pid in PARA_INDEX, "未找到该话术段落。")
+    need(
+        type(pid) is str and (pid in PARA_INDEX or pid in ROLE_EDIT_ORIGINALS),
+        "未找到该话术段落。",
+    )
     need(action in ("save", "revert"), "请检查操作类型。")
-    original = PARA_INDEX[pid]["text"]
+    original = PARA_INDEX[pid]["text"] if pid in PARA_INDEX else ROLE_EDIT_ORIGINALS[pid]
     now = stamp()
     if action == "revert":
         with db() as c:
@@ -1139,11 +1160,11 @@ def upload(
     return meta
 
 
-def family_record(payload):
+def family_record(payload, overrides=None):
     """Only entered values and links to the family's own original documents."""
     return {
         "answers": payload["answers"],
-        "roles": cards(payload["result"]["types"]),
+        "roles": parent_cards(payload["result"], payload, overrides=overrides),
         "files": [
             {
                 **{key: f[key] for key in ("id", "name", "size", "kind")},
@@ -1628,6 +1649,7 @@ def teacher_result_view(result, record=None):
         )
 
     out = dict(result)
+    out["types"] = order_types_for_display(result, record)
     for key in ("facts", "evidence", "flags", "comparison"):
         if key in result:
             out[key] = [wording(t) for t in result[key]]
@@ -1671,7 +1693,7 @@ def teacher_summary(data):
         )
 
     return dict(
-        types=data["result"]["types"],
+        types=order_types_for_display(data["result"], data),
         dob=dob,
         grade=a.get("grade"),
         schoolType=a.get("schoolType"),
@@ -1795,7 +1817,7 @@ def listed_records(ident, scope, code, query=None, *, grouped=False):
     return dict(rows=rows, people=len(seen))
 
 
-def parent_children_summary(c, ident, isolated):
+def parent_children_summary(c, ident, isolated, overrides=None):
     """Return latest role cards for all evaluated children in this verified household."""
     if isolated:
         row = c.execute(
@@ -1811,7 +1833,7 @@ def parent_children_summary(c, ident, isolated):
                 "name": unseal(row["name"]),
                 "at": row["at"],
                 "current": True,
-                "roles": cards(data["result"]["types"]),
+                "roles": parent_cards(data["result"], data, overrides=overrides),
             }
         ]
     owner_row = c.execute("SELECT phone FROM owners WHERE id=?", (ident,)).fetchone()
@@ -1835,7 +1857,7 @@ def parent_children_summary(c, ident, isolated):
                 "name": unseal(r["name"]),
                 "at": r["at"],
                 "current": r["owner"] == ident,
-                "roles": cards(data["result"]["types"]),
+                "roles": parent_cards(data["result"], data, overrides=overrides),
             }
         )
     return children
@@ -1859,6 +1881,7 @@ def history(req: Request, d: dict):
         val = phone(number)
         field = "o.phone"
         audit(ident, "search", val)
+    role_overrides = speech_overrides(list(ROLE_EDIT_ORIGINALS)) if not staff else None
     with db() as c:
         rows = c.execute(
             "SELECT r.id,r.at,o.name,r.payload FROM records r JOIN owners o ON r.owner=o.id WHERE "
@@ -1867,7 +1890,7 @@ def history(req: Request, d: dict):
             (val,),
         ).fetchall()
         children = (
-            parent_children_summary(c, ident, bool(info.get("isolated")))
+            parent_children_summary(c, ident, bool(info.get("isolated")), overrides=role_overrides)
             if not staff
             else None
         )
@@ -1877,7 +1900,11 @@ def history(req: Request, d: dict):
             {}
             if staff
             else {
-                "latest": cards(unseal(rows[0][3])["result"]["types"]) if rows else [],
+                "latest": (
+                    parent_cards((latest_rec := unseal(rows[0][3]))["result"], latest_rec, overrides=role_overrides)
+                    if rows
+                    else []
+                ),
                 "children": children,
             }
         ),
@@ -1889,7 +1916,7 @@ def history(req: Request, d: dict):
                 **(
                     dict(phone=number, **teacher_summary(unseal(r[3])))
                     if staff
-                    else {"roles": names(unseal(r[3])["result"]["types"])}
+                    else {"roles": parent_names((rec_p := unseal(r[3]))["result"], rec_p)}
                 ),
             }
             for r in rows
@@ -1933,7 +1960,7 @@ def owner_record_history(c, owner_id):
                 "id": h["id"],
                 "at": h["at"],
                 "grade": (hp.get("answers") or {}).get("grade") or "",
-                "types": (hp.get("result") or {}).get("types") or [],
+                "types": order_types_for_display(hp.get("result") or {}, hp),
                 "twicePair": resolve_twice_pair(hp),
             }
         )
@@ -2006,27 +2033,31 @@ def read(req: Request, d: dict):
         r.pop("_origin", None)
         audit(whoid, "read", row["id"])
         if family_preview and not f:
-            return dict(**family_record(r), familyPreview=True, id=row["id"],
+            role_overrides = speech_overrides(list(ROLE_EDIT_ORIGINALS))
+            return dict(**family_record(r, overrides=role_overrides), familyPreview=True, id=row["id"],
                         at=row["at"], name=unseal(row["name"]))
     elif limited:
         require_role_view(req, saved=True)
         a = r["answers"]
+        role_overrides = speech_overrides(list(ROLE_EDIT_ORIGINALS))
         return dict(
             id=row["id"], at=row["at"], name=info["name"], scaleOnly=True,
             answers={k: a[k] for k in ("scale", "scores", "detail") if k in a},
-            roles=cards(r["result"]["types"]), files=[],
+            roles=parent_cards(r["result"], r, overrides=role_overrides), files=[],
         )
     if f:
         return render_file(r, f, d, whoid, staff, viewing, thumb, preview)
     if not staff:
         require_role_view(req, saved=True)
-        r = family_record(r)
+        role_overrides = speech_overrides(list(ROLE_EDIT_ORIGINALS))
+        r = family_record(r, overrides=role_overrides)
         return dict(**r, at=row["at"], name=unseal(row["name"]), id=row["id"])
     # Teacher-only speech payload: Part 1 type scripts (immediate) + cached Part 2 if ready.
     stored = cached_script(row["id"])
     votes = vote_stats(whoid)
     overrides = speech_overrides()
-    type_scripts = type_script_view(r["result"]["types"], votes=votes, overrides=overrides)
+    ordered_types = order_types_for_display(r["result"], r)
+    type_scripts = type_script_view(ordered_types, votes=votes, overrides=overrides)
     can_generate = permits_script(r)
     student_script = hydrate_script(stored, votes, overrides=overrides) if stored is not None else None
     # Import provenance stays in storage. Only the viewer mode is needed here.
@@ -2036,7 +2067,7 @@ def read(req: Request, d: dict):
     view["result"] = teacher_result_view(r["result"], r)
     return dict(
         **view,
-        roles=cards(r["result"]["types"]),
+        roles=cards(ordered_types, overrides=overrides),
         at=row["at"],
         name=unseal(row["name"]),
         id=row["id"],
@@ -2046,6 +2077,153 @@ def read(req: Request, d: dict):
         studentScript=student_script,
         studentScriptPending=(can_generate and student_script is None),
     )
+
+
+def _chat_student_meta(row_id, name, at_ts, payload, *, source="page", phone_masked=""):
+    ordered = order_types_for_display(payload.get("result") or {}, payload)
+    return {
+        "recordId": row_id,
+        "name": name,
+        "at": at_ts,
+        "grade": (payload.get("answers") or {}).get("grade") or "",
+        "types": ordered,
+        "twicePair": resolve_twice_pair(payload),
+        "source": source,
+        **({"phoneMasked": phone_masked} if phone_masked else {}),
+    }
+
+
+@app.post(API + "chat")
+def teacher_chat(req: Request, d: dict):
+    ident, _ = who(req, "teacher")
+    rate(req, "chat", 60, 600, subject=ident)
+    raw_msg = d.get("message", "")
+    need(isinstance(raw_msg, str), "请检查提问内容。")
+    msg = raw_msg.strip()
+    need(len(msg) <= MAX_MESSAGE_CHARS, f"单条提问不能超过 {MAX_MESSAGE_CHARS} 字。")
+    imgs = normalize_chat_images(d.get("images"))
+    need(bool(msg) or bool(imgs), "请输入问题或粘贴图片。")
+    hist = d.get("history")
+    need(hist is None or isinstance(hist, list), "对话历史格式无效。")
+
+    req_record_id = d.get("recordId")
+    if req_record_id is not None:
+        need(isinstance(req_record_id, str), "记录编号无效。")
+        req_record_id = req_record_id.strip() or None
+    student_source = d.get("studentSource") if isinstance(d.get("studentSource"), str) else "page"
+
+    student_record = None
+    student_at = None
+    student_history = None
+    student_script = None
+    student_meta = None
+    mentioned_phone = extract_china_phone(msg)
+
+    if mentioned_phone:
+        tel_hash = phone(mentioned_phone)
+        masked = mask_phone(mentioned_phone)
+        matched_children = []
+        seen_owners = set()
+        with db() as c:
+            for r in c.execute(
+                "SELECT r.id, r.at, r.owner, o.name, r.payload FROM records r "
+                "JOIN owners o ON r.owner=o.id WHERE o.phone=? "
+                "ORDER BY r.at DESC, r.rowid DESC",
+                (tel_hash,),
+            ):
+                if r["owner"] in seen_owners:
+                    continue
+                payload = unseal(r["payload"])
+                if payload.get("simulation") or r["owner"].startswith("survey-v5:"):
+                    continue
+                seen_owners.add(r["owner"])
+                matched_children.append((r["id"], r["owner"], r["at"], unseal(r["name"]), payload))
+            if not matched_children:
+                audit(ident, "chat_phone_miss", tel_hash)
+                return {
+                    "reply": f"未查到手机号 {masked} 对应的评测记录，请核对 11 位手机号是否输入正确，或确认家长是否已提交问卷。",
+                    "student": None,
+                    "candidates": [],
+                }
+            chosen = None
+            if len(matched_children) == 1:
+                chosen = matched_children[0]
+            else:
+                if req_record_id:
+                    exact = [ch for ch in matched_children if ch[0] == req_record_id]
+                    if len(exact) == 1:
+                        chosen = exact[0]
+                if chosen is None:
+                    msg_fold = msg.casefold()
+                    named = [ch for ch in matched_children if ch[3] and ch[3].casefold() in msg_fold]
+                    if len(named) == 1:
+                        chosen = named[0]
+            if chosen is None:
+                cands = [
+                    _chat_student_meta(rid, nm, at_v, pay, source="phone", phone_masked=masked)
+                    for rid, _own, at_v, nm, pay in matched_children
+                ]
+                audit(ident, "chat_phone_multi", tel_hash)
+                return {
+                    "reply": f"手机号 {masked} 名下查到 {len(cands)} 位孩子的评测记录，请先点选您想了解的孩子，我立刻结合他的原始记录为您解答：",
+                    "student": None,
+                    "candidates": cands,
+                }
+            rid, own_id, student_at, cname, student_record = chosen
+            student_history = owner_record_history(c, own_id)
+            student_meta = _chat_student_meta(rid, cname, student_at, student_record, source="phone", phone_masked=masked)
+        student_script = cached_script(student_meta["recordId"])
+    elif req_record_id:
+        with db() as c:
+            row = c.execute(
+                "SELECT r.id, r.at, r.owner, o.name, r.payload FROM records r "
+                "JOIN owners o ON r.owner=o.id WHERE r.id=?",
+                (req_record_id,),
+            ).fetchone()
+            check(row is not None, 404, "未找到该学生的评测记录。")
+            student_record = unseal(row["payload"])
+            student_at = row["at"]
+            student_history = owner_record_history(c, row["owner"])
+            student_meta = _chat_student_meta(
+                row["id"],
+                unseal(row["name"]),
+                row["at"],
+                student_record,
+                source=student_source,
+            )
+        student_script = cached_script(student_meta["recordId"])
+    elif not imgs and looks_like_nickname_student_query(msg):
+        audit(ident, "chat_nickname_prompt", "general")
+        return {
+            "reply": NICKNAME_PROMPT_REPLY,
+            "student": None,
+            "candidates": [],
+        }
+
+    overrides = speech_overrides()
+    try:
+        reply = ask_profile_assistant(
+            msg,
+            images_b64=imgs,
+            history=hist,
+            student_record=student_record,
+            student_at=student_at,
+            record_history=student_history,
+            cached_script=student_script,
+            overrides=overrides,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except Exception:
+        logger.exception("AI 分型助手调用失败")
+        raise HTTPException(503, "分型助手暂时无法响应，请稍后重试。")
+
+    audit(ident, "chat", student_meta["recordId"] if student_meta else "general")
+    return {
+        "reply": reply,
+        "student": student_meta,
+        "candidates": [],
+    }
 
 
 @app.post(API + "script")
