@@ -33,6 +33,7 @@ from roles import (
     cards as role_cards,
     order_types_for_display,
     parent_cards,
+    parent_cta,
 )
 from rules import FORM, classify, need, validate
 from speech_gen import (
@@ -205,6 +206,7 @@ def build_engine_router(
             "speechLibraryVersion": LIB_VERSION,
             "scriptVersion": SCRIPT_VERSION,
             "parentPriority": list(PARENT_PRIORITY),
+            "parentCta": parent_cta(ov)[0],
             "roles": [
                 {
                     "type": code,
@@ -276,6 +278,7 @@ def build_engine_router(
         return {
             "result": view,
             "parentCards": parent_cards(view, record, overrides=ov),
+            "parentCta": parent_cta(ov)[0],
             "teacherRoles": role_cards(ordered, overrides=ov),
             "typeScripts": type_script_view(ordered, overrides=ov),
             "twicePair": view.get("twicePair"),

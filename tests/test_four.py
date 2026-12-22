@@ -43,13 +43,13 @@ def test_roles():
     assert names([A, S, E, B, R, G]) == [
         "注意力障碍",
         "规则依赖",
-        "2E",
+        "2E（双重特殊）",
         "迁移性障碍",
         "语言性学习障碍",
         "早慧",
     ]
     assert len(set(r[1] for r in ROLES.values())) == 6
-    assert cards([]) == [] and names([E, R]) == ["2E", "语言性学习障碍"]
+    assert cards([]) == [] and names([E, R]) == ["2E（双重特殊）", "语言性学习障碍"]
     retired = ("猎人", "祭司", "驯兽师", "工匠", "探路者", "战略家", "ADHD", "谱系", "边缘智力", "读写障碍", "高天赋")
     for row in cards(ROLES):
         assert set(row) == {"name", "scene", "theme", "story", "practice"}

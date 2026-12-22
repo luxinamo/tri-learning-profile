@@ -767,7 +767,7 @@ def _academic_level(
         return "学前阶段（不以小学卷面分数标准定级）"
     band = _safe_band(answers, subject)
     if band < 0:
-        return "暂无稳定成绩"
+        return "没有考试或暂无稳定成绩"
     pct = _score_pct(answers, subject)
     if stage == "stage:junior":
         if band == 3:

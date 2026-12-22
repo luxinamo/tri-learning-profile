@@ -26,26 +26,30 @@ const typeLabel=(t,tp)=>{
   const base=dual(t),sub=t==='2E'?twiceText(tp):'';
   return sub?`${base} · ${sub}`:base;
 };
-const PARENT_TIP_TEXT='更多针对孩子特点的高收益学习方法，可找班主任获取。';
+const PARENT_TIP_DEFAULT='针对此类孩子特点的高收益学习方法，已为您整理好，请找班主任获取。';
+let parentCtaText=PARENT_TIP_DEFAULT;
 function storyParagraphsHtml(story,practice=''){
   const blocks=String(story||'').split(/\n\s*\n+/).map(s=>s.trim()).filter(Boolean);
-  const body=blocks.map(p=>`<p>${esc(p)}</p>`).join('');
-  const tail=practice&&String(practice).trim()?`<p class="portraitTakeaway">${esc(String(practice).trim())}</p>`:'';
-  return body+tail;
+  if(practice&&String(practice).trim())blocks.push(String(practice).trim());
+  return blocks.map(p=>`<p>${esc(p)}</p>`).join('');
 }
-function portraits(roles,empty=false,{parentTip=false,teacherMarks=false}={}){
+function portraits(roles,empty=false,{parentTip=false,teacherMarks=false,ctaText=''}={}){
   if(!roles?.length)return empty?'<p class="muted">已保存答卷，本次暂未匹配到学习分型。</p>':'';
   const multi=roles.length>1;
+  const resolvedCta=ctaText||parentCtaText||PARENT_TIP_DEFAULT;
   return `<div class="portraits" aria-label="学习特征分型">${roles.map((r,idx)=>{
     const markHtml=teacherMarks
       ?(idx===0
         ?`<div class="portraitBadgeRow"><span class="parentVisBadge isShown">家长端展示</span></div>`
         :`<div class="portraitBadgeRow"><span class="parentVisBadge isStaffOnly">仅教师可见</span></div>`)
       :'';
-    const tipHtml=parentTip?`<p class="portraitCta">${esc(PARENT_TIP_TEXT)}</p>`:'';
+    const heading=parentTip
+      ?`<h2><span class="portraitPrefix">最大学习阻力：</span>${esc(r.name)}</h2>`
+      :`<h2>${esc(r.name)}</h2>`;
+    const tipHtml=parentTip?`<p class="portraitCta">${esc(resolvedCta)}</p>`:'';
     return `<article class="portrait${teacherMarks&&multi&&idx===0?' isParentPrimary':''}" data-role="${esc(r.scene)}">
     <div class="stage"><div class="art" aria-hidden="true" data-scene="${esc(r.scene)}"></div></div>
-    <div class="portraitText">${markHtml}<h2>${esc(r.name)}</h2><strong>${esc(r.theme)}</strong><div class="portraitCopy">${storyParagraphsHtml(r.story,r.practice)}</div>${tipHtml}</div>
+    <div class="portraitText">${markHtml}${heading}<strong>${esc(r.theme)}</strong><div class="portraitCopy">${storyParagraphsHtml(r.story,r.practice)}</div>${tipHtml}</div>
     </article>`;
   }).join('')}</div>`
 }
@@ -407,7 +411,7 @@ async function api(url,data={},blob=false,signal){
     const isScopedRbac403=staff&&r.status===403&&['chat','chat-faqs','speech-edit','script'].includes(url);
     if(!authenticating&&!isScopedRbac403&&(r.status===401||(staff&&[403,409].includes(r.status)))){
       closeActiveDialog();stopScriptJob();stopActivity();resetChatState();
-      user='';isAdmin=false;staffPermissions=null;activeRecordScope=null;contextToken='';current=null;previewOrigin=null;started=false;answers=null;files=[];phone='';historyRows=[];familyChildren=[];activeChildName='';surveyNickname='';surveyMode='current';catalogData=null;voteState.clear();paraMeta.clear();speechFilter.tags.clear();returnPage=null;navKey='';
+      user='';isAdmin=false;staffPermissions=null;activeRecordScope=null;contextToken='';current=null;previewOrigin=null;started=false;answers=null;files=[];phone='';historyRows=[];familyChildren=[];activeChildName='';surveyNickname='';surveyMode='current';catalogData=null;parentCtaText=PARENT_TIP_DEFAULT;voteState.clear();paraMeta.clear();speechFilter.tags.clear();returnPage=null;navKey='';
       login(externalOnly||embedMode?error.message:'');
       if(staff&&!(externalOnly||embedMode))showLoginError(error);
       error._authHandled=true;
@@ -572,7 +576,7 @@ function renderFamilyHome({replace=false}={}){
         </div>
       </div>
       ${switcher}
-      ${portraits(active.roles,true,{parentTip:true})}
+      ${portraits(active.roles,true,{parentTip:true,ctaText:parentCtaText})}
     </div></div></section>`);
   navSync({view:'home',child:active.name},{replace});
   recordResultVisit(active.name);
@@ -621,6 +625,7 @@ async function home(restoreId,{replace=false}={}){
   }
   const result=await api('history');
   user=result.name;historyRows=result.rows;
+  if(typeof result.parentCta==='string'&&result.parentCta.trim())parentCtaText=result.parentCta.trim();
   familyChildren=Array.isArray(result.children)?result.children:(historyRows.length?[{name:user,current:true,roles:result.latest||[]}]:[]);
   if(!familyChildren.some(c=>c.name===activeChildName))activeChildName=familyChildren.find(c=>c.current)?.name||'';
   renderFamilyHome({replace});
@@ -687,6 +692,11 @@ function syncSpeechTextAcrossData(pid,text,edited){
   if(current?.studentScript?.items){
     for(const item of current.studentScript.items)patch(item.paragraphs);
   }
+  if(pid==='ROLE:CTA'){
+    parentCtaText=text;
+    if(current&&typeof current.parentCta==='string')current.parentCta=text;
+    return;
+  }
   if(pid.startsWith('ROLE:')&&current?.roles?.length){
     const rKind=pid.slice(5);
     const rName=roleNames[rKind]||rKind;
@@ -700,6 +710,25 @@ function syncSpeechTextAcrossData(pid,text,edited){
 }
 function syncSpeechTextDom(pid,text,edited){
   syncSpeechTextAcrossData(pid,text,edited);
+  if(pid==='ROLE:CTA'){
+    for(const card of $$('.guideCtaCard')){
+      if(card.dataset.ctaEdit!==pid)continue;
+      const body=card.querySelector('.guideCtaText');
+      if(body)body.textContent=text;
+      const head=card.querySelector('.guideCtaTitle');
+      let badge=card.querySelector('.editedTag');
+      if(edited&&!badge&&head){
+        badge=document.createElement('span');
+        badge.className='editedTag';
+        badge.textContent='已修改';
+        head.append(badge);
+      }else if(!edited&&badge){
+        badge.remove();
+      }
+    }
+    for(const el of $$('.portraitCta'))el.textContent=text;
+    return;
+  }
   if(pid.startsWith('ROLE:')){
     const parts=String(text||'').split(/\n\s*\n+/).map(s=>s.trim()).filter(Boolean);
     const story=parts.length>1?parts.slice(0,-1).join('\n\n'):(parts[0]||'');
@@ -741,24 +770,29 @@ function syncSpeechTextDom(pid,text,edited){
 function openSpeechEditModal(pid){
   if(!staff||!user||!isAdmin||!pid)return;
   closeActiveDialog();
-  const isRole=pid.startsWith('ROLE:');
-  const boxEl=isRole?null:$$('.speechPara').find(el=>el.dataset.paraId===pid);
+  const isCta=pid==='ROLE:CTA';
+  const isRole=pid.startsWith('ROLE:')&&!isCta;
+  const isRoleLike=isRole||isCta;
+  const boxEl=isRoleLike?null:$$('.speechPara').find(el=>el.dataset.paraId===pid);
   const meta=paraMeta.get(pid)||{text:boxEl?.querySelector('.paraBody')?.textContent||'',edited:Boolean(boxEl?.classList.contains('isEdited')),title:''};
-  const currentText=(isRole?meta.text:boxEl?.querySelector('.paraBody')?.textContent)||meta.text||'';
-  const editHint=isRole?'空行分段，最后一段为底部总结；保存后家长端与分型说明同步更新，第一版永久保留':'原始第一版永久保留，随时可一键回退';
+  const currentText=(isRoleLike?meta.text:boxEl?.querySelector('.paraBody')?.textContent)||meta.text||'';
+  const editTitle=isCta?'修改家长端引导文案':(isRole?'修改分型说明':'修改话术');
+  const editHint=isCta
+    ?'显示在家长端分型结果卡片底部；保存后家长端立即同步更新，第一版永久保留'
+    :(isRole?'空行分段；保存后家长端与分型说明同步更新，第一版永久保留':'原始第一版永久保留，随时可一键回退');
   const dlg=document.createElement('dialog');
   dlg.className='modalDialog speechEditDialog';
   dlg.innerHTML=`<div class="modalBox">
     <div class="modalHead">
       <div class="modalTitleGroup">
-        <h3>${isRole?'修改分型说明':'修改话术'}</h3>
+        <h3>${editTitle}</h3>
         <div class="modalMetaRow"><span class="entryCode">${esc(pid)}</span>${meta.edited?'<span class="editedTag">当前已修改</span>':'<span class="v1Tag">第一版</span>'}</div>
       </div>
       <button type="button" class="modalClose" aria-label="关闭">×</button>
     </div>
     <div class="modalBody">
       ${meta.title?`<p class="modalSub">${esc(meta.title)}</p>`:''}
-      <textarea class="speechEditArea" rows="${isRole?11:7}" maxlength="4000" aria-label="话术正文">${esc(currentText)}</textarea>
+      <textarea class="speechEditArea" rows="${isCta?4:(isRole?11:7)}" maxlength="4000" aria-label="话术正文">${esc(currentText)}</textarea>
       <div class="editCountRow"><span class="editCharCount">共 ${currentText.length} 字</span><span class="muted">${editHint}</span></div>
       <p class="modalError" role="alert"></p>
     </div>
@@ -807,7 +841,7 @@ function openSpeechEditModal(pid){
       const res=await api('speech-edit',{paraId:pid,action:'save',text});
       syncSpeechTextDom(pid,res.text,res.edited);
       close();
-      message(res.edited?'已保存话术修改':'已恢复与第一版一致');
+      message(res.edited?(isCta?'已保存引导文案修改':'已保存话术修改'):'已恢复与第一版一致');
     }catch(e){
       errEl.textContent=e.message||'保存失败，请稍后重试。';
       setBusy(false);
@@ -926,6 +960,11 @@ async function openGuide(){
   current=null;previewOrigin=null;
   const list=await api('guide');
   if(!staff||!user)return;
+  const ctaText=(typeof list[0]?.parentCta==='string'&&list[0].parentCta.trim())?list[0].parentCta.trim():(parentCtaText||PARENT_TIP_DEFAULT);
+  const ctaEditId=list[0]?.parentCtaEditId||'ROLE:CTA';
+  const ctaEdited=Boolean(list[0]?.parentCtaEdited);
+  parentCtaText=ctaText;
+  paraMeta.set(ctaEditId,{text:ctaText,edited:ctaEdited,title:'家长端结果页底部引导文案（全部分型共用）'});
   for(const r of list){
     if(r.roleEditId){
       const full=r.practice?`${r.story}\n\n${r.practice}`:(r.story||'');
@@ -938,6 +977,17 @@ async function openGuide(){
       <div class="filters heroFilters" role="navigation" aria-label="分型快捷导航">${list.map((r,i)=>`<button type="button" class="heroChip roleJump${i===0?' isActive':''}" data-action="jumpRole" data-value="${i}" data-type="${esc(r.type)}" aria-pressed="${i===0}">${esc(dual(r.type))}</button>`).join('')}</div>
     </div></div>
     <div class="pageBody"><div class="wrap">
+      <section class="guideCtaCard" data-cta-edit="${esc(ctaEditId)}" aria-label="家长端底部引导文案">
+        <div class="guideCtaHead">
+          <div class="guideCtaTitle">
+            <h2>家长端底部引导文案</h2>
+            <span class="guideCtaScope">全部分型共用</span>
+            ${ctaEdited?'<span class="editedTag">已修改</span>':''}
+          </div>
+          ${isAdmin?`<button type="button" class="voteBtn voteEdit" data-action="editSpeech" data-para="${esc(ctaEditId)}">${EDIT_ICON}<span>修改</span></button>`:''}
+        </div>
+        <p class="guideCtaText">${esc(ctaText)}</p>
+      </section>
       ${list.map((r,i)=>`<article class="guideRole" id="guide-${i}" data-role="${esc(r.scene)}" data-type="${esc(r.type)}" tabindex="-1">
         <div class="portrait" data-role="${esc(r.scene)}"><div class="stage"><div class="art" aria-hidden="true" data-scene="${esc(r.scene)}"></div></div>
         <div class="portraitText"><h2>${esc(dual(r.type))}</h2><strong>${esc(r.theme)}</strong></div></div>
@@ -952,9 +1002,9 @@ async function openGuide(){
         ${r.script?`<div class="guideScript"><h3>分型沟通话术</h3>${renderTypeScriptBlock(r.script)}</div>`:''}
       </article>`).join('')}
       <section class="criteria"><h2>多个方向同时符合时</h2>
-      <p>2E 和迁移性障碍互斥，同时符合时保留迁移性障碍。规则依赖与能力方向（迁移性障碍、2E）均优先于语言性学习障碍，其中一项与语言性学习障碍同时符合时，先列规则依赖或能力方向，再列语言性学习障碍。</p>
-      <p>其余组合中，规则依赖排在 2E、迁移性障碍或语言性学习障碍之前；只有 2E 和注意力障碍时，2E 在前。早慧不再要求智商或高分，仅在其余五类方向均未命中时单列，不覆盖任何已命中的方向。</p>
-      <p><strong>家长端单结果展示：</strong>当孩子同时命中两个分型时，家长端只展示其中一个——若两者置信度有明显高低（例如明确诊断/已核韦氏原件高于一般问卷推断），展示置信度更高的那个；若置信度相当，按「注意力障碍 → 迁移性障碍 → 早慧 → 2E → 规则依赖 → 语言性学习障碍」顺序展示第一个。教师端仍完整保留两个分型，并把家长端展示的那项排在首位标注。</p></section>
+      <p>2E（双重特殊）和迁移性障碍互斥，同时符合时保留迁移性障碍。规则依赖与能力方向（迁移性障碍、2E（双重特殊））均优先于语言性学习障碍，其中一项与语言性学习障碍同时符合时，先列规则依赖或能力方向，再列语言性学习障碍。</p>
+      <p>其余组合中，规则依赖排在 2E（双重特殊）、迁移性障碍或语言性学习障碍之前；只有 2E（双重特殊）和注意力障碍时，2E（双重特殊）在前。早慧不再要求智商或高分，仅在其余五类方向均未命中时单列，不覆盖任何已命中的方向。</p>
+      <p><strong>家长端单结果展示：</strong>当孩子同时命中两个分型时，家长端只展示其中一个——若两者置信度有明显高低（例如明确诊断/已核韦氏原件高于一般问卷推断），展示置信度更高的那个；若置信度相当，按「注意力障碍 → 迁移性障碍 → 早慧 → 2E（双重特殊） → 规则依赖 → 语言性学习障碍」顺序展示第一个。教师端仍完整保留两个分型，并把家长端展示的那项排在首位标注。</p></section>
     </div></div></section>`);
   $('#nav [data-action="guide"]').setAttribute('aria-current','page');
   navSync({view:'guide'});
@@ -1500,11 +1550,12 @@ async function openFamilyView(id,scopeOverride=null,{standalone=false}={}){
   if(scopeOverride)activeRecordScope=scopeOverride;
   previewOrigin=origin;
   current=c;
+  if(typeof c.parentCta==='string'&&c.parentCta.trim())parentCtaText=c.parentCta.trim();
   const hideBack=embedMode&&standalone;
   draw(`<section class="family" data-family-preview="1">
     <div class="heroBand familyStage"><div class="wrap">
       <div class="line heroHead"><div class="recordNameGroup">${hideBack?'':backIconBtn('closeFamily','返回列表','heroBackIcon')}<h1>${esc(c.name)}</h1></div><span class="heroTag">家长视图预览</span></div>
-      ${portraits(c.roles,true,{parentTip:true})}
+      ${portraits(c.roles,true,{parentTip:true,ctaText:c.parentCta||parentCtaText})}
     </div></div></section>`);
   navSync({view:'familyView',id:c.id});
   $('#nav [data-action=closeFamily]')?.focus({preventScroll:true})

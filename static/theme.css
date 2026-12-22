@@ -509,15 +509,11 @@ body>header::after{
   box-shadow:0 12px 32px rgba(7,7,14,.22),0 0 0 1px rgba(56,189,248,.28);
 }
 .portraitText h2{font-size:23px;font-weight:740;color:#ffffff;letter-spacing:-.025em}
+.portraitPrefix{font-weight:560;color:rgba(255,255,255,.86)}
 .portraitText strong{display:inline-block;margin-top:4px;color:var(--aura-text,#79ecdb);font-size:13.5px;font-weight:620}
 .portraitCopy{margin-top:14px}
 .portraitText p{color:#dce1ec;margin-top:14px;line-height:1.84;font-size:14.5px;letter-spacing:.005em;white-space:pre-line}
 .portraitCopy p:first-child{margin-top:0}
-.portraitText .portraitTakeaway{
-  margin-top:16px;padding-top:14px;
-  border-top:1px solid rgba(255,255,255,.14);
-  color:#b6bdd0;font-size:14px;line-height:1.76;
-}
 .portraitText .portraitCta{
   margin-top:16px;padding:11px 14px;border-radius:10px;
   background:rgba(56,189,248,.11);border:1px solid rgba(56,189,248,.32);
@@ -693,6 +689,7 @@ fieldset+.grid{display:grid}
 .options.n3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .options.n4{grid-template-columns:repeat(4,minmax(0,1fr))}
 .options.n6,.studyTime>.options{grid-template-columns:repeat(6,minmax(0,1fr))}
+.q-math .options.n6,.q-chinese .options.n6{grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.65fr) minmax(0,1.15fr)}
 .options label,.parts label,.check{display:flex;align-items:center;gap:8px;min-height:34px;cursor:pointer}
 .options label,.parts label{
   position:relative;background:var(--band);border-radius:7px;color:var(--ink-2);
@@ -1093,12 +1090,32 @@ button.heroChip:not(:disabled):hover{background:rgba(255,255,255,.14);color:#fff
 .roleJump::before{content:'';width:7px;height:7px;border-radius:50%;flex:none;background:var(--sp,var(--signal))}
 .roleJump.primary::before{background:var(--cta-ink);box-shadow:0 0 0 2px rgba(255,255,255,.22)}
 
+.guideCtaCard{
+  margin:0 0 22px;padding:14px 18px;border-radius:10px;
+  background:var(--band);border:1px solid var(--line);
+}
+.guideCtaHead{
+  display:flex;align-items:center;justify-content:space-between;
+  gap:10px;flex-wrap:wrap;margin-bottom:8px;
+}
+.guideCtaTitle{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.guideCtaTitle h2{font-size:15px;font-weight:700;margin:0;color:var(--ink)}
+.guideCtaScope{
+  display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;
+  background:var(--signal-soft);color:var(--signal);
+  font-size:11.5px;font-weight:620;
+}
+.guideCtaText{
+  margin:0;padding:10px 13px;border-radius:8px;
+  background:var(--page);border:1px solid var(--line);
+  color:var(--ink-2);font-size:14px;line-height:1.68;white-space:pre-line;
+}
 .guideRole{
   padding:28px 0;
   display:grid;grid-template-columns:minmax(260px,34%) minmax(0,1fr);
   gap:20px 28px;border-top:1px solid var(--line);scroll-margin-top:116px;
 }
-.guideRole:first-child{border-top:0;padding-top:4px}
+.guideRole:first-of-type{border-top:0;padding-top:4px}
 .guideRole .portrait{align-content:center;text-align:center;min-height:280px}
 .guideRole .portraitText{padding:0 14px 18px}
 .guideRole .art{margin:auto;max-width:230px}
@@ -1111,10 +1128,6 @@ button.heroChip:not(:disabled):hover{background:rgba(255,255,255,.14);color:#fff
 .storyTextBody{min-width:0;overflow-wrap:anywhere}
 .storyTextBody p{line-height:1.84;font-size:14.5px;max-width:56em;color:var(--ink-2);white-space:pre-line}
 .storyTextBody p+p{margin-top:13px}
-.storyTextBody .portraitTakeaway{
-  margin-top:15px;padding-top:12px;border-top:1px solid var(--line);
-  color:var(--muted);font-size:14px;
-}
 .criteria{
   grid-column:1/-1;min-width:0;max-width:100%;background:var(--band);
   border:1px solid var(--line);padding:14px 18px;border-radius:10px;
@@ -1686,7 +1699,7 @@ button.miniTag{min-height:26px}
   .identity{grid-template-columns:.8fr 1.3fr}
   .identity .birth{grid-column:1/-1}
   .studyTime .options{grid-template-columns:repeat(3,minmax(0,1fr))}
-  .options.n6,.options.n4,.q-hand .options,.q-schoolType .options{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .options.n6,.options.n4,.q-hand .options,.q-schoolType .options,.q-math .options.n6,.q-chinese .options.n6{grid-template-columns:repeat(2,minmax(0,1fr))}
   .rating legend{float:none;width:100%;padding:0 0 8px 22px;text-indent:-22px}
   .rating{padding:0 0 14px;margin-top:14px;border-top:0;border-bottom:1px solid var(--line)}
   .chapter:has(.rating){border:0;padding:0}
@@ -1755,7 +1768,7 @@ button.miniTag{min-height:26px}
 @media(max-width:365px){
   .scale{gap:3px}
   .scale span{font-size:12px}
-  .options.n4,.options.n6{grid-template-columns:1fr}
+  .options.n4,.options.n6,.q-math .options.n6,.q-chinese .options.n6{grid-template-columns:1fr}
   .studyTime .options{grid-template-columns:repeat(2,minmax(0,1fr))}
   .identity select{padding-inline:6px}
 }

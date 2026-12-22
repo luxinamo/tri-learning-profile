@@ -20,7 +20,7 @@ ROLES = {
         "他并非缺乏专注力，而是需要把模糊的常识和要求翻译成精确、稳定、可照着执行的清晰规则。",
     ),
     E: (
-        "2E",
+        "2E（双重特殊）",
         "prism",
         "认知能力内部落差大 · 强项与短板并存",
         "2E（双重特殊）的类型很多，核心特点是孩子内部的各项认知能力落差很大——常见的比如理解能力强但推理能力差、语言能力强但记忆力差，或者逻辑能力强但常识理解差，也有孩子理解极快却在工作记忆或书面输出上明显吃力。\n\n这类孩子通常智商并不低，却会在日常学习中遭遇巨大困扰：有时候看着很简单的题，一下笔就做不对；有些难题一点就透，另一些基础题却反复出错；平时聊起来挺聪明，一到考试分数却总是不理想。\n\n传统应试教育默认学生的各项能力是均衡发展的，一张试卷把理解、推理、记忆、常识和高速书写死死绑在一起打分。\n\n对 2E 孩子来说，卷面和日常反馈总是盯着他的短板挑错，既埋没了他的长项，又让他陷入“我明明懂了、怎么又做不对”的挫败里，还经常被大人误以为是“眼高手低”或不够踏实。",
@@ -184,10 +184,25 @@ def order_types_for_display(result, record=None):
     return [primary] + [t for t in types if t != primary]
 
 
+PARENT_CTA_ID = "ROLE:CTA"
+PARENT_CTA_DEFAULT = "针对此类孩子特点的高收益学习方法，已为您整理好，请找班主任获取。"
+
 ROLE_EDIT_ORIGINALS = {
-    f"ROLE:{kind}": f"{story}\n\n{practice}"
-    for kind, (_name, _scene, _theme, story, practice) in ROLES.items()
+    **{
+        f"ROLE:{kind}": f"{story}\n\n{practice}"
+        for kind, (_name, _scene, _theme, story, practice) in ROLES.items()
+    },
+    PARENT_CTA_ID: PARENT_CTA_DEFAULT,
 }
+
+
+def parent_cta(overrides=None):
+    """Return (text, edited) for the parent-side bottom guidance CTA."""
+    if overrides and PARENT_CTA_ID in overrides:
+        val = str(overrides[PARENT_CTA_ID]).strip()
+        if val:
+            return val, True
+    return PARENT_CTA_DEFAULT, False
 
 
 def _split_role_copy(kind, overrides=None):
@@ -255,7 +270,7 @@ CRITERIA = {
         "如果困难集中在一项，就细看勾选的表现。读题有困难并勾选至少两种表现，或书写有困难且同时出现字迹难辨、影响做题，也符合。",
     ],
     G: [
-        "不再要求智商报告或高分成绩评估。在已作答量表且未出现多份韦氏指数冲突的前提下，只要未命中注意力障碍、规则依赖、2E、迁移性障碍、语言性学习障碍中的任何一项，即归入早慧。",
+        "不再要求智商报告或高分成绩评估。在已作答量表且未出现多份韦氏指数冲突的前提下，只要未命中注意力障碍、规则依赖、2E（双重特殊）、迁移性障碍、语言性学习障碍中的任何一项，即归入早慧。",
         "早慧仅作为未命中上述五类方向时的默认归类，不会覆盖任何已命中的方向；只要达到上述任一学习障碍方向的条件，优先按对应方向列出。",
     ],
 }
@@ -264,6 +279,7 @@ CRITERIA = {
 def guide(votes=None, overrides=None):
     from speech_gen import type_script_view
 
+    cta_text, cta_edited = parent_cta(overrides)
     out = []
     for kind in ROLES:
         card = cards([kind], overrides=overrides)[0]
@@ -274,6 +290,9 @@ def guide(votes=None, overrides=None):
                 type=kind,
                 roleEditId=edit_id,
                 roleEdited=bool(overrides and edit_id in overrides),
+                parentCta=cta_text,
+                parentCtaEditId=PARENT_CTA_ID,
+                parentCtaEdited=cta_edited,
                 criteria=CRITERIA[kind],
                 script=type_script_view([kind], votes=votes, overrides=overrides)[0],
             )

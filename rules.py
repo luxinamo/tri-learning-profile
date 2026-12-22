@@ -68,6 +68,7 @@ REVISION = FORM["revision"]
 TASKS = REVISION["tasks"]
 CONTEXTS = REVISION["contexts"]
 CURRENT = set(ITEMS) - set(REVISION["remove"]) - {key + "Life" for key in TASKS}
+LEGACY_NO_GRADE = "暂无稳定成绩"
 
 
 def valid_minutes(value):
@@ -161,7 +162,7 @@ def validate(d):
             "请核对多选内容。",
         )
     for k in ("math", "chinese"):
-        need(d.get(k) in OPT["grades"], "请填写两科成绩。")
+        need(d.get(k) in OPT["grades"] or d.get(k) == LEGACY_NO_GRADE, "请填写两科成绩。")
         if d[k] == OPT["grades"][-1]:
             n = d.get(k + "Full")
             need(
@@ -263,6 +264,8 @@ def validate(d):
 
 
 def grade(d, k):
+    if d[k] == LEGACY_NO_GRADE:
+        return -1
     x = OPT["grades"].index(d[k])
     if x == 5:
         v = d[k + "Score"] * 100 / d[k + "Full"]

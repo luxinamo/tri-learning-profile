@@ -235,10 +235,11 @@ def test_full(monkeypatch):
     i = post(c, "submit", body)["id"]
     assert post(c, "submit", body)["id"] == i
     parent_result = post(c, "read", dict(id=i))
-    assert set(parent_result) == {"id", "at", "name", "answers", "files", "roles"}
+    assert set(parent_result) == {"id", "at", "name", "answers", "files", "roles", "parentCta"}
     summary = post(c, "history")
     assert summary["latest"] == parent_result["roles"]
-    assert summary["rows"][0]["roles"] == ["2E"]
+    assert summary["parentCta"] == parent_result["parentCta"]
+    assert summary["rows"][0]["roles"] == ["2E（双重特殊）"]
     assert set(summary["latest"][0]) == {"name", "theme", "scene", "story", "practice"}
     assert "types" not in post(c, "history")["rows"][0]
     assert all("parts" not in f for f in parent_result["files"])
@@ -680,11 +681,11 @@ def test_verified_local_teacher_and_revocation(monkeypatch):
     assert post(c, "teacher", login, 403)["detail"] == app.LOCAL_BROWSER_HELP
     c.cookies.set("pie_web_browser", "c" * 43)
     login_reply = post(c, "teacher", login)
-    assert login_reply["name"] == "lux" and login_reply["roleNames"]["2E"] == "2E"
+    assert login_reply["name"] == "lux" and login_reply["roleNames"]["2E"] == "2E（双重特殊）"
     assert login_reply["roleNames"] == {
         "ADHD": "注意力障碍",
         "谱系": "规则依赖",
-        "2E": "2E",
+        "2E": "2E（双重特殊）",
         "边缘智力": "迁移性障碍",
         "读写障碍": "语言性学习障碍",
         "天赋": "早慧",
@@ -1286,9 +1287,9 @@ def test_attach_once_bound_to_exact_owner(tmp_path, monkeypatch):
     assert record["answers"] == batch["P001"]["answers"]
     family = dict(query, familyPreview=True)
     preview_row = post(teacher, "read", family)
-    assert set(preview_row) == {"name", "id", "at", "answers", "roles", "files", "familyPreview"}
+    assert set(preview_row) == {"name", "id", "at", "answers", "roles", "parentCta", "files", "familyPreview"}
     assert preview_row["files"] == []
-    assert [r["name"] for r in preview_row["roles"]] == ["2E"]
+    assert [r["name"] for r in preview_row["roles"]] == ["2E（双重特殊）"]
     assert post(teacher, "read", dict(teacher=True, recent=True, id=row["id"],
                                       familyPreview=True)) == preview_row
     post(teacher, "read", dict(family, code="P002"), 404)
@@ -2198,7 +2199,7 @@ def test_zaohui_default_rule_and_2e_backend_twice_pair(monkeypatch):
     rid = post(parent, "submit", {"answers": manual_form, "files": [], "verified": [], "requestId": uuid.uuid4().hex})["id"]
     parent_read = post(parent, "read", {"id": rid})
     assert "twicePair" not in str(parent_read)
-    assert [r["name"] for r in parent_read["roles"]] == ["2E"]
+    assert [r["name"] for r in parent_read["roles"]] == ["2E（双重特殊）"]
 
     account = dict(login="teacher", name="教师", epoch=1, browser="test")
     monkeypatch.setattr(app, "verify_teacher", lambda *_: ("test-2e", account))
@@ -2818,7 +2819,7 @@ def test_parent_single_result_priority_confidence_and_teacher_primary_first(monk
     assert roles.type_confidence("2E", res_wisc_2e_asd, rec_wisc_2e_asd) == 3
     assert roles.type_confidence("谱系", res_wisc_2e_asd, rec_wisc_2e_asd) == 1
     assert roles.order_types_for_display(res_wisc_2e_asd, rec_wisc_2e_asd) == ["2E", "谱系"]
-    assert roles.parent_names(res_wisc_2e_asd, rec_wisc_2e_asd) == ["2E"]
+    assert roles.parent_names(res_wisc_2e_asd, rec_wisc_2e_asd) == ["2E（双重特殊）"]
 
     # Tied Tier 2: ADHD (focus=4) + 2E -> 注意力障碍 wins by fixed priority A > B > G > E > S > R
     res_tie_a_e = {"types": ["2E", "ADHD"], "steps": {"attention": "scale"}}
@@ -2831,7 +2832,7 @@ def test_parent_single_result_priority_confidence_and_teacher_primary_first(monk
     # Tied Tier 2: 谱系 (art) + 2E -> 2E wins by fixed priority E > S
     res_tie_s_e = {"types": ["谱系", "2E"], "steps": {"spectrum": "art"}, "art": True}
     assert roles.order_types_for_display(res_tie_s_e, {"answers": {}}) == ["2E", "谱系"]
-    assert roles.parent_names(res_tie_s_e, {"answers": {}}) == ["2E"]
+    assert roles.parent_names(res_tie_s_e, {"answers": {}}) == ["2E（双重特殊）"]
 
     # Tied Tier 2: 边缘智力 + 2E -> 迁移性障碍 wins by fixed priority B > E
     res_tie_b_e = {"types": ["2E", "边缘智力"], "steps": {}}
@@ -2887,7 +2888,7 @@ def test_parent_single_result_priority_confidence_and_teacher_primary_first(monk
 
     t_detail = post(teacher, "read", {"teacher": True, "query": phone, "grouped": True, "id": rec["id"]})
     assert t_detail["result"]["types"] == ["谱系", "2E"]
-    assert [r["name"] for r in t_detail["roles"]] == ["规则依赖", "2E"]
+    assert [r["name"] for r in t_detail["roles"]] == ["规则依赖", "2E（双重特殊）"]
     assert [ts["type"] for ts in t_detail["typeScripts"]] == ["谱系", "2E"]
 
     # Family preview mirrors parent side: strictly ONE card
@@ -3412,6 +3413,124 @@ def test_weekly_chat_faq_auto_aggregation_and_privacy(monkeypatch, isolated_vaul
     app.clean()
     with app.db() as c:
         assert c.execute("SELECT count(*) FROM chat_questions").fetchone()[0] == 0
+
+
+def test_parent_cta_admin_edit_and_no_exam_grade_compat(monkeypatch):
+    import hashlib
+    import types
+    import roles
+    import rules
+    import speech_gen
+
+    # 1. "没有考试或暂无稳定成绩" and legacy "暂无稳定成绩" validate & classify identically
+    assert rules.OPT["grades"][4] == "没有考试或暂无稳定成绩"
+    a_new = current_form()
+    a_new.pop("sources", None)
+    a_new["diagnoses"] = []
+    a_new["math"] = "没有考试或暂无稳定成绩"
+    a_new["chinese"] = "没有考试或暂无稳定成绩"
+    a_new["quiz"] = "做完一半左右"
+    a_new["scores"]["word"] = 1
+    rules.validate(a_new)
+    assert rules.grade(a_new, "math") == -1
+    assert rules.grade(a_new, "chinese") == -1
+    assert rules.quiz_level(a_new) == "一半"
+
+    a_legacy = dict(a_new, math="暂无稳定成绩", chinese="暂无稳定成绩")
+    rules.validate(a_legacy)
+    assert rules.grade(a_legacy, "math") == -1
+    assert rules.grade(a_legacy, "chinese") == -1
+    assert rules.classify(a_new)["types"] == rules.classify(a_legacy)["types"] == ["2E"]
+    assert speech_gen._academic_level(a_new, "math", "stage:lower") == "没有考试或暂无稳定成绩"
+    assert speech_gen._academic_level(a_legacy, "math", "stage:lower") == "没有考试或暂无稳定成绩"
+
+    # 2. Parent CTA default, admin edit, live propagation, non-admin 403, and revert to V1
+    salt = "aabbccddeeff00112233445566778899"
+    test_pwd = "cta-admin-secret-99"
+    dk = hashlib.pbkdf2_hmac("sha256", test_pwd.encode("utf-8"), bytes.fromhex(salt), 10000, dklen=32)
+    monkeypatch.setenv("PROFILE_ADMIN_PASSWORD_HASH", f"pbkdf2_sha256:10000:{salt}:{dk.hex()}")
+    monkeypatch.setenv("PROFILE_ENGINE_TOKEN", "eng-cta-token-123")
+    monkeypatch.setattr(advice, "chat", lambda *_: {})
+
+    parent = client()
+    parent.headers["X-Profile-IP"] = "192.0.2.252"
+    phone = "13900119911"
+    post(parent, "enter", {"phone": phone, "nickname": "引导娃"})
+    rec = post(parent, "submit", {"requestId": uuid.uuid4().hex, "answers": a_new, "files": []})
+
+    default_cta = "针对此类孩子特点的高收益学习方法，已为您整理好，请找班主任获取。"
+    assert roles.PARENT_CTA_DEFAULT == default_cta
+
+    p_hist = post(parent, "history", {})
+    assert p_hist["parentCta"] == default_cta
+    assert p_hist["latest"][0]["name"] == "2E（双重特殊）"
+    p_read = post(parent, "read", {"id": rec["id"]})
+    assert p_read["parentCta"] == default_cta
+    assert p_read["roles"][0]["name"] == "2E（双重特殊）"
+
+    def fake_staff_post(url, headers=None, json=None, **kw):
+        return httpx.Response(200, json={
+            "schema_version": 1,
+            "teacher": {"stuhub_teacher_id": 709, "is_employed": True, "name": "普通老师CTA", "active": True, "blocked": False, "epoch": 1},
+            "principal": {"source": "stuhub", "subject": "stuhub:709", "name": "普通老师CTA", "eligible": True, "browser_verified": True, "epoch": 1},
+        })
+
+    monkeypatch.setattr(app.app.state, "teacher_client", types.SimpleNamespace(post=fake_staff_post), raising=False)
+    regular = client()
+    regular.headers["X-Profile-IP"] = "192.0.2.253"
+    regular.cookies.set(app.BROWSER_COOKIE, "e" * 43)
+    post(regular, "teacher", {"login": "普通老师CTA"})
+    post(regular, "speech-edit", {"paraId": "ROLE:CTA", "action": "save", "text": "越权改引导"}, 403)
+
+    admin = client()
+    admin.headers["X-Profile-IP"] = "192.0.2.254"
+    post(admin, "teacher", {"login": "admindandan", "password": test_pwd})
+
+    g_before = post(admin, "guide", {})
+    assert g_before[0]["parentCta"] == default_cta
+    assert g_before[0]["parentCtaEditId"] == "ROLE:CTA"
+    assert g_before[0]["parentCtaEdited"] is False
+
+    custom_cta = "我们已为孩子定制了针对性学习方案，请联系班主任领取完整指导。"
+    saved = post(admin, "speech-edit", {"paraId": "ROLE:CTA", "action": "save", "text": custom_cta})
+    assert saved == {"paraId": "ROLE:CTA", "text": custom_cta, "edited": True}
+
+    g_after = post(admin, "guide", {})
+    assert g_after[0]["parentCta"] == custom_cta and g_after[0]["parentCtaEdited"] is True
+    assert post(parent, "history", {})["parentCta"] == custom_cta
+    assert post(parent, "read", {"id": rec["id"]})["parentCta"] == custom_cta
+    t_preview = post(
+        regular,
+        "read",
+        {"teacher": True, "query": phone, "grouped": True, "familyPreview": True, "id": rec["id"]},
+    )
+    assert t_preview["parentCta"] == custom_cta
+    assert t_preview["roles"][0]["name"] == "2E（双重特殊）"
+
+    # Remote parent device (scaleOnly) also reflects updated CTA
+    p_remote = client()
+    p_remote.headers["X-Profile-IP"] = "192.0.2.255"
+    post(p_remote, "enter", {"phone": phone, "nickname": "引导娃"})
+    r_remote = post(p_remote, "read", {"id": rec["id"]})
+    assert r_remote["scaleOnly"] is True and r_remote["parentCta"] == custom_cta
+
+    # Engine API /meta and /classify reflect updated CTA + 2E（双重特殊）
+    eng_hdr = {"Authorization": "Bearer eng-cta-token-123"}
+    meta_r = admin.get("/learning-profile/engine/v1/meta", headers=eng_hdr)
+    assert meta_r.status_code == 200
+    meta_json = meta_r.json()
+    assert meta_json["parentCta"] == custom_cta
+    assert any(r["type"] == "2E" and r["name"] == "2E（双重特殊）" for r in meta_json["roles"])
+
+    cls_r = admin.post("/learning-profile/engine/v1/classify", headers=eng_hdr, json={"answers": a_new})
+    assert cls_r.status_code == 200 and cls_r.json()["parentCta"] == custom_cta
+
+    # Revert restores permanent V1 default everywhere
+    rev = post(admin, "speech-edit", {"paraId": "ROLE:CTA", "action": "revert"})
+    assert rev == {"paraId": "ROLE:CTA", "text": default_cta, "edited": False}
+    assert post(parent, "history", {})["parentCta"] == default_cta
+    assert post(admin, "guide", {})[0]["parentCtaEdited"] is False
+
 
 
 

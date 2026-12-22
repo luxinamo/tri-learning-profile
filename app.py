@@ -76,6 +76,7 @@ from roles import (
     names,
     order_types_for_display,
     parent_cards,
+    parent_cta,
     parent_names,
 )
 from rules import FORM, ROOT, classify, need, validate, valid_minutes
@@ -1529,9 +1530,11 @@ def upload(
 
 def family_record(payload, overrides=None):
     """Only entered values and links to the family's own original documents."""
+    cta_text, _ = parent_cta(overrides)
     return {
         "answers": payload["answers"],
         "roles": parent_cards(payload["result"], payload, overrides=overrides),
+        "parentCta": cta_text,
         "files": [
             {
                 **{key: f[key] for key in ("id", "name", "size", "kind")},
@@ -1759,6 +1762,7 @@ def submit(req: Request, d: dict):
             "primaryType": ordered_types[0] if ordered_types else None,
             "twicePair": view_res.get("twicePair"),
             "parentCards": parent_cards(view_res, payload, overrides=role_ov),
+            "parentCta": parent_cta(role_ov)[0],
         },
     )
     if switched:
@@ -2283,6 +2287,7 @@ def history(req: Request, d: dict):
                     else []
                 ),
                 "children": children,
+                "parentCta": parent_cta(role_overrides)[0],
             }
         ),
         "rows": [
@@ -2450,7 +2455,9 @@ def read(req: Request, d: dict):
         return dict(
             id=row["id"], at=row["at"], name=info["name"], scaleOnly=True,
             answers={k: a[k] for k in ("scale", "scores", "detail") if k in a},
-            roles=parent_cards(r["result"], r, overrides=role_overrides), files=[],
+            roles=parent_cards(r["result"], r, overrides=role_overrides),
+            parentCta=parent_cta(role_overrides)[0],
+            files=[],
         )
     if f:
         return render_file(r, f, d, whoid, staff, viewing, thumb, preview)
